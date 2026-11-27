@@ -295,10 +295,19 @@ describe('Workspaces, members & invitations (e2e)', () => {
         expect((taken.body as ErrorBody).error.code).toBe('EMAIL_TAKEN');
       });
 
-      it('still requires a workspace name without an invitation', async () => {
-        const res = await http()
+      it('without an invitation the workspace is optional, but a given name is still validated', async () => {
+        await http()
           .post('/auth/register')
           .send({ name: 'Bao', email: 'bao@aurora.dev', password: PASSWORD })
+          .expect(201);
+        const res = await http()
+          .post('/auth/register')
+          .send({
+            name: 'Ha',
+            email: 'ha@aurora.dev',
+            password: PASSWORD,
+            workspace: 'A',
+          })
           .expect(400);
         expect(res.body.error).toMatchObject({
           code: 'VALIDATION_FAILED',

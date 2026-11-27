@@ -17,11 +17,17 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
   (`0002`–`0010` pending).
-- e2e: 47 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
+- e2e: 48 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + `lib/api/endpoints.ts`;
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-11-27 — **Sign-up asks for the workspace last**: register (name/email/password) → verify OTP → `/onboarding`
+  "Name your workspace" (`POST /workspaces`). `RegisterDto.workspace` is optional (still accepted). FE app shell sends any
+  signed-in user with no workspace to `/onboarding?next=…`.
+- 2026-11-27 — Browser/manual QA runs on the **test DB** through the QA instance on :4001; the dev DB is not reseeded
+  without asking (a reseed deleted the user's own account). CLAUDE.md + `be-run-local` updated.
 
 - 2026-11-27 — Global rate limit raised **100 → 300 req/min/IP** (Test Cases issues ~5–8 calls per edit; 100 was hit
   in a browser QA run). Auth routes keep their own strict `@Throttle`. Header counts use one `GET …/test-cases/stats`.

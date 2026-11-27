@@ -33,7 +33,8 @@ export class AuthService {
   ) {}
 
   /**
-   * Normal sign-up: creates the user + their first workspace (as owner), then emails a code — no session until verified.
+   * Normal sign-up: creates the user (+ their first workspace as owner when `workspace` is given), then emails a code —
+   * no session until verified. Without a workspace the app asks for one after verification (POST /workspaces).
    * Invited sign-up (`invitationToken`): see registerInvited.
    */
   async register(input: {
@@ -55,14 +56,15 @@ export class AuthService {
     if (await this.users.existsByEmail(input.email))
       throw AuthErrors.emailTaken();
 
-    const workspace = input.workspace!; // RegisterDto requires it when there is no invitation
     const passwordHash = await this.hasher.hash(input.password);
     await this.uow.run(async (tx) => {
       const user = await this.users.create(
         { email: input.email, name: input.name, passwordHash },
         tx,
       );
-      await this.workspaces.createWithOwner(workspace, user.id, tx);
+      // Without a name the user creates the workspace after verifying (onboarding step).
+      if (input.workspace)
+        await this.workspaces.createWithOwner(input.workspace, user.id, tx);
     });
 
     await this.verification.sendCode(input.email, input.name);

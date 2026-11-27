@@ -24,12 +24,16 @@ Seed accounts (`npm run db:seed`, password `Veriqa@2026`): `linh.nguyen@aurorala
 
 ## QA instance without real email
 
-The dev `.env` sends real mail through Gmail. For tests that trigger OTP / reset / invite emails:
+The dev `.env` sends real mail through Gmail. For tests that trigger OTP / reset / invite emails, run a second
+instance on the **test DB** (the dev DB holds the user's own accounts — `db:seed` would wipe them):
 ```bash
-cd d:/Veriqa-BE && npx tsc -p tsconfig.build.json --outDir dist-qa && PORT=4001 SMTP_HOST= node dist-qa/main.js > <scratchpad>/be4001.log 2>&1
+cd d:/Veriqa-BE && npx tsc -p tsconfig.build.json --outDir dist-qa && \
+  PORT=4001 SMTP_HOST= DATABASE_URL="$(grep '^DATABASE_URL=' .env.test | cut -d= -f2-)" node dist-qa/main.js > <scratchpad>/be4001.log 2>&1
 ```
-(background). Codes/links appear in that log (strip ANSI colours before parsing). It shares the dev DB, so a user created
-there can be used on :4000. Afterwards: kill :4001, delete `dist-qa/`, `npm run db:seed`.
+(background). Codes/links appear in that log (strip ANSI colours before parsing). The FE still calls :4000, so in
+Playwright reroute API calls: `ctx.route("http://localhost:4000/**", r => r.fetch({ url: r.request().url().replace(":4000", ":4001") }).then(res => r.fulfill({ response: res })))`.
+Afterwards: kill :4001 and delete `dist-qa/`. **Don't** `npm run db:seed` the dev DB unless the user agrees
+(check `select email from users` for non-seed accounts first).
 Don't use `npm run build` for this while `start:dev` runs — it wipes `dist/` under the watcher.
 
 ## Troubleshooting

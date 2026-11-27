@@ -113,6 +113,35 @@ describe('Auth (e2e)', () => {
       ]);
     });
 
+    it('sign-up without a workspace: verified user has none, then creates one (onboarding)', async () => {
+      const { workspace: _omit, ...noWorkspace } = linh;
+      void _omit;
+      await http().post('/auth/register').send(noWorkspace).expect(201);
+      const verified = await http()
+        .post('/auth/verify-email')
+        .send({ email: linh.email, code: mailer.lastCode(linh.email) })
+        .expect(200);
+      const cookie = sessionCookie(verified);
+      const me = await http().get('/me').set('Cookie', cookie).expect(200);
+      expect((me.body.data as MeBody).workspaces).toEqual([]);
+
+      const bad = await http()
+        .post('/workspaces')
+        .set('Cookie', cookie)
+        .send({ name: 'A' })
+        .expect(400);
+      expect((bad.body as ErrorBody).error.details).toHaveProperty('name');
+      await http()
+        .post('/workspaces')
+        .set('Cookie', cookie)
+        .send({ name: 'Aurora Labs' })
+        .expect(201);
+      const after = await http().get('/me').set('Cookie', cookie).expect(200);
+      expect((after.body.data as MeBody).workspaces).toEqual([
+        expect.objectContaining({ name: 'Aurora Labs', role: 'owner' }),
+      ]);
+    });
+
     it('rejects a wrong code, and burns the code after 5 wrong attempts', async () => {
       await http().post('/auth/register').send(linh).expect(201);
       const code = mailer.lastCode(linh.email);

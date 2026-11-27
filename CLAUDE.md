@@ -44,7 +44,8 @@ Project state, decisions and open items: @MEMORY.md — read it before starting,
 - Never edit an applied migration in `db/migrations/`; add a new file. Apply only up to the phase being built.
 - Never send real email while testing: run a throw-away instance with `SMTP_HOST=` (codes/links go to its log).
 - Never commit `.env` (it holds the DB password and the Gmail app password). `.env.example` documents every key.
-- After running manual/browser tests against the dev DB, restore it with `npm run db:seed` and say so.
+- Run manual/browser tests on the test DB via the QA instance (`be-run-local`), not the dev DB. The dev DB holds the
+  user's own accounts: `npm run db:seed` wipes them — only reseed it when the user agrees.
 - FE code lives in `D:\Veriqa-FE` (not the old `D:\TestPilot-AI`). An API change is not done until the FE client is updated — see the `be-fe-sync` skill.
 
 ## Skills for this repo (`.claude/skills/`)

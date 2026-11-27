@@ -9,7 +9,6 @@ import {
   Matches,
   MaxLength,
   ValidateBy,
-  ValidateIf,
 } from 'class-validator';
 import { passwordProblem } from '../../security/password-policy';
 
@@ -50,9 +49,10 @@ export class RegisterDto {
   @ApiPropertyOptional({
     example: 'Aurora Labs',
     description:
-      'First workspace; the new user becomes its owner. Required unless signing up from an invitation.',
+      'Optional first workspace, created now with the new user as owner. The web app leaves it out and asks for ' +
+      'the workspace after email verification (POST /workspaces). Ignored when signing up from an invitation.',
   })
-  @ValidateIf((o: RegisterDto) => !o.invitationToken)
+  @IsOptional()
   @Transform(trim)
   @IsString()
   @Length(2, 60, { message: 'Give your workspace a name (2+ characters).' })
