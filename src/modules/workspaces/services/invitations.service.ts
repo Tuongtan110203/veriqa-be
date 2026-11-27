@@ -66,13 +66,14 @@ export class InvitationsService {
 
     const link = `${this.cfg.appUrl}/invite?token=${encodeURIComponent(token)}`;
     await this.mailer.send(
-      MailTemplates.workspaceInvitation(
-        email,
-        inviter.name,
-        workspace.name,
+      MailTemplates.workspaceInvitation({
+        to: email,
+        inviterName: inviter.name,
+        workspaceName: workspace.name,
         link,
-        this.cfg.inviteTtlMs / 86_400_000,
-      ),
+        ttlDays: this.cfg.inviteTtlMs / 86_400_000,
+        appUrl: this.cfg.appUrl,
+      }),
     );
     return {
       id: invitation.id,

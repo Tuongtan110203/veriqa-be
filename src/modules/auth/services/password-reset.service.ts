@@ -47,12 +47,13 @@ export class PasswordResetService {
       );
       const link = `${this.cfg.appUrl}/reset-password?token=${encodeURIComponent(token)}`;
       await this.mailer.send(
-        MailTemplates.passwordReset(
-          user.email,
-          user.name,
+        MailTemplates.passwordReset({
+          to: user.email,
+          name: user.name,
           link,
-          this.cfg.resetTtlMs / 60_000,
-        ),
+          ttlMin: this.cfg.resetTtlMs / 60_000,
+          appUrl: this.cfg.appUrl,
+        }),
       );
     }
     return { sent: true, resendAfter: this.cfg.resendCooldownS };

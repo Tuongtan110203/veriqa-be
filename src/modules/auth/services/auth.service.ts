@@ -53,21 +53,34 @@ export class AuthService {
         invitationToken: input.invitationToken,
       });
 
-    if (await this.users.existsByEmail(input.email))
-      throw AuthErrors.emailTaken();
+    const existing = await this.users.findByEmail(input.email);
+    if (existing?.emailVerifiedAt) throw AuthErrors.emailTaken();
 
     const passwordHash = await this.hasher.hash(input.password);
     await this.uow.run(async (tx) => {
-      const user = await this.users.create(
-        { email: input.email, name: input.name, passwordHash },
-        tx,
-      );
+      // Unverified account = nobody has proven they own this email yet (e.g. they left at the code step and
+      // signed up again): the latest sign-up's name/password win and a fresh code is sent below.
+      let userId: string;
+      let hasWorkspace = false;
+      if (existing) {
+        userId = existing.id;
+        await this.users.updateProfile(userId, { name: input.name }, tx);
+        await this.users.updatePasswordHashById(userId, passwordHash, tx);
+        hasWorkspace = (await this.workspaces.listForUser(userId)).length > 0;
+      } else {
+        const user = await this.users.create(
+          { email: input.email, name: input.name, passwordHash },
+          tx,
+        );
+        userId = user.id;
+      }
       // Without a name the user creates the workspace after verifying (onboarding step).
-      if (input.workspace)
-        await this.workspaces.createWithOwner(input.workspace, user.id, tx);
+      if (input.workspace && !hasWorkspace)
+        await this.workspaces.createWithOwner(input.workspace, userId, tx);
     });
 
-    await this.verification.sendCode(input.email, input.name);
+    // Signing up again within the cooldown keeps the code sent moments ago (it is still valid).
+    await this.verification.sendCodeIfAllowed(input.email, input.name);
     return {
       email: input.email,
       verificationRequired: true,
@@ -89,18 +102,28 @@ export class AuthService {
       input.invitationToken,
       input.email,
     );
-    if (await this.users.existsByEmail(input.email))
-      throw AuthErrors.emailTaken();
+    const existing = await this.users.findByEmail(input.email);
+    if (existing?.emailVerifiedAt) throw AuthErrors.emailTaken();
 
     const passwordHash = await this.hasher.hash(input.password);
     const user = await this.uow.run(async (tx) => {
-      const created = await this.users.create(
-        { email: input.email, name: input.name, passwordHash },
-        tx,
-      );
-      await this.users.markEmailVerified(input.email, tx);
-      await this.invitations.joinNewUser(inv, created.id, tx);
-      return created;
+      // An unverified account (sign-up left at the code step) is taken over: the link proves the email.
+      let userId: string;
+      if (existing) {
+        userId = existing.id;
+        await this.users.updateProfile(userId, { name: input.name }, tx);
+        await this.users.updatePasswordHashById(userId, passwordHash, tx);
+      } else {
+        userId = (
+          await this.users.create(
+            { email: input.email, name: input.name, passwordHash },
+            tx,
+          )
+        ).id;
+      }
+      const verified = await this.users.markEmailVerified(input.email, tx);
+      await this.invitations.joinNewUser(inv, userId, tx);
+      return verified!;
     });
 
     return {

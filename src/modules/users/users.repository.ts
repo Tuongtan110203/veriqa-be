@@ -49,15 +49,6 @@ export class UsersRepository {
     return row;
   }
 
-  async existsByEmail(email: string, db: Executor = this.db): Promise<boolean> {
-    const [row] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.email, email))
-      .limit(1);
-    return Boolean(row);
-  }
-
   async findById(
     id: string,
     db: Executor = this.db,

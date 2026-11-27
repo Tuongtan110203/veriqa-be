@@ -216,6 +216,36 @@ describe('Workspaces, members & invitations (e2e)', () => {
         return { linh, token: mailer.lastLinkToken(email.toLowerCase()) };
       }
 
+      it('takes over an unverified sign-up of the same email (the link proves ownership)', async () => {
+        await http()
+          .post('/auth/register')
+          .send({
+            name: 'Bao old',
+            email: 'bao@aurora.dev',
+            password: PASSWORD,
+          })
+          .expect(201); // left at the code step
+        const { linh, token } = await invite('bao@aurora.dev');
+        const res = await http()
+          .post('/auth/register')
+          .send({
+            name: 'Bao',
+            email: 'bao@aurora.dev',
+            password: 'N3w-secret!',
+            invitationToken: token,
+          })
+          .expect(201);
+        expect(res.body.data).toMatchObject({
+          verificationRequired: false,
+          workspaceId: linh.workspaceId,
+          user: { email: 'bao@aurora.dev', name: 'Bao' },
+        });
+        await http()
+          .post('/auth/login')
+          .send({ email: 'bao@aurora.dev', password: 'N3w-secret!' })
+          .expect(200);
+      });
+
       it('joins the inviting workspace (no own workspace), verified and signed in, no code email', async () => {
         const { linh, token } = await invite('bao@aurora.dev', 'viewer');
         const sent = mailer.sent.length;

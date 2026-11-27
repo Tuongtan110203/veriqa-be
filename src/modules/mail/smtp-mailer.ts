@@ -50,6 +50,7 @@ export class SmtpMailer extends Mailer {
       to: message.to,
       subject: message.subject,
       text: message.text,
+      html: message.html,
     });
     this.logger.log(`sent → ${message.to} | ${message.subject}`);
   }

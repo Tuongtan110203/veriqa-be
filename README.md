@@ -22,7 +22,7 @@ npm run start:dev                # API http://localhost:4000 · Swagger http://l
 ## Test
 
 ```powershell
-npm run test:e2e   # 49 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
+npm run test:e2e   # 52 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
 ```
 
 Test chạy trên **DB riêng `veriqa_test`** (`.env.test`), xoá dữ liệu trước mỗi test, không đụng DB dev. Lần đầu tạo DB test:
@@ -48,7 +48,7 @@ FE rẽ nhánh theo `error.code`. Lỗi validate là `VALIDATION_FAILED` với `
 
 | Method | Route | Mô tả | Lỗi (`code`) |
 |---|---|---|---|
-| POST | `/auth/register` (public) | Tạo tài khoản, gửi mã 6 số. `workspace` tuỳ chọn: app hỏi tên workspace sau khi xác thực email (`POST /workspaces`, màn `/onboarding`) | `EMAIL_TAKEN` |
+| POST | `/auth/register` (public) | Tạo tài khoản, gửi mã 6 số. Đăng ký lại email **chưa xác thực** → cập nhật tên/mật khẩu, gửi mã mới (không lỗi). `workspace` tuỳ chọn: app hỏi tên workspace sau khi xác thực email (`POST /workspaces`, màn `/onboarding`) | `EMAIL_TAKEN` |
 | POST | `/auth/verify-email` (public) | Nhập mã → xác minh email + đăng nhập | `INVALID_CODE` |
 | POST | `/auth/verify-email/resend` (public) | Gửi mã mới | `RESEND_COOLDOWN` (429) |
 | POST | `/auth/login` (public) | Email + mật khẩu (+ `remember` = 30 ngày) | `INVALID_CREDENTIALS`, `EMAIL_NOT_VERIFIED` |

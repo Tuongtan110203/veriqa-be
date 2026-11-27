@@ -1,6 +1,8 @@
 import { INestApplication } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import type { Database } from '../src/db/database.module';
 import { CapturingMailer, createTestApp } from './test-app';
 
 type ErrorBody = {
@@ -31,10 +33,11 @@ describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
   let mailer: CapturingMailer;
   let reset: () => Promise<void>;
+  let db: Database;
   const http = () => request(app.getHttpServer());
 
   beforeAll(async () => {
-    ({ app, mailer, reset } = await createTestApp());
+    ({ app, mailer, reset, db } = await createTestApp());
   });
   beforeEach(() => reset());
   afterAll(() => app.close());
@@ -64,13 +67,73 @@ describe('Auth (e2e)', () => {
       expect(res.headers['set-cookie']).toBeUndefined(); // no session before verification
     });
 
-    it('rejects a taken email with EMAIL_TAKEN', async () => {
-      await http().post('/auth/register').send(linh).expect(201);
+    it('the code email has an HTML part with the code, and user input is escaped', async () => {
+      await http()
+        .post('/auth/register')
+        .send({ ...linh, name: 'Linh <b>bold</b>' })
+        .expect(201);
+      const mail = mailer.last(linh.email)!;
+      const code = mailer.lastCode(linh.email);
+      expect(mail.html).toContain(code);
+      expect(mail.html).toContain('Linh &lt;b&gt;bold&lt;/b&gt;');
+      expect(mail.html).not.toContain('<b>bold</b>');
+      expect(mail.html).toContain('/privacy');
+      expect(mail.text).toContain(code);
+    });
+
+    it('rejects an email whose account is verified with EMAIL_TAKEN', async () => {
+      await registerAndVerify();
       const res = await http()
         .post('/auth/register')
         .send({ ...linh, email: 'LINH@aurora.dev' })
         .expect(409);
       expect((res.body as ErrorBody).error.code).toBe('EMAIL_TAKEN');
+    });
+
+    it('signing up again before verifying sends a new code; the latest password wins', async () => {
+      await http().post('/auth/register').send(linh).expect(201);
+      const first = mailer.lastCode(linh.email);
+      expect(mailer.sent.filter((m) => m.to === linh.email)).toHaveLength(1);
+
+      // Within the 30 s cooldown: accepted, no second email, the first code still works later.
+      await http()
+        .post('/auth/register')
+        .send({ ...linh, name: 'Linh N.' })
+        .expect(201);
+      expect(mailer.sent.filter((m) => m.to === linh.email)).toHaveLength(1);
+
+      // After the cooldown: a fresh code goes out and replaces the old one.
+      await db.execute(
+        sql`update verification_tokens set created_at = now() - interval '1 minute'`,
+      );
+      const newPassword = 'An0ther-secret';
+      await http()
+        .post('/auth/register')
+        .send({ ...linh, name: 'Linh Tran', password: newPassword })
+        .expect(201);
+      const sent = mailer.sent.filter((m) => m.to === linh.email);
+      expect(sent).toHaveLength(2);
+      const second = mailer.lastCode(linh.email);
+      if (second !== first)
+        await http()
+          .post('/auth/verify-email')
+          .send({ email: linh.email, code: first })
+          .expect(400);
+      await http()
+        .post('/auth/verify-email')
+        .send({ email: linh.email, code: second })
+        .expect(200);
+
+      // One account, with the details from the last sign-up.
+      const login = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: newPassword })
+        .expect(200);
+      expect(login.body.data.user).toMatchObject({ name: 'Linh Tran' });
+      await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password })
+        .expect(401);
     });
 
     it('validates input (weak password, bad email, unknown fields)', async () => {

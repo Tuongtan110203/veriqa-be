@@ -17,11 +17,18 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
   (`0002`–`0010` pending).
-- e2e: 49 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
+- e2e: 52 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + `lib/api/endpoints.ts`;
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-11-27 — **Signing up again with an unverified email** no longer returns EMAIL_TAKEN: the latest sign-up's name +
+  password replace the old ones and a new code is sent (within the 30 s cooldown the earlier code is kept, no second
+  email). Same for an invitation link (the link proves the email → verified + joined). Verified accounts still get 409.
+  Trade-off: until someone verifies, whoever signed up last sets the password (the code still goes to the real inbox).
+- 2026-11-27 — Emails have an HTML part (`mail-templates.ts`: table layout, inline styles, escaped user input, footer
+  links to Terms/Privacy/Status via `APP_URL`) plus the plain-text part tests parse.
 
 - 2026-11-27 — **Sign-up asks for the workspace last**: register (name/email/password) → verify OTP → `/onboarding`
   "Name your workspace" (`POST /workspaces`). `RegisterDto.workspace` is optional (still accepted). FE app shell sends any

@@ -4,6 +4,8 @@ export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  /** Rich version; clients that can't render it show `text`. */
+  html?: string;
 }
 
 /**

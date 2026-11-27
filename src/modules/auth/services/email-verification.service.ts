@@ -46,12 +46,13 @@ export class EmailVerificationService {
       ),
     );
     await this.mailer.send(
-      MailTemplates.verificationCode(
-        email,
+      MailTemplates.verificationCode({
+        to: email,
         name,
         code,
-        this.cfg.otp.ttlMs / 60_000,
-      ),
+        ttlMin: this.cfg.otp.ttlMs / 60_000,
+        appUrl: this.cfg.appUrl,
+      }),
     );
   }
 
