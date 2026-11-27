@@ -14,9 +14,10 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
   imports: [
     // Typed config objects (registerAs) are loaded once and injectable everywhere.
     ConfigModule.forRoot({ isGlobal: true, load: [authConfig] }),
-    // Default 100 req/min/IP; auth routes tighten this with @Throttle. Off under Jest.
+    // Default 300 req/min/IP (an SPA screen like Test Cases issues ~5–8 calls per edit); auth routes
+    // tighten this with @Throttle. Off under Jest.
     ThrottlerModule.forRoot({
-      throttlers: [{ ttl: 60_000, limit: 100 }],
+      throttlers: [{ ttl: 60_000, limit: 300 }],
       skipIf: () => process.env.NODE_ENV === 'test',
     }),
     DatabaseModule,

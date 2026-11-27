@@ -126,6 +126,16 @@ export class TestCasesController {
     return this.cases.delete(m, projectId, dto.ids);
   }
 
+  // Declared before 'test-cases/:caseId' so "stats" isn't taken for a case id.
+  @Get('test-cases/stats')
+  @ApiOperation({
+    summary:
+      'Counts of live cases: total, automated, byResult, byStatus (any member)',
+  })
+  stats(@Param('projectId') projectId: string) {
+    return this.cases.stats(projectId);
+  }
+
   @Get('test-cases/:caseId')
   @ApiOperation({ summary: 'One test case with steps (any member)' })
   @ApiResponse({ status: 404, description: 'TEST_CASE_NOT_FOUND' })

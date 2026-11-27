@@ -141,6 +141,19 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
       ['payments', 1],
       ['Smoke', 1],
     ]);
+    const stats = (await a.get(`/projects/${p}/test-cases/stats`).expect(200))
+      .body.data as {
+      total: number;
+      automated: number;
+      byResult: Record<string, number>;
+      byStatus: Record<string, number>;
+    };
+    expect(stats).toMatchObject({
+      total: 2,
+      automated: 0,
+      byResult: { not_run: 2, failed: 0 },
+      byStatus: { draft: 2, active: 0 },
+    });
     // project cards get real counts
     const proj = (await a.get(`/projects/${p}`).expect(200)).body.data as {
       testCaseCount: number;

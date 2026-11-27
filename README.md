@@ -122,6 +122,7 @@ Mọi route dưới `/projects/:projectId` (viewer đọc, member ghi; không ph
 | POST | `/test-cases/bulk` | member | `{ ids, patch: { status, priority, type, suiteId, ownerId, automated, addTags, removeTags } }` → `{ updated }` |
 | POST | `/test-cases/bulk-delete` | member | `{ ids }` → `{ deleted }`; id ngoài project bị bỏ qua |
 | POST | `/test-cases/import` | member | `{ suiteId?, cases: [...] }` (≤ 1000 dòng FE đã đọc từ CSV/Excel), tất cả hoặc không gì cả → `{ created, ids }` |
+| GET | `/test-cases/stats` | viewer | Đếm case: `total`, `automated`, `byResult`, `byStatus` (1 query) |
 | GET | `/tags` | viewer | Tag của project kèm `caseCount` |
 
 Giá trị enum: priority `critical·high·medium·low`, type `functional·regression·smoke·api·ui·e2e·performance·security`,

@@ -170,6 +170,45 @@ export class TestCasesRepository {
     return and(...w)!;
   }
 
+  /** Counts of live cases for headers/dashboards, in one query. */
+  async stats(projectId: string, db: Executor = this.db) {
+    const n = (cond: SQL) =>
+      sql<number>`(count(*) filter (where ${cond}))::int`;
+    const [row] = await db
+      .select({
+        total: sql<number>`count(*)::int`,
+        automated: n(sql`${c.automated}`),
+        passed: n(sql`${c.lastResult} = 'passed'`),
+        failed: n(sql`${c.lastResult} = 'failed'`),
+        flaky: n(sql`${c.lastResult} = 'flaky'`),
+        skipped: n(sql`${c.lastResult} = 'skipped'`),
+        notRun: n(sql`${c.lastResult} = 'not_run'`),
+        draft: n(sql`${c.status} = 'draft'`),
+        inReview: n(sql`${c.status} = 'in_review'`),
+        active: n(sql`${c.status} = 'active'`),
+        deprecated: n(sql`${c.status} = 'deprecated'`),
+      })
+      .from(c)
+      .where(and(eq(c.projectId, projectId), isNull(c.deletedAt)));
+    return {
+      total: row.total,
+      automated: row.automated,
+      byResult: {
+        passed: row.passed,
+        failed: row.failed,
+        flaky: row.flaky,
+        skipped: row.skipped,
+        not_run: row.notRun,
+      },
+      byStatus: {
+        draft: row.draft,
+        in_review: row.inReview,
+        active: row.active,
+        deprecated: row.deprecated,
+      },
+    };
+  }
+
   /** One page of cases plus the total matching the filters. */
   async list(
     projectId: string,

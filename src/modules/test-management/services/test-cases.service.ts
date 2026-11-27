@@ -233,6 +233,10 @@ export class TestCasesService {
     return this.tags.list(projectId);
   }
 
+  stats(projectId: string) {
+    return this.cases.stats(projectId);
+  }
+
   /* ---------- helpers ---------- */
 
   private async createOne(

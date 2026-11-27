@@ -7,9 +7,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - **Roadmap phase 0 (foundation) is done** for BE + FE: auth, profile, workspaces/members/invitations, projects.
   Roadmap: `D:\Veriqa-FE\ROADMAP.md`; tracker: `Veriqa-Roadmap.xlsx` in this repo.
-- **Phase 1 (test management) started 2026-11-27.** BE API done (`src/modules/test-management/`: suites, test cases,
-  steps, tags, bulk, import, revisions) + seed `db/seed/phase1.ts` (31 cases from FE mock). **FE not wired yet** —
-  Test Cases / Suites / case drawer / create dialog / import dialog still read `lib/mock-data.ts`.
+- **Phase 1 (test management) BE + FE done 2026-11-27.** BE: `src/modules/test-management/` (suites, test cases,
+  steps, tags, bulk, import, revisions, stats) + seed `db/seed/phase1.ts` (31 cases from FE mock). FE: Test Cases page
+  works per selected project (`lib/test-cases.ts` → `useTestProject`), Suites tree/editor, Table (server filter/sort/
+  pagination/bulk/export), drawer with edit history, create dialog, CSV/XLSX import (`read-excel-file@9.3.14`).
+  Still mock: ⌘K "Test cases" group, Code/Runs tabs (phases 3/6), MCP import sources (phase 5).
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
   (`0002`–`0010` pending).
 - e2e: 47 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
@@ -17,6 +19,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-11-27 — Global rate limit raised **100 → 300 req/min/IP** (Test Cases issues ~5–8 calls per edit; 100 was hit
+  in a browser QA run). Auth routes keep their own strict `@Throttle`. Header counts use one `GET …/test-cases/stats`.
+- 2026-11-27 — FE Test Cases is **per project** (picker in the header, remembered per workspace in localStorage).
+  Suites editor: Markdown in the shape `toMarkdown()` writes is parsed back into structured steps (`format: steps`);
+  anything else is stored as free `body` (`markdown` / `gherkin`). MCP import sources show "Phase 5", only CSV/XLSX imports.
 
 - 2026-11-27 — Phase 1 rules: test cases are **soft-deleted** (`deleted_at`, restorable); deleting a suite deletes its
   sub-suites but keeps their cases (unassigned). History = one full snapshot per real change (no-op saves add none);
