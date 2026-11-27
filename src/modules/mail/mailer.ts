@@ -1,0 +1,26 @@
+import { Injectable, Logger } from '@nestjs/common';
+
+export interface MailMessage {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+/**
+ * Port: anything that can deliver an email. Services depend on this abstract class
+ * (it doubles as the DI token); MailModule binds the adapter.
+ */
+export abstract class Mailer {
+  abstract send(message: MailMessage): Promise<void>;
+}
+
+/** Dev adapter: no email provider in phase 0, so messages (codes, links) go to the server log. */
+@Injectable()
+export class ConsoleMailer extends Mailer {
+  private readonly logger = new Logger('Mail');
+
+  send(message: MailMessage): Promise<void> {
+    this.logger.log(`→ ${message.to} | ${message.subject}\n${message.text}`);
+    return Promise.resolve();
+  }
+}

@@ -1,0 +1,46 @@
+import { type INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
+import { AllExceptionsFilter } from './common/http/all-exceptions.filter';
+import { ResponseEnvelopeInterceptor } from './common/http/response.interceptor';
+import { appValidationPipe } from './common/http/validation';
+
+/**
+ * Everything main.ts and the e2e tests share: cookies, validation, the response envelope,
+ * CORS, Swagger UI at /swagger.
+ */
+export function setupApp(app: INestApplication) {
+  // Room for an inline avatar image (≤ 150 KB, see profile.dto.ts); Express' default is 100 KB.
+  (app as NestExpressApplication).useBodyParser('json', { limit: '300kb' });
+  app.use(cookieParser());
+  app.useGlobalPipes(appValidationPipe());
+  app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());
+  app.useGlobalFilters(new AllExceptionsFilter());
+  app.enableCors({
+    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    credentials: true,
+  });
+
+  const doc = new DocumentBuilder()
+    .setTitle('Veriqa API')
+    .setDescription(
+      'Phase 0. Sign in with POST /auth/login (or /auth/verify-email) — the browser keeps the ' +
+        'veriqa_session cookie and sends it on the next calls. Without SMTP configured, verification codes and reset links are printed in the server log.\n\n' +
+        'Every response uses one envelope. Success: `{ "success": true, "data": …, "meta"?: … }`. ' +
+        'Failure: `{ "success": false, "error": { "code", "message", "details"?, "path", "timestamp" } }` — ' +
+        'switch on `error.code`; validation failures are `VALIDATION_FAILED` with per-field messages in `error.details`. ' +
+        'The schemas below describe the `data` part.',
+    )
+    .setVersion('0.1')
+    .addCookieAuth('veriqa_session')
+    .build();
+  SwaggerModule.setup(
+    'swagger',
+    app,
+    () => SwaggerModule.createDocument(app, doc),
+    {
+      swaggerOptions: { withCredentials: true, persistAuthorization: true },
+    },
+  );
+}

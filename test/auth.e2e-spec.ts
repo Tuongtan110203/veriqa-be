@@ -1,0 +1,294 @@
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { App } from 'supertest/types';
+import { CapturingMailer, createTestApp } from './test-app';
+
+type ErrorBody = {
+  success: false;
+  error: { code: string; message: string; details?: Record<string, unknown> };
+};
+type MeBody = {
+  user: { email: string; name: string; emailVerifiedAt: string | null };
+  workspaces: { name: string; slug: string; role: string; plan: string }[];
+};
+
+const linh = {
+  name: 'Linh Nguyen',
+  email: 'linh@aurora.dev',
+  workspace: 'Aurora Labs',
+  password: 'Sup3r-secret',
+};
+
+/** "veriqa_session=…" from a response, ready to send back as a Cookie header. */
+function sessionCookie(res: request.Response): string {
+  const raw = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+  const cookie = raw.find((c) => c.startsWith('veriqa_session='));
+  if (!cookie) throw new Error('no session cookie set');
+  return cookie.split(';')[0];
+}
+
+describe('Auth (e2e)', () => {
+  let app: INestApplication<App>;
+  let mailer: CapturingMailer;
+  let reset: () => Promise<void>;
+  const http = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    ({ app, mailer, reset } = await createTestApp());
+  });
+  beforeEach(() => reset());
+  afterAll(() => app.close());
+
+  /** register → verify with the emailed code → signed-in cookie */
+  async function registerAndVerify() {
+    await http().post('/auth/register').send(linh).expect(201);
+    const res = await http()
+      .post('/auth/verify-email')
+      .send({ email: linh.email, code: mailer.lastCode(linh.email) })
+      .expect(200);
+    return sessionCookie(res);
+  }
+
+  describe('register', () => {
+    it('creates the account + owned workspace and emails a 6-digit code', async () => {
+      const res = await http()
+        .post('/auth/register')
+        .send({ ...linh, email: '  Linh@Aurora.dev ' })
+        .expect(201);
+      expect(res.body.data).toEqual({
+        email: linh.email,
+        verificationRequired: true,
+        resendAfter: 30,
+      });
+      expect(mailer.lastCode(linh.email)).toMatch(/^\d{6}$/);
+      expect(res.headers['set-cookie']).toBeUndefined(); // no session before verification
+    });
+
+    it('rejects a taken email with EMAIL_TAKEN', async () => {
+      await http().post('/auth/register').send(linh).expect(201);
+      const res = await http()
+        .post('/auth/register')
+        .send({ ...linh, email: 'LINH@aurora.dev' })
+        .expect(409);
+      expect((res.body as ErrorBody).error.code).toBe('EMAIL_TAKEN');
+    });
+
+    it('validates input (weak password, bad email, unknown fields)', async () => {
+      const weak = await http()
+        .post('/auth/register')
+        .send({ ...linh, password: 'password' })
+        .expect(400);
+      expect(weak.body).toMatchObject({
+        success: false,
+        error: {
+          code: 'VALIDATION_FAILED',
+          details: { password: [expect.stringContaining('too weak')] },
+        },
+      });
+      await http()
+        .post('/auth/register')
+        .send({ ...linh, email: 'not-an-email' })
+        .expect(400);
+      await http()
+        .post('/auth/register')
+        .send({ ...linh, role: 'admin' })
+        .expect(400);
+    });
+  });
+
+  describe('verify email', () => {
+    it('signs in with the right code and /me returns the owner workspace', async () => {
+      const cookie = await registerAndVerify();
+      const me = await http().get('/me').set('Cookie', cookie).expect(200);
+      const body = me.body.data as MeBody;
+      expect(body.user).toMatchObject({ email: linh.email, name: linh.name });
+      expect(body.user.emailVerifiedAt).not.toBeNull();
+      expect(body.workspaces).toEqual([
+        expect.objectContaining({
+          name: 'Aurora Labs',
+          slug: 'aurora-labs',
+          role: 'owner',
+          plan: 'free',
+        }),
+      ]);
+    });
+
+    it('rejects a wrong code, and burns the code after 5 wrong attempts', async () => {
+      await http().post('/auth/register').send(linh).expect(201);
+      const code = mailer.lastCode(linh.email);
+      const wrong = code === '000000' ? '111111' : '000000';
+      for (let i = 0; i < 5; i++) {
+        const res = await http()
+          .post('/auth/verify-email')
+          .send({ email: linh.email, code: wrong })
+          .expect(400);
+        expect((res.body as ErrorBody).error.code).toBe('INVALID_CODE');
+      }
+      await http()
+        .post('/auth/verify-email')
+        .send({ email: linh.email, code })
+        .expect(400);
+    });
+
+    it('enforces the 30 s resend cooldown', async () => {
+      await http().post('/auth/register').send(linh).expect(201);
+      const res = await http()
+        .post('/auth/verify-email/resend')
+        .send({ email: linh.email })
+        .expect(429);
+      expect(res.body).toMatchObject({
+        success: false,
+        error: {
+          code: 'RESEND_COOLDOWN',
+          details: { retryAfter: 30 },
+          path: '/auth/verify-email/resend',
+        },
+      });
+    });
+
+    it('resend answers the same for unknown emails', async () => {
+      await http()
+        .post('/auth/verify-email/resend')
+        .send({ email: 'nobody@aurora.dev' })
+        .expect(200);
+      expect(mailer.sent).toHaveLength(0);
+    });
+  });
+
+  describe('login / logout', () => {
+    it('refuses an unverified account with EMAIL_NOT_VERIFIED', async () => {
+      await http().post('/auth/register').send(linh).expect(201);
+      const res = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password })
+        .expect(403);
+      expect((res.body as ErrorBody).error.code).toBe('EMAIL_NOT_VERIFIED');
+    });
+
+    it('rejects wrong password and unknown email the same way', async () => {
+      await registerAndVerify();
+      const wrongPass = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: 'Wrong-pass1' })
+        .expect(401);
+      const unknown = await http()
+        .post('/auth/login')
+        .send({ email: 'ghost@aurora.dev', password: 'Wrong-pass1' })
+        .expect(401);
+      expect((wrongPass.body as ErrorBody).error.message).toEqual(
+        (unknown.body as ErrorBody).error.message,
+      );
+      expect((wrongPass.body as ErrorBody).error.code).toBe(
+        'INVALID_CREDENTIALS',
+      );
+    });
+
+    it('"keep me signed in" sets a 30-day httpOnly cookie; logout ends the session', async () => {
+      await registerAndVerify();
+      const login = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password, remember: true })
+        .expect(200);
+      const raw = ([] as string[])
+        .concat(login.headers['set-cookie'] ?? [])
+        .join(';');
+      expect(raw).toMatch(/HttpOnly/i);
+      expect(raw).toMatch(/SameSite=Lax/i);
+      expect(raw).toMatch(/Expires=/i);
+      const cookie = sessionCookie(login);
+
+      await http().get('/me').set('Cookie', cookie).expect(200);
+      await http().post('/auth/logout').set('Cookie', cookie).expect(204);
+      const after = await http().get('/me').set('Cookie', cookie).expect(401);
+      expect((after.body as ErrorBody).error.code).toBe('UNAUTHENTICATED');
+    });
+
+    it('without "remember" the cookie is a browser-session cookie', async () => {
+      await registerAndVerify();
+      const login = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password })
+        .expect(200);
+      const raw = ([] as string[])
+        .concat(login.headers['set-cookie'] ?? [])
+        .join(';');
+      expect(raw).not.toMatch(/Expires=/i);
+    });
+
+    it('/me needs a session', async () => {
+      await http().get('/me').expect(401);
+      await http()
+        .get('/me')
+        .set('Cookie', 'veriqa_session=forged')
+        .expect(401);
+    });
+  });
+
+  describe('forgot / reset password', () => {
+    it('answers the same for unknown emails and sends nothing', async () => {
+      const res = await http()
+        .post('/auth/forgot-password')
+        .send({ email: 'ghost@aurora.dev' })
+        .expect(200);
+      expect(res.body.data).toEqual({ sent: true, resendAfter: 30 });
+      expect(mailer.sent).toHaveLength(0);
+    });
+
+    it('resets via the emailed link, signs out other sessions, and the link works once', async () => {
+      const oldSession = await registerAndVerify();
+      await http()
+        .post('/auth/forgot-password')
+        .send({ email: linh.email })
+        .expect(200);
+      const token = mailer.lastLinkToken(linh.email);
+
+      const check = await http()
+        .post('/auth/reset-password/check')
+        .send({ token })
+        .expect(200);
+      expect(check.body.data).toEqual({
+        valid: true,
+        email: 'li••@aurora.dev',
+      });
+
+      await http()
+        .post('/auth/reset-password')
+        .send({ token, password: 'N3w-secret!' })
+        .expect(200);
+
+      await http().get('/me').set('Cookie', oldSession).expect(401);
+      await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password })
+        .expect(401);
+      await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: 'N3w-secret!' })
+        .expect(200);
+
+      const reused = await http()
+        .post('/auth/reset-password')
+        .send({ token, password: 'An0ther-pass' })
+        .expect(400);
+      expect((reused.body as ErrorBody).error.code).toBe('RESET_TOKEN_INVALID');
+    });
+
+    it('rejects an invalid or weak reset', async () => {
+      await registerAndVerify();
+      await http()
+        .post('/auth/forgot-password')
+        .send({ email: linh.email })
+        .expect(200);
+      const token = mailer.lastLinkToken(linh.email);
+      await http()
+        .post('/auth/reset-password')
+        .send({ token, password: 'short' })
+        .expect(400);
+      const bad = await http()
+        .post('/auth/reset-password/check')
+        .send({ token: 'x'.repeat(43) })
+        .expect(400);
+      expect((bad.body as ErrorBody).error.code).toBe('RESET_TOKEN_INVALID');
+    });
+  });
+});

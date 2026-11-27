@@ -1,0 +1,144 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import { UnitOfWork } from '../../../db/database.module';
+import {
+  type UserIdentity,
+  UsersRepository,
+} from '../../users/users.repository';
+import { InvitationsService } from '../../workspaces/services/invitations.service';
+import { WorkspacesService } from '../../workspaces/services/workspaces.service';
+import { AuthErrors } from '../auth.errors';
+import { EmailVerificationService } from './email-verification.service';
+import { PasswordHasher } from '../../security/password-hasher';
+import { type IssuedSession, SessionService } from './session.service';
+
+export type SignedIn = { user: UserIdentity; session: IssuedSession };
+
+/**
+ * Facade for the account flows the controller exposes. Each step is delegated:
+ * hashing → PasswordHasher, codes → EmailVerificationService, sessions → SessionService,
+ * persistence → repositories inside one UnitOfWork.
+ */
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly users: UsersRepository,
+    private readonly workspaces: WorkspacesService,
+    private readonly invitations: InvitationsService,
+    private readonly hasher: PasswordHasher,
+    private readonly verification: EmailVerificationService,
+    private readonly sessions: SessionService,
+    private readonly uow: UnitOfWork,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
+
+  /**
+   * Normal sign-up: creates the user + their first workspace (as owner), then emails a code — no session until verified.
+   * Invited sign-up (`invitationToken`): see registerInvited.
+   */
+  async register(input: {
+    name: string;
+    email: string;
+    workspace?: string;
+    password: string;
+    invitationToken?: string;
+  }): Promise<
+    | { email: string; verificationRequired: true; resendAfter: number }
+    | (SignedIn & { verificationRequired: false; workspaceId: string })
+  > {
+    if (input.invitationToken)
+      return this.registerInvited({
+        ...input,
+        invitationToken: input.invitationToken,
+      });
+
+    if (await this.users.existsByEmail(input.email))
+      throw AuthErrors.emailTaken();
+
+    const workspace = input.workspace!; // RegisterDto requires it when there is no invitation
+    const passwordHash = await this.hasher.hash(input.password);
+    await this.uow.run(async (tx) => {
+      const user = await this.users.create(
+        { email: input.email, name: input.name, passwordHash },
+        tx,
+      );
+      await this.workspaces.createWithOwner(workspace, user.id, tx);
+    });
+
+    await this.verification.sendCode(input.email, input.name);
+    return {
+      email: input.email,
+      verificationRequired: true,
+      resendAfter: this.cfg.resendCooldownS,
+    };
+  }
+
+  /**
+   * Sign-up from an invitation link: no workspace of their own, they join the inviting one with the invited role.
+   * The link was emailed to this address, which proves ownership → verified + signed in, no OTP step.
+   */
+  private async registerInvited(input: {
+    name: string;
+    email: string;
+    password: string;
+    invitationToken: string;
+  }) {
+    const inv = await this.invitations.openFor(
+      input.invitationToken,
+      input.email,
+    );
+    if (await this.users.existsByEmail(input.email))
+      throw AuthErrors.emailTaken();
+
+    const passwordHash = await this.hasher.hash(input.password);
+    const user = await this.uow.run(async (tx) => {
+      const created = await this.users.create(
+        { email: input.email, name: input.name, passwordHash },
+        tx,
+      );
+      await this.users.markEmailVerified(input.email, tx);
+      await this.invitations.joinNewUser(inv, created.id, tx);
+      return created;
+    });
+
+    return {
+      verificationRequired: false as const,
+      workspaceId: inv.workspaceId,
+      user,
+      session: await this.sessions.issue(user.id, false),
+    };
+  }
+
+  async verifyEmail(email: string, code: string): Promise<SignedIn> {
+    const user = await this.verification.verify(email, code);
+    return { user, session: await this.sessions.issue(user.id, false) };
+  }
+
+  async login(
+    email: string,
+    password: string,
+    remember: boolean,
+  ): Promise<SignedIn> {
+    const user = await this.users.findByEmail(email);
+    // Unknown email still costs one hash, so response time doesn't reveal which emails exist.
+    const ok = user?.passwordHash
+      ? await this.hasher.verify(password, user.passwordHash)
+      : await this.hasher.verifyDummy(password);
+    if (!user || !ok) throw AuthErrors.invalidCredentials();
+
+    if (!user.emailVerifiedAt) {
+      await this.verification.sendCodeIfAllowed(user.email, user.name);
+      throw AuthErrors.emailNotVerified(user.email);
+    }
+
+    const identity = { id: user.id, email: user.email, name: user.name };
+    return {
+      user: identity,
+      session: await this.sessions.issue(user.id, remember),
+    };
+  }
+
+  async logout(token: string | undefined) {
+    if (token) await this.sessions.revoke(token);
+  }
+}

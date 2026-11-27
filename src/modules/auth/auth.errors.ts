@@ -1,0 +1,51 @@
+import { HttpStatus } from '@nestjs/common';
+import { AppException } from '../../common/app.exception';
+
+/** Factory for every error the auth endpoints return — codes in one place, documented in Swagger. */
+export const AuthErrors = {
+  emailTaken: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'EMAIL_TAKEN',
+      'An account with this email already exists. Sign in instead?',
+    ),
+  invalidCredentials: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'INVALID_CREDENTIALS',
+      'Incorrect email or password.',
+    ),
+  emailNotVerified: (email: string) =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'EMAIL_NOT_VERIFIED',
+      `Verify your email first — we sent a 6-digit code to ${email}.`,
+    ),
+  invalidCode: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'INVALID_CODE',
+      'That code is incorrect or has expired. Check the latest email or resend a new code.',
+    ),
+  resendCooldown: (retryAfter: number) =>
+    new AppException(
+      HttpStatus.TOO_MANY_REQUESTS,
+      'RESEND_COOLDOWN',
+      `Wait ${retryAfter} seconds before requesting a new code.`,
+      {
+        retryAfter,
+      },
+    ),
+  resetTokenInvalid: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RESET_TOKEN_INVALID',
+      'This link has expired or was already used. Request a new one.',
+    ),
+  unauthenticated: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'UNAUTHENTICATED',
+      'Sign in to continue.',
+    ),
+};

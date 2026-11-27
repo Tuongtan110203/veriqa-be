@@ -1,0 +1,24 @@
+import { HttpStatus } from '@nestjs/common';
+import { AppException } from '../../common/app.exception';
+
+export const ProjectErrors = {
+  /** Also used when the caller isn't a member of the project's workspace. */
+  notFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'PROJECT_NOT_FOUND',
+      'Project not found.',
+    ),
+  keyTaken: (key: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'PROJECT_KEY_TAKEN',
+      `Another project in this workspace already uses the key ${key}.`,
+    ),
+  ownerNotMember: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'OWNER_NOT_MEMBER',
+      'The project owner must be a member of the workspace.',
+    ),
+};

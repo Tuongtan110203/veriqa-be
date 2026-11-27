@@ -1,0 +1,152 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import { type Executor, UnitOfWork } from '../../../db/database.module';
+import { MailTemplates } from '../../mail/mail-templates';
+import { Mailer } from '../../mail/mailer';
+import { TokenService } from '../../security/token.service';
+import {
+  type UserIdentity,
+  UsersRepository,
+} from '../../users/users.repository';
+import { InvitationsRepository } from '../repositories/invitations.repository';
+import { MembersRepository } from '../repositories/members.repository';
+import { WorkspacesRepository } from '../repositories/workspaces.repository';
+import {
+  type AssignableRole,
+  type Membership,
+  type MemberRole,
+  Roles,
+} from '../roles';
+import { WorkspaceErrors } from '../workspaces.errors';
+
+/** Invite by email → single-use link (7 days) → the invited user accepts and becomes a member. */
+@Injectable()
+export class InvitationsService {
+  constructor(
+    private readonly invitations: InvitationsRepository,
+    private readonly members: MembersRepository,
+    private readonly workspaces: WorkspacesRepository,
+    private readonly users: UsersRepository,
+    private readonly tokens: TokenService,
+    private readonly mailer: Mailer,
+    private readonly uow: UnitOfWork,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
+
+  listOpen(membership: Membership) {
+    return this.invitations.listOpen(membership.workspaceId);
+  }
+
+  /** Admins invite member/viewer, the owner can also invite admins. Re-inviting resends. */
+  async invite(
+    actor: Membership,
+    inviter: UserIdentity,
+    email: string,
+    role: AssignableRole,
+  ) {
+    if (!Roles.outranks(actor.role, role))
+      throw WorkspaceErrors.cannotManageMember();
+
+    const existing = await this.users.findByEmail(email);
+    if (existing && (await this.members.find(actor.workspaceId, existing.id))) {
+      throw WorkspaceErrors.alreadyMember();
+    }
+    const workspace = await this.workspaces.findById(actor.workspaceId);
+    if (!workspace) throw WorkspaceErrors.notFound();
+
+    const token = this.tokens.random();
+    const invitation = await this.invitations.createReplacingOpen({
+      workspaceId: actor.workspaceId,
+      email,
+      role,
+      tokenHash: this.tokens.hash('invite', token),
+      invitedBy: inviter.id,
+      expiresAt: new Date(Date.now() + this.cfg.inviteTtlMs),
+    });
+
+    const link = `${this.cfg.appUrl}/invite?token=${encodeURIComponent(token)}`;
+    await this.mailer.send(
+      MailTemplates.workspaceInvitation(
+        email,
+        inviter.name,
+        workspace.name,
+        link,
+        this.cfg.inviteTtlMs / 86_400_000,
+      ),
+    );
+    return {
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      expiresAt: invitation.expiresAt,
+    };
+  }
+
+  async revoke(actor: Membership, invitationId: string) {
+    if (!(await this.invitations.revoke(actor.workspaceId, invitationId))) {
+      throw WorkspaceErrors.invitationNotFound();
+    }
+  }
+
+  /** For the accept screen (public): who invited me, to which workspace, as what. */
+  async check(token: string) {
+    const inv = await this.findOpen(token);
+    return {
+      workspaceName: inv.workspaceName,
+      invitedBy: inv.invitedByName,
+      email: inv.email,
+      role: inv.role,
+      expiresAt: inv.expiresAt,
+    };
+  }
+
+  /** The signed-in user accepts — only if the invite was sent to their email. */
+  async accept(token: string, user: UserIdentity) {
+    const inv = await this.findOpen(token);
+    if (inv.email.toLowerCase() !== user.email.toLowerCase()) {
+      throw WorkspaceErrors.invitationEmailMismatch(inv.email);
+    }
+    if (await this.members.find(inv.workspaceId, user.id))
+      throw WorkspaceErrors.alreadyMember();
+
+    await this.uow.run(async (tx) => {
+      await this.members.add(inv.workspaceId, user.id, inv.role, tx);
+      await this.invitations.markAccepted(inv.id, tx);
+    });
+    return {
+      workspaceId: inv.workspaceId,
+      workspaceName: inv.workspaceName,
+      role: inv.role,
+    };
+  }
+
+  /**
+   * Sign-up from an invitation link: the open invitation behind `token`, checked against the email
+   * being registered. Throws INVITATION_INVALID / INVITATION_EMAIL_MISMATCH.
+   */
+  async openFor(token: string, email: string) {
+    const inv = await this.findOpen(token);
+    if (inv.email.toLowerCase() !== email.toLowerCase()) {
+      throw WorkspaceErrors.invitationEmailMismatch(inv.email);
+    }
+    return inv;
+  }
+
+  /** Makes a just-created user a member per the invitation and closes it. Runs inside the caller's transaction. */
+  async joinNewUser(
+    inv: { id: string; workspaceId: string; role: MemberRole },
+    userId: string,
+    tx: Executor,
+  ) {
+    await this.members.add(inv.workspaceId, userId, inv.role, tx);
+    await this.invitations.markAccepted(inv.id, tx);
+  }
+
+  private async findOpen(token: string) {
+    const inv = await this.invitations.findOpenByTokenHash(
+      this.tokens.hash('invite', token),
+    );
+    if (!inv) throw WorkspaceErrors.invitationInvalid();
+    return inv;
+  }
+}
