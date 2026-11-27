@@ -11,7 +11,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   steps, tags, bulk, import, revisions, stats) + seed `db/seed/phase1.ts` (31 cases from FE mock). FE: Test Cases page
   works per selected project (`lib/test-cases.ts` → `useTestProject`), Suites tree/editor, Table (server filter/sort/
   pagination/bulk/export), drawer with edit history, create dialog, CSV/XLSX import (`read-excel-file@9.3.14`).
-  Still mock: ⌘K "Test cases" group, Code/Runs tabs (phases 3/6), MCP import sources (phase 5).
+  Drawer "Properties" edits suite/type/module/owner/automation/tags; History shows old → new (`diffRevision`);
+  bulk add/remove tags; ⌘K searches real cases across projects (`/test-cases?project=&open=`).
+  Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
+  Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
   (`0002`–`0010` pending).
 - e2e: 47 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
