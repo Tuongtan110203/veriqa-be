@@ -40,7 +40,6 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Open items
 
-- Push both repos: add `~/.ssh/id_personal.pub` to GitHub (Tuongtan110203), create `veriqa-be` / `veriqa-fe`, then `git push -u origin main`.
 - Rotate the Gmail app password in `.env` (it was pasted in chat).
 - FE: no UI for permanent project delete or the archived-projects list; ⌘K palette, Run-suite dialog and Dashboard
   "recent projects" still show mock projects.
