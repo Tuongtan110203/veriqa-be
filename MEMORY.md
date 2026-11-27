@@ -17,7 +17,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
   (`0002`–`0010` pending).
-- e2e: 48 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
+- e2e: 49 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + `lib/api/endpoints.ts`;
   other screens still use `lib/mock-data.ts` by design.
 
@@ -71,6 +71,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - 2026-11-26 — Database-first: SQL files per roadmap phase are the source of truth; Drizzle schema is generated.
 
 ## Open items
+
+- Terms / Privacy (`D:\Veriqa-FE\app\terms`, `app\privacy`) are drafts: replace placeholders in `lib/legal.ts`
+  (legal entity, `legal@` / `privacy@veriqa.example`, governing law = Vietnam assumed) and get a lawyer's review before launch.
+- No account-deletion / data-export endpoint yet — the Privacy Policy says users email us for it.
 
 - Optional: Google / magic-link login (roadmap said Auth.js).
 - README.md still describes some pre-envelope behaviour in places — keep it in sync when touching the API.

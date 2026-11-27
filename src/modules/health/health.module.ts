@@ -1,0 +1,13 @@
+import { Module } from '@nestjs/common';
+import { MailModule } from '../mail/mail.module';
+import { HealthController } from './health.controller';
+import { HealthRepository } from './health.repository';
+import { HealthService } from './health.service';
+
+/** Public GET /health for the /status page and uptime monitors. */
+@Module({
+  imports: [MailModule],
+  controllers: [HealthController],
+  providers: [HealthRepository, HealthService],
+})
+export class HealthModule {}

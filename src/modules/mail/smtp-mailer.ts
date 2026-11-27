@@ -30,6 +30,7 @@ export function smtpConfigFromEnv(): SmtpConfig | null {
 /** Real delivery over SMTP (Gmail, Mailtrap, SES SMTP, Resend SMTP, …). */
 @Injectable()
 export class SmtpMailer extends Mailer {
+  override readonly delivers = true;
   private readonly logger = new Logger('Mail');
   private readonly transport: Transporter;
 

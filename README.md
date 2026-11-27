@@ -22,7 +22,7 @@ npm run start:dev                # API http://localhost:4000 · Swagger http://l
 ## Test
 
 ```powershell
-npm run test:e2e   # 48 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
+npm run test:e2e   # 49 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
 ```
 
 Test chạy trên **DB riêng `veriqa_test`** (`.env.test`), xoá dữ liệu trước mỗi test, không đụng DB dev. Lần đầu tạo DB test:
@@ -128,6 +128,10 @@ Mọi route dưới `/projects/:projectId` (viewer đọc, member ghi; không ph
 Giá trị enum: priority `critical·high·medium·low`, type `functional·regression·smoke·api·ui·e2e·performance·security`,
 status `draft·in_review·active·deprecated`, format `steps·markdown·gherkin` (Markdown/Gherkin nằm trong `body`),
 lastResult `passed·failed·flaky·skipped·not_run` (phase 3 mới cập nhật). Tag không phân biệt hoa thường, tối đa 20 tag/case.
+
+### Health
+`GET /health` (public, luôn trả 200 — đọc `status`): `operational | degraded | down` tổng và từng phần `api`, `database`
+(`latencyMs`), `email` (`delivery: smtp | log`). Không lộ host, key hay config. FE trang `/status` gọi mỗi 30 giây.
 
 ### Bảo mật
 - Mật khẩu hash bằng scrypt.

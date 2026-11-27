@@ -11,6 +11,8 @@ export interface MailMessage {
  * (it doubles as the DI token); MailModule binds the adapter.
  */
 export abstract class Mailer {
+  /** True when messages reach real inboxes (SMTP); false when they are only logged/captured. */
+  readonly delivers: boolean = false;
   abstract send(message: MailMessage): Promise<void>;
 }
 
