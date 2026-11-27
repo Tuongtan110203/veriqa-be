@@ -15,6 +15,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-11-27 — Gmail app password in `.env` is **not** being rotated (user's call: it was only pasted in chat).
+- 2026-11-27 — FE Projects page has an Active/Archived switch; archived cards offer Restore (member+) and
+  "Delete permanently" (admin+, type the project key). ⌘K, Run-suite dialog and Dashboard "recent projects" read real
+  projects via `lib/use-projects.ts`; their test/run numbers stay 0 until phases 1 and 3.
+
 - 2026-11-27 — **Git uses the personal account, not the company one.** Both repos (`main`) have local
   `user.name Tuongtan110203` / `user.email tuongtan110203@gmail.com` (global config stays the company account).
   Remote `git@github-personal:Tuongtan110203/veriqa-{be,fe}.git`; SSH alias `github-personal` → key `~/.ssh/id_personal`.
@@ -40,9 +45,6 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Open items
 
-- Rotate the Gmail app password in `.env` (it was pasted in chat).
-- FE: no UI for permanent project delete or the archived-projects list; ⌘K palette, Run-suite dialog and Dashboard
-  "recent projects" still show mock projects.
 - Optional: Google / magic-link login (roadmap said Auth.js).
 - README.md still describes some pre-envelope behaviour in places — keep it in sync when touching the API.
 
