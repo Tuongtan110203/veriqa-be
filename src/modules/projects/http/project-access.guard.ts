@@ -9,7 +9,7 @@ import {
 } from '../../workspaces/roles';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import { ProjectErrors } from '../projects.errors';
-import { ProjectsRepository } from '../projects.repository';
+import { ProjectsService } from '../projects.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,7 +22,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class ProjectAccessGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly projects: ProjectsRepository,
+    private readonly projects: ProjectsService,
     private readonly access: WorkspaceAccessService,
   ) {}
 

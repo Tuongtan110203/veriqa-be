@@ -7,13 +7,23 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - **Roadmap phase 0 (foundation) is done** for BE + FE: auth, profile, workspaces/members/invitations, projects.
   Roadmap: `D:\Veriqa-FE\ROADMAP.md`; tracker: `Veriqa-Roadmap.xlsx` in this repo.
-- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Only migration `0000_foundation` is applied
-  (`0001`–`0010` pending — apply `--phase 1` when phase 1 starts).
-- e2e: 39 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects).
+- **Phase 1 (test management) started 2026-11-27.** BE API done (`src/modules/test-management/`: suites, test cases,
+  steps, tags, bulk, import, revisions) + seed `db/seed/phase1.ts` (31 cases from FE mock). **FE not wired yet** —
+  Test Cases / Suites / case drawer / create dialog / import dialog still read `lib/mock-data.ts`.
+- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000_foundation`, `0001_test_management`
+  (`0002`–`0010` pending).
+- e2e: 47 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + `lib/api/endpoints.ts`;
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-11-27 — Phase 1 rules: test cases are **soft-deleted** (`deleted_at`, restorable); deleting a suite deletes its
+  sub-suites but keeps their cases (unassigned). History = one full snapshot per real change (no-op saves add none);
+  delete/restore also add a version. Import is all-or-nothing, the FE parses CSV/Excel and posts JSON rows (≤ 1000).
+  JSON body limit raised to **2 MB** for that. Bulk ops silently skip ids outside the project.
+- 2026-11-27 — `ProjectsModule` exports `ProjectsService` + `ProjectAccessGuard`; feature modules under
+  `/projects/:projectId/…` import `ProjectsModule` + `WorkspacesModule` and reuse the guard (it no longer uses the repo).
 
 - 2026-11-27 — Gmail app password in `.env` is **not** being rotated (user's call: it was only pasted in chat).
 - 2026-11-27 — FE Projects page has an Active/Archived switch; archived cards offer Restore (member+) and
@@ -49,6 +59,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - README.md still describes some pre-envelope behaviour in places — keep it in sync when touching the API.
 
 ## Gotchas
+
+- Drizzle drops the table name from `${table.col}` inside `sql\`\`` when the query has a single table, so a correlated
+  subquery like `where j.tag_id = ${tags.id}` silently compares the wrong `id`. Write the outer ref as `"tags"."id"`.
 
 - `npm run build` while `start:dev` is running deletes `dist/` under the watcher; for a second instance build to another
   dir: `npx tsc -p tsconfig.build.json --outDir dist-qa` (delete it afterwards).

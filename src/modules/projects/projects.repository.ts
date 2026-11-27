@@ -17,7 +17,7 @@ import {
   type Executor,
   InjectDb,
 } from '../../db/database.module';
-import { projects, projectStars, users } from '../../db/schema';
+import { projects, projectStars, testCases, users } from '../../db/schema';
 
 export type Project = typeof projects.$inferSelect;
 export type ProjectInsert = typeof projects.$inferInsert;
@@ -54,6 +54,8 @@ export class ProjectsRepository {
       color: p.color,
       owner: { id: users.id, name: users.name, color: users.color },
       starred: sql<boolean>`exists (select 1 from ${projectStars} s where s.project_id = ${p.id} and s.user_id = ${userId})`,
+      testCaseCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null)`,
+      automatedCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null and c.automated)`,
       archivedAt: p.archivedAt,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,

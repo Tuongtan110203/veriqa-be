@@ -1,5 +1,5 @@
 /**
- * npm run db:seed — wipes the phase-0 tables and loads the sample data in db/seed/phase0.ts.
+ * npm run db:seed — wipes users/workspaces (and everything under them) and loads db/seed/phase0.ts + phase1.ts.
  * Dev only: refuses to run when NODE_ENV=production.
  */
 import { sql } from 'drizzle-orm';
@@ -11,9 +11,17 @@ import {
   seedUsers,
   seedWorkspaces,
 } from '../db/seed/phase0';
+import { seedCases } from '../db/seed/phase1';
 import {
+  projectCounters,
   projects,
   projectStars,
+  suites,
+  tags,
+  testCaseRevisions,
+  testCases,
+  testCaseTags,
+  testSteps,
   users,
   workspaceMembers,
   workspaces,
@@ -84,6 +92,7 @@ async function main() {
         }
       }
 
+      const projectIds = new Map<string, string>();
       for (const p of seedProjects) {
         const [row] = await tx
           .insert(projects)
@@ -98,16 +107,110 @@ async function main() {
             ownerId: userIds.get(p.owner),
           })
           .returning({ id: projects.id });
+        projectIds.set(p.key, row.id);
         for (const userKey of p.starredBy) {
           await tx
             .insert(projectStars)
             .values({ projectId: row.id, userId: userIds.get(userKey)! });
         }
       }
+
+      // Phase 1 — one suite per module, cases with steps/tags, and history v1.
+      const suiteIds = new Map<string, string>();
+      const tagIds = new Map<string, string>();
+      const maxNumber = new Map<string, number>();
+      for (const c of seedCases) {
+        const projectId = projectIds.get(c.project)!;
+        const suiteKey = `${c.project}/${c.module}`;
+        if (!suiteIds.has(suiteKey)) {
+          const position = [...suiteIds.keys()].filter((k) =>
+            k.startsWith(`${c.project}/`),
+          ).length;
+          const [s] = await tx
+            .insert(suites)
+            .values({ projectId, name: c.module, position })
+            .returning({ id: suites.id });
+          suiteIds.set(suiteKey, s.id);
+        }
+        const ownerId = userIds.get(c.owner)!;
+        const [row] = await tx
+          .insert(testCases)
+          .values({
+            projectId,
+            suiteId: suiteIds.get(suiteKey),
+            number: c.number,
+            title: c.title,
+            module: c.module,
+            priority: c.priority,
+            type: c.type,
+            status: c.status,
+            preconditions: c.preconditions,
+            automated: c.automated,
+            ownerId,
+            createdBy: ownerId,
+            lastResult: c.lastResult,
+            lastRunAt: c.lastResult === 'not_run' ? null : sql`now()`,
+          })
+          .returning({ id: testCases.id });
+        await tx.insert(testSteps).values(
+          c.steps.map((s, i) => ({
+            testCaseId: row.id,
+            position: i + 1,
+            action: s.action,
+            data: s.data ?? null,
+            expected: s.expected,
+          })),
+        );
+        for (const name of c.tags) {
+          const tagKey = `${c.project}/${name}`;
+          if (!tagIds.has(tagKey)) {
+            const [t] = await tx
+              .insert(tags)
+              .values({ projectId, name })
+              .returning({ id: tags.id });
+            tagIds.set(tagKey, t.id);
+          }
+          await tx
+            .insert(testCaseTags)
+            .values({ testCaseId: row.id, tagId: tagIds.get(tagKey)! });
+        }
+        await tx.insert(testCaseRevisions).values({
+          testCaseId: row.id,
+          version: 1,
+          snapshot: {
+            title: c.title,
+            suiteId: suiteIds.get(suiteKey),
+            module: c.module,
+            priority: c.priority,
+            type: c.type,
+            status: c.status,
+            format: 'steps',
+            preconditions: c.preconditions,
+            body: null,
+            automated: c.automated,
+            ownerId,
+            steps: c.steps.map((s) => ({ ...s, data: s.data ?? null })),
+            tags: [...c.tags].sort(),
+          },
+          changedFields: ['created'],
+          changedBy: ownerId,
+        });
+        maxNumber.set(
+          c.project,
+          Math.max(maxNumber.get(c.project) ?? 0, c.number),
+        );
+      }
+      // New cases continue after the seeded numbers.
+      for (const [key, last] of maxNumber)
+        await tx.insert(projectCounters).values({
+          projectId: projectIds.get(key)!,
+          entity: 'test_case',
+          lastValue: last,
+        });
     });
 
     console.log(
-      `✓ Seeded ${seedUsers.length} users, ${seedWorkspaces.length} workspaces, ${seedProjects.length} projects.\n` +
+      `✓ Seeded ${seedUsers.length} users, ${seedWorkspaces.length} workspaces, ${seedProjects.length} projects, ${seedCases.length} test cases.\n` +
         `  Sign in as any of them, e.g. ${seedUsers[0].email}, with the password from SEED_PASSWORD (default in db/seed/phase0.ts).`,
     );
   } finally {

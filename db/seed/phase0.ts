@@ -49,7 +49,7 @@ export const seedUsers = [
   },
 ] as const;
 
-type UserKey = (typeof seedUsers)[number]['key'];
+export type UserKey = (typeof seedUsers)[number]['key'];
 type Role = 'owner' | 'admin' | 'member' | 'viewer';
 
 export const seedWorkspaces: {

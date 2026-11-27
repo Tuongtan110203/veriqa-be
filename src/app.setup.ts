@@ -11,8 +11,9 @@ import { appValidationPipe } from './common/http/validation';
  * CORS, Swagger UI at /swagger.
  */
 export function setupApp(app: INestApplication) {
-  // Room for an inline avatar image (≤ 150 KB, see profile.dto.ts); Express' default is 100 KB.
-  (app as NestExpressApplication).useBodyParser('json', { limit: '300kb' });
+  // Largest bodies: a test-case import (≤ 1000 rows, see test-cases.dto.ts) and an inline avatar
+  // (≤ 150 KB, see profile.dto.ts). Express' default is 100 KB.
+  (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
   app.use(cookieParser());
   app.useGlobalPipes(appValidationPipe());
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());

@@ -22,14 +22,14 @@ npm run start:dev                # API http://localhost:4000 · Swagger http://l
 ## Test
 
 ```powershell
-npm run test:e2e   # 39 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects
+npm run test:e2e   # 47 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
 ```
 
 Test chạy trên **DB riêng `veriqa_test`** (`.env.test`), xoá dữ liệu trước mỗi test, không đụng DB dev. Lần đầu tạo DB test:
 
 ```powershell
 psql -U postgres -c "CREATE DATABASE veriqa_test"
-$env:DATABASE_URL="postgres://postgres:<pass>@localhost:5432/veriqa_test"; npm run db:migrate -- --phase 0
+$env:DATABASE_URL="postgres://postgres:<pass>@localhost:5432/veriqa_test"; npm run db:migrate -- --phase 1
 ```
 
 ## API Phase 0
@@ -100,7 +100,33 @@ Link mời hết hạn sau 7 ngày, dùng 1 lần, có dạng `APP_URL/invite?to
 | DELETE | `/projects/:projectId` | admin | Xoá vĩnh viễn |
 | PUT / DELETE | `/projects/:projectId/star` | viewer | Đánh sao / bỏ sao (riêng từng người) |
 
-Project trả về có `owner { id, name, color }` và `starred` (của người đang gọi). Key: 2–10 ký tự chữ/số, bắt đầu bằng chữ, tự viết hoa, không trùng trong workspace.
+Project trả về có `owner { id, name, color }`, `starred` (của người đang gọi), `testCaseCount` và `automatedCount`. Key: 2–10 ký tự chữ/số, bắt đầu bằng chữ, tự viết hoa, không trùng trong workspace.
+
+## API Phase 1 — Quản lý test case
+
+Mọi route dưới `/projects/:projectId` (viewer đọc, member ghi; không phải thành viên → `PROJECT_NOT_FOUND`).
+
+| Method | Route | Quyền tối thiểu | Mô tả |
+|---|---|---|---|
+| GET | `/suites` | viewer | Toàn bộ suite, danh sách phẳng (`parentId`, `position`, `caseCount`) — FE tự dựng cây |
+| POST | `/suites` | member | Tạo suite, có thể nằm trong suite khác (`SUITE_NOT_FOUND`) |
+| PATCH | `/suites/:suiteId` | member | Đổi tên/mô tả, chuyển chỗ, đổi thứ tự (`SUITE_CYCLE`) |
+| DELETE | `/suites/:suiteId` | member | Xoá suite và suite con; test case được giữ lại, không còn suite |
+| GET | `/test-cases?q=&suiteId=&status=&priority=&type=&lastResult=&tags=&automated=&ownerId=&sort=&order=&page=&pageSize=` | viewer | Tìm, lọc, sort, phân trang ở server. Bộ lọc nhiều giá trị cách nhau bằng dấu phẩy; `suiteId` gồm cả suite con, `suiteId=none` = chưa có suite; `meta = { page, pageSize, total }`, `pageSize` ≤ 200 |
+| POST | `/test-cases` | member | Tạo, đánh số `<KEY>-<n>` (`OWNER_NOT_MEMBER`, `SUITE_NOT_FOUND`) |
+| GET | `/test-cases/:caseId` | viewer | Chi tiết kèm `steps` (`TEST_CASE_NOT_FOUND`) |
+| PATCH | `/test-cases/:caseId` | member | Sửa; gửi `steps` / `tags` là thay cả danh sách. Mỗi lần có thay đổi thật thì thêm 1 phiên bản lịch sử |
+| DELETE | `/test-cases/:caseId` | member | Xoá mềm |
+| POST | `/test-cases/:caseId/restore` | member | Khôi phục (nút "Undo") |
+| GET | `/test-cases/:caseId/revisions` | viewer | Lịch sử: version, trường đã đổi, ai đổi, khi nào, snapshot |
+| POST | `/test-cases/bulk` | member | `{ ids, patch: { status, priority, type, suiteId, ownerId, automated, addTags, removeTags } }` → `{ updated }` |
+| POST | `/test-cases/bulk-delete` | member | `{ ids }` → `{ deleted }`; id ngoài project bị bỏ qua |
+| POST | `/test-cases/import` | member | `{ suiteId?, cases: [...] }` (≤ 1000 dòng FE đã đọc từ CSV/Excel), tất cả hoặc không gì cả → `{ created, ids }` |
+| GET | `/tags` | viewer | Tag của project kèm `caseCount` |
+
+Giá trị enum: priority `critical·high·medium·low`, type `functional·regression·smoke·api·ui·e2e·performance·security`,
+status `draft·in_review·active·deprecated`, format `steps·markdown·gherkin` (Markdown/Gherkin nằm trong `body`),
+lastResult `passed·failed·flaky·skipped·not_run` (phase 3 mới cập nhật). Tag không phân biệt hoa thường, tối đa 20 tag/case.
 
 ### Bảo mật
 - Mật khẩu hash bằng scrypt.

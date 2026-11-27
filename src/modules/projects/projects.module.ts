@@ -12,5 +12,8 @@ import { ProjectsService } from './projects.service';
   imports: [WorkspacesModule],
   controllers: [WorkspaceProjectsController, ProjectsController],
   providers: [ProjectsRepository, ProjectsService, ProjectAccessGuard],
+  // Feature modules under /projects/:projectId/… (test management, …) reuse the guard and project lookup.
+  // They must also import WorkspacesModule, which the guard depends on.
+  exports: [ProjectsService, ProjectAccessGuard],
 })
 export class ProjectsModule {}

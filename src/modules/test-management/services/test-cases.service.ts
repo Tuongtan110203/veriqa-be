@@ -1,0 +1,367 @@
+import { Injectable } from '@nestjs/common';
+import { WithMeta } from '../../../common/http/api-response';
+import { type Executor, UnitOfWork } from '../../../db/database.module';
+import type { Membership } from '../../workspaces/roles';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
+import type {
+  BulkPatchDto,
+  CreateTestCaseDto,
+  ImportTestCasesDto,
+  ListTestCasesQuery,
+  UpdateTestCaseDto,
+} from '../dto/test-cases.dto';
+import { RevisionsRepository } from '../repositories/revisions.repository';
+import { TagsRepository } from '../repositories/tags.repository';
+import {
+  type CaseFilters,
+  type TestCaseFields,
+  TestCasesRepository,
+} from '../repositories/test-cases.repository';
+import { TestManagementErrors } from '../test-management.errors';
+import { SuitesService } from './suites.service';
+
+/** Fields that make up a version in the edit history (and are compared to find what changed). */
+const TRACKED = [
+  'title',
+  'suiteId',
+  'module',
+  'priority',
+  'type',
+  'status',
+  'format',
+  'preconditions',
+  'body',
+  'automated',
+  'ownerId',
+  'steps',
+  'tags',
+] as const;
+type Snapshot = Record<(typeof TRACKED)[number], unknown>;
+
+/** Test-case use cases. Callers are authorised by ProjectAccessGuard (viewer reads, member writes). */
+@Injectable()
+export class TestCasesService {
+  constructor(
+    private readonly cases: TestCasesRepository,
+    private readonly tags: TagsRepository,
+    private readonly revisions: RevisionsRepository,
+    private readonly suites: SuitesService,
+    private readonly access: WorkspaceAccessService,
+    private readonly uow: UnitOfWork,
+  ) {}
+
+  async list(projectId: string, q: ListTestCasesQuery) {
+    const filters: CaseFilters = {
+      q: q.q,
+      status: q.status,
+      priority: q.priority,
+      type: q.type,
+      lastResult: q.lastResult,
+      tags: q.tags,
+      automated: q.automated,
+      ownerId: q.ownerId,
+    };
+    if (q.suiteId === 'none') filters.suiteIds = [null];
+    else if (q.suiteId)
+      filters.suiteIds = await this.suites.subtree(projectId, q.suiteId);
+
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 50;
+    const { items, total } = await this.cases.list(
+      projectId,
+      filters,
+      { by: q.sort ?? 'number', dir: q.order ?? 'asc' },
+      { page, pageSize },
+    );
+    return new WithMeta(items, { page, pageSize, total });
+  }
+
+  async get(projectId: string, caseId: string) {
+    const found = await this.cases.findDetail(projectId, caseId);
+    if (!found) throw TestManagementErrors.caseNotFound();
+    return found;
+  }
+
+  async create(m: Membership, projectId: string, dto: CreateTestCaseDto) {
+    const id = await this.uow.run((tx) =>
+      this.createOne(m, projectId, dto, null, tx),
+    );
+    return this.get(projectId, id);
+  }
+
+  /** All rows or none: one invalid suite/owner aborts the whole import. */
+  async import(m: Membership, projectId: string, dto: ImportTestCasesDto) {
+    const ids = await this.uow.run(async (tx) => {
+      const out: string[] = [];
+      for (const row of dto.cases)
+        out.push(
+          await this.createOne(m, projectId, row, dto.suiteId ?? null, tx),
+        );
+      return out;
+    });
+    return { created: ids.length, ids };
+  }
+
+  async update(
+    m: Membership,
+    projectId: string,
+    caseId: string,
+    dto: UpdateTestCaseDto,
+  ) {
+    await this.uow.run(async (tx) => {
+      const before = await this.snapshot(projectId, caseId, tx);
+      if (!before) throw TestManagementErrors.caseNotFound();
+      await this.assertRefs(m, projectId, dto.suiteId, dto.ownerId);
+
+      const { steps, tags, ...fields } = dto;
+      await this.cases.update([caseId], this.fields(fields), tx);
+      if (steps) await this.cases.replaceSteps(caseId, this.steps(steps), tx);
+      if (tags)
+        await this.tags.setForCases(
+          [caseId],
+          await this.tags.ensure(projectId, tags, tx),
+          tx,
+        );
+      if (steps || tags) await this.cases.touch([caseId], tx);
+
+      const after = (await this.snapshot(projectId, caseId, tx))!;
+      const changed = TRACKED.filter(
+        (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
+      );
+      if (changed.length)
+        await this.revisions.append(
+          [{ caseId, snapshot: after, changedFields: changed }],
+          m.userId,
+          tx,
+        );
+    });
+    return this.get(projectId, caseId);
+  }
+
+  /** Same patch on many cases; ids outside the project (or deleted) are skipped, not errors. */
+  async bulkUpdate(
+    m: Membership,
+    projectId: string,
+    ids: string[],
+    patch: BulkPatchDto,
+  ) {
+    const { addTags, removeTags, ...fields } = patch;
+    const live = await this.cases.liveIds(projectId, ids);
+    await this.uow.run(async (tx) => {
+      await this.assertRefs(m, projectId, fields.suiteId, fields.ownerId);
+      const before = new Map<string, Snapshot>();
+      for (const id of live)
+        before.set(id, (await this.snapshot(projectId, id, tx))!);
+
+      await this.cases.update(live, this.fields(fields), tx);
+      if (addTags?.length)
+        await this.tags.addToCases(
+          live,
+          await this.tags.ensure(projectId, addTags, tx),
+          tx,
+        );
+      if (removeTags?.length)
+        await this.tags.removeFromCases(
+          live,
+          await this.tags.idsFor(projectId, removeTags, tx),
+          tx,
+        );
+      if (addTags?.length || removeTags?.length)
+        await this.cases.touch(live, tx);
+
+      const entries: {
+        caseId: string;
+        snapshot: Snapshot;
+        changedFields: string[];
+      }[] = [];
+      for (const id of live) {
+        const after = (await this.snapshot(projectId, id, tx))!;
+        const was = before.get(id)!;
+        const changed = TRACKED.filter(
+          (k) => JSON.stringify(was[k]) !== JSON.stringify(after[k]),
+        );
+        if (changed.length)
+          entries.push({ caseId: id, snapshot: after, changedFields: changed });
+      }
+      await this.revisions.append(entries, m.userId, tx);
+    });
+    return { updated: live.length };
+  }
+
+  /** Soft delete (restorable). */
+  async delete(m: Membership, projectId: string, ids: string[]) {
+    const live = await this.cases.liveIds(projectId, ids);
+    await this.uow.run(async (tx) => {
+      await this.cases.setDeleted(live, true, tx);
+      await this.revisions.append(
+        await this.entries(projectId, live, ['deleted'], tx),
+        m.userId,
+        tx,
+      );
+    });
+    return { deleted: live.length };
+  }
+
+  async deleteOne(m: Membership, projectId: string, caseId: string) {
+    const { deleted } = await this.delete(m, projectId, [caseId]);
+    if (!deleted) throw TestManagementErrors.caseNotFound();
+  }
+
+  /** Undo a delete. */
+  async restore(m: Membership, projectId: string, caseId: string) {
+    const row = await this.cases.findRow(projectId, caseId);
+    if (!row) throw TestManagementErrors.caseNotFound();
+    if (row.deletedAt)
+      await this.uow.run(async (tx) => {
+        await this.cases.setDeleted([caseId], false, tx);
+        await this.revisions.append(
+          await this.entries(projectId, [caseId], ['restored'], tx),
+          m.userId,
+          tx,
+        );
+      });
+    return this.get(projectId, caseId);
+  }
+
+  async history(projectId: string, caseId: string) {
+    const row = await this.cases.findRow(projectId, caseId);
+    if (!row) throw TestManagementErrors.caseNotFound();
+    return this.revisions.list(caseId);
+  }
+
+  tagList(projectId: string) {
+    return this.tags.list(projectId);
+  }
+
+  /* ---------- helpers ---------- */
+
+  private async createOne(
+    m: Membership,
+    projectId: string,
+    dto: CreateTestCaseDto,
+    defaultSuite: string | null,
+    tx: Executor,
+  ) {
+    const suiteId = dto.suiteId !== undefined ? dto.suiteId : defaultSuite;
+    const ownerId = dto.ownerId !== undefined ? dto.ownerId : m.userId;
+    await this.assertRefs(m, projectId, suiteId, ownerId);
+    const { steps, tags, ...fields } = dto;
+    const created = await this.cases.create(
+      projectId,
+      { ...this.fields(fields), title: dto.title, suiteId, ownerId },
+      m.userId,
+      tx,
+    );
+    if (steps?.length)
+      await this.cases.replaceSteps(created.id, this.steps(steps), tx);
+    if (tags?.length)
+      await this.tags.setForCases(
+        [created.id],
+        await this.tags.ensure(projectId, tags, tx),
+        tx,
+      );
+    await this.revisions.append(
+      await this.entries(projectId, [created.id], ['created'], tx),
+      m.userId,
+      tx,
+    );
+    return created.id;
+  }
+
+  /** Suite must be in the project; owner must be a workspace member. */
+  private async assertRefs(
+    m: Membership,
+    projectId: string,
+    suiteId: string | null | undefined,
+    ownerId: string | null | undefined,
+  ) {
+    if (suiteId) await this.suites.require(projectId, suiteId);
+    if (ownerId && ownerId !== m.userId) {
+      try {
+        await this.access.require(m.workspaceId, ownerId);
+      } catch {
+        throw TestManagementErrors.ownerNotMember();
+      }
+    }
+  }
+
+  private fields(
+    dto: Omit<UpdateTestCaseDto, 'steps' | 'tags'>,
+  ): Partial<TestCaseFields> {
+    return {
+      title: dto.title,
+      suiteId: dto.suiteId,
+      module: dto.module === '' ? null : dto.module,
+      priority: dto.priority,
+      type: dto.type,
+      status: dto.status,
+      format: dto.format,
+      preconditions: dto.preconditions,
+      body: dto.body,
+      automated: dto.automated,
+      ownerId: dto.ownerId,
+    };
+  }
+
+  private steps(steps: NonNullable<CreateTestCaseDto['steps']>) {
+    return steps.map((s) => ({
+      action: s.action,
+      data: s.data || null,
+      expected: s.expected ?? '',
+    }));
+  }
+
+  private async snapshot(
+    projectId: string,
+    caseId: string,
+    tx: Executor,
+  ): Promise<Snapshot | undefined> {
+    const d = await this.cases.findDetail(projectId, caseId, {}, tx);
+    return d && this.snapshotOf(d);
+  }
+
+  /** History entries with the current state of each case (deleted ones included). */
+  private async entries(
+    projectId: string,
+    ids: string[],
+    changedFields: string[],
+    tx: Executor,
+  ) {
+    const out: {
+      caseId: string;
+      snapshot: Snapshot;
+      changedFields: string[];
+    }[] = [];
+    for (const id of ids) {
+      const d = await this.cases.findDetail(
+        projectId,
+        id,
+        { withDeleted: true },
+        tx,
+      );
+      if (d)
+        out.push({ caseId: id, snapshot: this.snapshotOf(d), changedFields });
+    }
+    return out;
+  }
+
+  private snapshotOf(
+    d: NonNullable<Awaited<ReturnType<TestCasesRepository['findDetail']>>>,
+  ): Snapshot {
+    return {
+      title: d.title,
+      suiteId: d.suite?.id ?? null,
+      module: d.module,
+      priority: d.priority,
+      type: d.type,
+      status: d.status,
+      format: d.format,
+      preconditions: d.preconditions,
+      body: d.body,
+      automated: d.automated,
+      ownerId: d.owner?.id ?? null,
+      steps: d.steps,
+      tags: d.tags,
+    };
+  }
+}

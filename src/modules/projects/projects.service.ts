@@ -16,6 +16,11 @@ export class ProjectsService {
     return this.projects.list(membership.workspaceId, membership.userId, opts);
   }
 
+  /** Raw project row (no per-user fields) — for guards and other modules that need key/workspace. */
+  findById(projectId: string) {
+    return this.projects.findById(projectId);
+  }
+
   async get(projectId: string, userId: string) {
     const project = await this.projects.findView(projectId, userId);
     if (!project) throw ProjectErrors.notFound();

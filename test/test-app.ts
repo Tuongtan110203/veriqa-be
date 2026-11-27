@@ -73,7 +73,7 @@ export async function createTestApp() {
   const reset = async () => {
     mailer.sent.length = 0;
     await db.execute(
-      sql`TRUNCATE users, workspaces, verification_tokens, project_counters RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
     );
   };
 
