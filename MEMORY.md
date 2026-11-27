@@ -15,6 +15,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-11-27 — **Git uses the personal account, not the company one.** Both repos (`main`) have local
+  `user.name Tuongtan110203` / `user.email tuongtan110203@gmail.com` (global config stays the company account).
+  Remote `git@github-personal:Tuongtan110203/veriqa-{be,fe}.git`; SSH alias `github-personal` → key `~/.ssh/id_personal`.
+  `.gitattributes` forces LF.
+
 - 2026-11-27 — `scripts/migrate.ts` accepts `NNNNa_name.sql` for a later change inside phase NNNN (version = prefix before
   `_`, so existing `'0000'` rows still match; duplicate versions abort). Before this, a second file in a phase was skipped.
 - 2026-11-27 — **Invited sign-up skips OTP**: `POST /auth/register` with `invitationToken` creates the account
@@ -35,7 +40,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Open items
 
-- `git init` both repos (BE and FE) — not done; add `.env*` (except `.env.example`) to `.gitignore` before the first commit.
+- Push both repos: add `~/.ssh/id_personal.pub` to GitHub (Tuongtan110203), create `veriqa-be` / `veriqa-fe`, then `git push -u origin main`.
 - Rotate the Gmail app password in `.env` (it was pasted in chat).
 - FE: no UI for permanent project delete or the archived-projects list; ⌘K palette, Run-suite dialog and Dashboard
   "recent projects" still show mock projects.
