@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { UsersRepository } from './users.repository';
+import { UsersRepository } from './repositories/users.repository';
 
 @Module({
   providers: [UsersRepository],

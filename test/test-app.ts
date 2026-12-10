@@ -6,6 +6,12 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { setupApp } from '../src/app.setup';
 import { DB, type Database } from '../src/db/database.module';
+import {
+  LlmClient,
+  LlmError,
+  type LlmRequest,
+  type LlmResult,
+} from '../src/modules/ai/llm-client';
 import { Mailer, type MailMessage } from '../src/modules/mail/mailer';
 
 /** Test double for the Mailer port: keeps messages so tests can read codes and links. */
@@ -35,6 +41,24 @@ export class CapturingMailer extends Mailer {
   }
 }
 
+/**
+ * Test double for the LlmClient port: no network, no cost. Replies come from `queue` (results, errors or
+ * functions of the request), else from `fallback`. Every request is kept in `calls`.
+ */
+export class ScriptedLlm extends LlmClient {
+  readonly calls: LlmRequest[] = [];
+  readonly queue: (LlmResult | Error | ((req: LlmRequest) => LlmResult))[] = [];
+  fallback: ((req: LlmRequest) => LlmResult) | null = null;
+
+  generate(req: LlmRequest): Promise<LlmResult> {
+    this.calls.push(req);
+    const next = this.queue.shift() ?? this.fallback;
+    if (!next) return Promise.reject(new LlmError('No scripted reply.'));
+    if (next instanceof Error) return Promise.reject(next);
+    return Promise.resolve(typeof next === 'function' ? next(req) : next);
+  }
+}
+
 export type ErrorBody = {
   success: false;
   error: { code: string; message: string; details?: Record<string, unknown> };
@@ -52,9 +76,12 @@ export const TEST_PASSWORD = 'Sup3r-secret';
 
 export async function createTestApp() {
   const mailer = new CapturingMailer();
+  const llm = new ScriptedLlm();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(Mailer)
     .useValue(mailer)
+    .overrideProvider(LlmClient)
+    .useValue(llm)
     .compile();
 
   const app: INestApplication<App> = moduleRef.createNestApplication();
@@ -72,6 +99,9 @@ export async function createTestApp() {
   /** Empties every phase-0 table (test DB only). */
   const reset = async () => {
     mailer.sent.length = 0;
+    llm.calls.length = 0;
+    llm.queue.length = 0;
+    llm.fallback = null;
     await db.execute(
       sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
     );
@@ -100,5 +130,5 @@ export async function createTestApp() {
     return { cookie, userId: body.user.id, workspaceId: body.workspaces[0].id };
   };
 
-  return { app, mailer, db, http, reset, signUp };
+  return { app, mailer, llm, db, http, reset, signUp };
 }

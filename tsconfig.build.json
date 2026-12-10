@@ -2,7 +2,10 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     // Build output is dist/main.js — any file outside src/ pulled into the build is an error, not a silent dist/src/.
-    "rootDir": "./src"
+    "rootDir": "./src",
+    // Keep the incremental cache inside dist/: Nest deletes dist/ on start, and a cache left outside it makes tsc
+    // believe everything is up to date and emit nothing ("Cannot find module dist/main").
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
   },
   "exclude": ["node_modules", "test", "dist", "scripts", "db", "drizzle.config.ts", "**/*spec.ts"]
 }

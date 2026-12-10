@@ -129,6 +129,32 @@ Giá trị enum: priority `critical·high·medium·low`, type `functional·regre
 status `draft·in_review·active·deprecated`, format `steps·markdown·gherkin` (Markdown/Gherkin nằm trong `body`),
 lastResult `passed·failed·flaky·skipped·not_run` (phase 3 mới cập nhật). Tag không phân biệt hoa thường, tối đa 20 tag/case.
 
+## API Phase 2 — Requirement + AI sinh test
+
+Cài đặt AI theo workspace (`/workspaces/:workspaceId/ai-settings`) và requirement dưới `/projects/:projectId`.
+Mọi lần gọi AI đi qua bảng `ai_jobs` (model, token, chi phí USD); hạn mức tháng = tổng `cost_usd` của tháng hiện tại.
+
+| Method | Route | Quyền tối thiểu | Mô tả |
+|---|---|---|---|
+| GET | `/workspaces/:id/ai-status` | viewer | `{ ready }` — AI dùng được chưa. Model, key, ngân sách do platform đặt trong `.env`, workspace không chỉnh |
+| GET | `/requirements` | viewer | Danh sách kèm `criteriaCount`, `coveredCount`, `linkedCaseCount` |
+| POST | `/requirements` | member | `multipart/form-data`: `file` (PDF/DOCX/TXT/MD ≤ 20 MB), `title?`, `autoAnalyze?` (mặc định true). Trích text (≤ 400K ký tự) rồi phân tích nền (`UNSUPPORTED_FILE`, `UNREADABLE_FILE`, `EMPTY_DOCUMENT`, `DOCUMENT_TOO_LONG`). AI chưa cài → vẫn lưu, `status: pending`, `error` nói lý do |
+| GET | `/requirements/:id` | viewer | Chi tiết + `criteria` (`covered`, `testCaseIds`) + `linkedCases` + `contentText` |
+| PATCH / DELETE | `/requirements/:id` | member | Đổi tên/module · xoá (test case giữ lại, chỉ mất liên kết) |
+| POST | `/requirements/:id/analyze` | member | Phân tích lại ở nền → poll `GET` (`ANALYSIS_RUNNING`, `AI_NOT_CONFIGURED`, `AI_BUDGET_EXCEEDED`) |
+| PUT / DELETE | `/requirements/:id/test-cases/:caseId` | member | Liên kết thủ công `{ criteria: ['AC1'] }` / bỏ liên kết (`CRITERION_NOT_FOUND`, `TEST_CASE_NOT_FOUND`) |
+| POST | `/requirements/:id/generations` | member | `{ kinds?, maxCases? (1–100, mặc định 12), instructions? }` → sinh scenario + case ở nền (`REQUIREMENT_NOT_ANALYZED`) |
+| GET | `/requirements/:id/generations` | viewer | 20 lần sinh gần nhất |
+| GET | `/generations/:id` | viewer | Trạng thái + `scenarios` + `cases` (confidence 0–1, criteriaCodes, steps, testData) |
+| POST | `/generations/:id/review` | member | `{ accept?, reject?, restore?, suiteId?, status? }` — accept tạo test case thật (tag `ai-generated`) và liên kết requirement + criteria; tất cả hoặc không gì cả (`GENERATED_CASE_ACCEPTED`, `GENERATION_NOT_READY`) |
+
+Key AI **chỉ nằm trên server** (`.env`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`; model chạy = `AI_MODEL` /
+`AI_LIGHT_MODEL` (trống hoặc hãng chưa có key → model tốt nhất của hãng có key); `AI_MONTHLY_BUDGET_USD` = trần chi phí
+mỗi workspace mỗi tháng. Client không chọn gì. Danh mục model + giá ở `src/modules/ai/catalog.ts` (do mình
+cập nhật). Sinh test chạy 2 bước: 1 lời gọi lập dàn ý (scenario + tiêu đề từng case), rồi viết case theo lô ≤ 3 tiêu đề, song song tối đa 6 lô; lời gọi OpenAI/Gemini bị 429/5xx tự chờ rồi thử lại (tối đa 4 lần, chờ ≤ 60 s; "limit: 0" báo lỗi ngay).
+e2e thay `LlmClient` bằng `ScriptedLlm` nên không gọi mạng. Job đang chạy khi server tắt bị đánh `failed` lúc khởi
+động lại. Các route gọi AI giới hạn 10 request/phút/IP.
+
 ### Health
 `GET /health` (public, luôn trả 200 — đọc `status`): `operational | degraded | down` tổng và từng phần `api`, `database`
 (`latencyMs`), `email` (`delivery: smtp | log`). Không lộ host, key hay config. FE trang `/status` gọi mỗi 30 giây.
@@ -149,10 +175,11 @@ Phụ thuộc đi một chiều: **Controller → Service → Repository → DB*
 | Tầng / pattern | Ở đâu | Quy tắc |
 |---|---|---|
 | **Module** theo tính năng | `src/modules/<feature>/` | Tự chứa controller, service, repository; chỉ `export` thứ module khác cần |
-| **Controller** | `*/http/*.controller.ts`, `*.controller.ts` | Chỉ HTTP: nhận DTO, gọi **1** hàm service. Không có logic |
-| **DTO + validation** | `*/dto/`, `*.dto.ts` | class-validator; field lạ bị từ chối |
-| **Service** (use case) | `*/services/`, `*.service.ts` | Mỗi service 1 trách nhiệm; `AuthService` là **Facade** |
-| **Repository** | `*/repositories/`, `*.repository.ts` | Nơi **duy nhất** viết query Drizzle; mọi hàm nhận `db?: Executor` để chạy trong transaction |
+| **Controller** | `<feature>/controllers/*.controller.ts` | Chỉ HTTP: nhận DTO, gọi **1** hàm service. Không có logic |
+| **Guard** | `<feature>/guards/*.guard.ts` | Xác thực / phân quyền trước khi vào controller |
+| **DTO + validation** | `<feature>/dto/*.dto.ts` | class-validator; field lạ bị từ chối |
+| **Service** (use case) | `<feature>/services/*.service.ts` | Mỗi service 1 trách nhiệm; `AuthService` là **Facade** |
+| **Repository** | `<feature>/repositories/*.repository.ts` | Nơi **duy nhất** viết query Drizzle; mọi hàm nhận `db?: Executor` để chạy trong transaction |
 | **Unit of Work** | `db/database.module.ts` | `uow.run(async (tx) => { … })` gộp nhiều repository vào 1 transaction |
 | **Policy + Guard** (phân quyền) | `workspaces/roles.ts`, `WorkspaceAccessService`, `WorkspaceRoleGuard`, `ProjectAccessGuard` | Khai báo quyền bằng `@RequireRole('admin')`; guard kiểm tra và gắn `@CurrentMembership()` |
 | **Port & Adapter** (DI) | `Mailer` ← `SmtpMailer` (có `SMTP_HOST`) / `ConsoleMailer`; `PasswordHasher` ← `ScryptPasswordHasher` | Service phụ thuộc lớp trừu tượng; test thay `Mailer` bằng `CapturingMailer` |
@@ -169,21 +196,25 @@ src/
   modules/
     security/    token.service (random + HMAC) · password-hasher (port + scrypt) · password-policy
     mail/        mailer (port + ConsoleMailer) · smtp-mailer · mail-templates
-    users/       users.repository
-    auth/        http/ (controller, session.guard, session-cookie) · dto/ · services/ (auth facade, session,
+    <feature>/   controllers/ · services/ · repositories/ · dto/ · guards/ · <feature>.errors.ts · <feature>.module.ts
+    users/       repositories/ (users)
+    auth/        controllers/ (auth) · guards/ (session) · session-cookie.ts · dto/ · services/ (auth facade, session,
                  email-verification, password-reset) · repositories/ (sessions, verification-tokens) · auth.errors
-    profile/     profile.controller · profile.service · profile.dto · profile.errors
-    workspaces/  http/ (workspaces, members, invitations controllers + workspace-role.guard) · dto/ ·
+    profile/     controllers/ · services/ · dto/ · profile.errors  (dùng users.repository)
+    workspaces/  controllers/ (workspaces, members, invitations) · guards/ (workspace-role) · dto/ ·
                  services/ (workspaces, members, invitations, workspace-access) ·
                  repositories/ (workspaces, members, invitations) · roles.ts · workspaces.errors
-    projects/    http/ (projects controllers + project-access.guard) · dto/ · projects.service · projects.repository · projects.errors
+    projects/    controllers/ · guards/ (project-access) · dto/ · services/ · repositories/ · projects.errors
+    test-management/ controllers/ (suites, test-cases) · dto/ · services/ (suites, test-cases) ·
+                 repositories/ (suites, test-cases, tags, revisions) · test-management.errors
+    health/      controllers/ · services/ · repositories/
 db/migrations/   SQL theo phase (nguồn sự thật của schema)
 db/seed/         phase0.ts — dữ liệu mẫu
 scripts/         migrate.ts · pull.ts · seed.ts
 test/            *.e2e-spec.ts · test-app.ts (app + CapturingMailer + signUp + reset DB)
 ```
 
-**Thêm tính năng mới:** tạo `modules/<feature>/` gồm repository (query) → service (nghiệp vụ) → `http/` controller + `dto/` → `<feature>.module.ts`; khai báo quyền bằng `@RequireRole`; import vào `AppModule`; viết e2e trong `test/`.
+**Thêm tính năng mới:** tạo `modules/<feature>/` gồm `repositories/` (query) → `services/` (nghiệp vụ) → `controllers/` + `dto/` (+ `guards/`) → `<feature>.module.ts`; khai báo quyền bằng `@RequireRole`; import vào `AppModule`; viết e2e trong `test/`.
 
 ## Database-first, thêm bảng theo từng phase
 
@@ -194,7 +225,13 @@ Nguồn sự thật là các file SQL trong `db/migrations`, mỗi phase của R
 | `0000_foundation.sql` | 0 | users, accounts, sessions, verification_tokens, workspaces, members, invitations, projects, stars, counters |
 | `0001_test_management.sql` | 1 | suites, test_cases, test_steps, tags, revisions |
 | `0002_requirements_ai.sql` | 2 | requirements, acceptance criteria, traceability, AI settings, ai_jobs, AI test generator |
-| `0003_executions.sql` | 3 | api_tokens, test_runs, test_results, attachments, view `project_stats` |
+| `0002b_ai_custom_endpoint.sql` | 2 | `base_url` cho BYOK qua cổng tương thích API Claude (đã bỏ ở 0002c) |
+| `0002c_ai_server_keys.sql` | 2 | bỏ BYOK: key chỉ ở server; model lưu dạng `hãng:model` |
+| `0002d_drop_gateway_models.sql` | 2 | bỏ provider gateway (vcodex): workspace đang chọn `gateway:*` quay về model mặc định |
+| `0002e_drop_workspace_ai_settings.sql` | 2 | bỏ bảng `workspace_ai_settings`: model + ngân sách do platform đặt trong env |
+| `0002a_ai_key_as_text.sql` | 2 | key BYOK lưu dạng text đã mã hoá (drizzle-kit không đọc được `bytea`) |
+| `0003_executions.sql` | 3 | test_runs (manual + CI), test_results (case snapshot), result_steps, result_attachments (R2), result_comments, api_tokens, `test_result` + blocked/retest, view `project_stats` |
+| `0003a_workspace_logo_user_timezone.sql` | 3 | `workspaces.logo_key`, `users.timezone` |
 | `0004_failure_analysis.sql` | 4 | failure clusters, flaky/quarantine, AI assistant |
 | `0005_integrations.sql` | 5 | integrations, Notion/Testomat fields, MCP, notifications, audit_log |
 | `0006_automation.sql` | 6 | repositories, pull_requests, scripts |

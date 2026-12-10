@@ -27,7 +27,7 @@ Seed accounts (`npm run db:seed`, password `Veriqa@2026`): `linh.nguyen@aurorala
 The dev `.env` sends real mail through Gmail. For tests that trigger OTP / reset / invite emails, run a second
 instance on the **test DB** (the dev DB holds the user's own accounts — `db:seed` would wipe them):
 ```bash
-cd d:/Veriqa-BE && npx tsc -p tsconfig.build.json --outDir dist-qa && \
+cd d:/Veriqa-BE && npx tsc -p tsconfig.build.json --outDir dist-qa --incremental false && \
   PORT=4001 SMTP_HOST= DATABASE_URL="$(grep '^DATABASE_URL=' .env.test | cut -d= -f2-)" node dist-qa/main.js > <scratchpad>/be4001.log 2>&1
 ```
 (background). Codes/links appear in that log (strip ANSI colours before parsing). The FE still calls :4000, so in

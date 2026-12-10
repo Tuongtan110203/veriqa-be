@@ -8,7 +8,7 @@ import { TokenService } from '../../security/token.service';
 import {
   type UserIdentity,
   UsersRepository,
-} from '../../users/users.repository';
+} from '../../users/repositories/users.repository';
 import { AuthErrors } from '../auth.errors';
 import { VerificationTokensRepository } from '../repositories/verification-tokens.repository';
 

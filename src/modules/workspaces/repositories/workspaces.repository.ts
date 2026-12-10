@@ -9,6 +9,22 @@ import { workspaceMembers, workspaces } from '../../../db/schema';
 
 export type Workspace = typeof workspaces.$inferSelect;
 
+/**
+ * API shape of a workspace: the storage key stays private; `logoUrl` is the API path of the logo
+ * (versioned by the file name, so browsers may cache it) or null.
+ */
+export function presentWorkspace<
+  T extends { id: string; logoKey: string | null },
+>(w: T): Omit<T, 'logoKey'> & { logoUrl: string | null } {
+  const { logoKey, ...rest } = w;
+  return {
+    ...rest,
+    logoUrl: logoKey
+      ? `/workspaces/${w.id}/logo?v=${encodeURIComponent(logoKey.split('/').pop() ?? '')}`
+      : null,
+  };
+}
+
 /** Data access for `workspaces`. */
 @Injectable()
 export class WorkspacesRepository {
@@ -61,25 +77,39 @@ export class WorkspacesRepository {
     return row;
   }
 
+  /** Sets (or clears) the logo; returns the previous storage key so the old file can be removed. */
+  async setLogo(id: string, logoKey: string | null, db: Executor = this.db) {
+    const before = await this.findById(id, db);
+    if (!before) return undefined;
+    const [row] = await db
+      .update(workspaces)
+      .set({ logoKey })
+      .where(eq(workspaces.id, id))
+      .returning();
+    return { row, previousKey: before.logoKey };
+  }
+
   /** Cascades to members, invitations, projects (and everything under them). */
   async delete(id: string, db: Executor = this.db) {
     await db.delete(workspaces).where(eq(workspaces.id, id));
   }
 
   /** Workspaces a user belongs to, with their role, oldest membership first. */
-  listForUser(userId: string, db: Executor = this.db) {
-    return db
+  async listForUser(userId: string, db: Executor = this.db) {
+    const rows = await db
       .select({
         id: workspaces.id,
         slug: workspaces.slug,
         name: workspaces.name,
         plan: workspaces.plan,
         color: workspaces.color,
+        logoKey: workspaces.logoKey,
         role: workspaceMembers.role,
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .where(eq(workspaceMembers.userId, userId))
       .orderBy(workspaceMembers.joinedAt);
+    return rows.map(presentWorkspace);
   }
 }

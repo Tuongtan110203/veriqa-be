@@ -183,6 +183,8 @@ export class TestCasesRepository {
         flaky: n(sql`${c.lastResult} = 'flaky'`),
         skipped: n(sql`${c.lastResult} = 'skipped'`),
         notRun: n(sql`${c.lastResult} = 'not_run'`),
+        blocked: n(sql`${c.lastResult} = 'blocked'`),
+        retest: n(sql`${c.lastResult} = 'retest'`),
         draft: n(sql`${c.status} = 'draft'`),
         inReview: n(sql`${c.status} = 'in_review'`),
         active: n(sql`${c.status} = 'active'`),
@@ -199,6 +201,8 @@ export class TestCasesRepository {
         flaky: row.flaky,
         skipped: row.skipped,
         not_run: row.notRun,
+        blocked: row.blocked,
+        retest: row.retest,
       },
       byStatus: {
         draft: row.draft,

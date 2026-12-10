@@ -65,7 +65,7 @@ CREATE TABLE workspace_ai_settings (
   provider           text NOT NULL DEFAULT 'anthropic',
   api_key_encrypted  bytea,                     -- BYOK only, encrypted at app level
   api_key_last4      text,
-  default_model      text NOT NULL DEFAULT 'claude-sonnet-5-5',
+  default_model      text NOT NULL DEFAULT 'claude-opus-5-5',
   light_model        text NOT NULL DEFAULT 'claude-haiku-5-5',
   monthly_budget_usd numeric(10,2),
   updated_at         timestamptz NOT NULL DEFAULT now(),

@@ -3,7 +3,7 @@ import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { UnitOfWork } from '../../../db/database.module';
 import { MailTemplates } from '../../mail/mail-templates';
 import { Mailer } from '../../mail/mailer';
-import { UsersRepository } from '../../users/users.repository';
+import { UsersRepository } from '../../users/repositories/users.repository';
 import { AuthErrors } from '../auth.errors';
 import { VerificationTokensRepository } from '../repositories/verification-tokens.repository';
 import { PasswordHasher } from '../../security/password-hasher';

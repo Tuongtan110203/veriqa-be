@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ProjectsModule } from '../projects/projects.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
-import { SuitesController } from './http/suites.controller';
-import { TestCasesController } from './http/test-cases.controller';
+import { SuitesController } from './controllers/suites.controller';
+import { TestCasesController } from './controllers/test-cases.controller';
 import { RevisionsRepository } from './repositories/revisions.repository';
 import { SuitesRepository } from './repositories/suites.repository';
 import { TagsRepository } from './repositories/tags.repository';
@@ -23,5 +23,7 @@ import { TestCasesService } from './services/test-cases.service';
     SuitesService,
     TestCasesService,
   ],
+  // Requirements (phase 2) creates cases from accepted AI suggestions and checks linked cases exist.
+  exports: [TestCasesService],
 })
 export class TestManagementModule {}

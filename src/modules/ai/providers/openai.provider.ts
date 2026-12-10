@@ -1,0 +1,91 @@
+import {
+  CUT_OFF,
+  httpError,
+  LlmError,
+  type LlmRequest,
+  type LlmResult,
+  parseJsonReply,
+  shortText,
+} from '../llm-client';
+
+const URL = 'https://api.openai.com/v1/chat/completions';
+const TIMEOUT_MS = 5 * 60_000;
+
+type ChatCompletion = {
+  model?: string;
+  choices?: {
+    finish_reason?: string;
+    message?: { content?: string | null; refusal?: string | null };
+  }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+};
+
+/**
+ * OpenAI Chat Completions over REST with a strict JSON Schema response format (our schemas already have
+ * every property required and no additional properties, as strict mode needs).
+ */
+export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
+  let res: Response;
+  try {
+    res = await fetch(URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${req.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: req.model,
+        messages: [
+          { role: 'system', content: req.system },
+          { role: 'user', content: req.user },
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'veriqa_result',
+            strict: true,
+            schema: req.schema,
+          },
+        },
+        max_completion_tokens: req.maxTokens,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (e) {
+    throw networkError('OpenAI', e);
+  }
+  const body = await res.text();
+  if (!res.ok) throw httpError('OpenAI', res.status, body);
+
+  let data: ChatCompletion;
+  try {
+    data = JSON.parse(body) as ChatCompletion;
+  } catch {
+    throw new LlmError(
+      `OpenAI returned an unreadable response: ${shortText(body)}`,
+    );
+  }
+  const choice = data.choices?.[0];
+  if (choice?.message?.refusal)
+    throw new LlmError('The AI declined to process this document.');
+  if (choice?.finish_reason === 'length') throw new LlmError(CUT_OFF);
+  return {
+    json: parseJsonReply(choice?.message?.content ?? ''),
+    model: data.model ?? req.model,
+    inputTokens: data.usage?.prompt_tokens ?? 0,
+    outputTokens: data.usage?.completion_tokens ?? 0,
+  };
+}
+
+export function networkError(who: string, e: unknown): LlmError {
+  if (
+    e instanceof Error &&
+    (e.name === 'TimeoutError' || e.name === 'AbortError')
+  )
+    return new LlmError(
+      `${who} took longer than 5 minutes to answer. Try again, or ask for fewer test cases.`,
+    );
+  return new LlmError(
+    `Could not reach ${who}. Check the network and try again.`,
+  );
+}

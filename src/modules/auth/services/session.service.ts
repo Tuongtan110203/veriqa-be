@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import type { Executor } from '../../../db/database.module';
 import { TokenService } from '../../security/token.service';
-import type { UserIdentity } from '../../users/users.repository';
+import type { UserIdentity } from '../../users/repositories/users.repository';
 import { SessionsRepository } from '../repositories/sessions.repository';
 
 export type IssuedSession = { token: string; expires: Date; remember: boolean };

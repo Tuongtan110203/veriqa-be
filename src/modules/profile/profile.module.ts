@@ -3,8 +3,8 @@ import { AuthModule } from '../auth/auth.module';
 import { SecurityModule } from '../security/security.module';
 import { UsersModule } from '../users/users.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
-import { ProfileController } from './profile.controller';
-import { ProfileService } from './profile.service';
+import { ProfileController } from './controllers/profile.controller';
+import { ProfileService } from './services/profile.service';
 
 @Module({
   imports: [AuthModule, SecurityModule, UsersModule, WorkspacesModule],

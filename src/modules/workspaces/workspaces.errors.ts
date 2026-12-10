@@ -59,4 +59,22 @@ export const WorkspaceErrors = {
       'INVITATION_EMAIL_MISMATCH',
       `This invitation was sent to ${email}. Sign in with that email to accept it.`,
     ),
+  logoRequired: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'FILE_REQUIRED',
+      'Choose an image for the logo.',
+    ),
+  logoUnsupported: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'UNSUPPORTED_IMAGE',
+      'The logo must be a PNG, JPEG or WebP image.',
+    ),
+  logoNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'LOGO_NOT_FOUND',
+      'This workspace has no logo.',
+    ),
 };

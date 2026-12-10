@@ -1,24 +1,26 @@
 import { Module } from '@nestjs/common';
 import { MailModule } from '../mail/mail.module';
 import { SecurityModule } from '../security/security.module';
+import { StorageModule } from '../storage/storage.module';
 import { UsersModule } from '../users/users.module';
 import {
   InvitationsController,
   WorkspaceInvitationsController,
-} from './http/invitations.controller';
-import { MembersController } from './http/members.controller';
-import { WorkspaceRoleGuard } from './http/workspace-role.guard';
-import { WorkspacesController } from './http/workspaces.controller';
+} from './controllers/invitations.controller';
+import { MembersController } from './controllers/members.controller';
+import { WorkspaceRoleGuard } from './guards/workspace-role.guard';
+import { WorkspacesController } from './controllers/workspaces.controller';
 import { InvitationsRepository } from './repositories/invitations.repository';
 import { MembersRepository } from './repositories/members.repository';
 import { WorkspacesRepository } from './repositories/workspaces.repository';
 import { InvitationsService } from './services/invitations.service';
 import { MembersService } from './services/members.service';
 import { WorkspaceAccessService } from './services/workspace-access.service';
+import { WorkspaceLogoService } from './services/workspace-logo.service';
 import { WorkspacesService } from './services/workspaces.service';
 
 @Module({
-  imports: [UsersModule, SecurityModule, MailModule],
+  imports: [UsersModule, SecurityModule, MailModule, StorageModule],
   controllers: [
     WorkspacesController,
     MembersController,
@@ -33,6 +35,7 @@ import { WorkspacesService } from './services/workspaces.service';
     // services
     WorkspaceAccessService,
     WorkspacesService,
+    WorkspaceLogoService,
     MembersService,
     InvitationsService,
     // http

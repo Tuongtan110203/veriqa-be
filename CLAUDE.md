@@ -19,7 +19,11 @@ Project state, decisions and open items: @MEMORY.md — read it before starting,
 
 ## Architecture (one direction: Controller → Service → Repository → DB)
 
-- `src/modules/<feature>/` — `http/` (controllers, guards) · `dto/` · `services/` or `<feature>.service.ts` · `repositories/` or `<feature>.repository.ts` · `<feature>.errors.ts` · `<feature>.module.ts`.
+- `src/modules/<feature>/` — every feature module has the same folders: `controllers/` · `services/` · `repositories/` ·
+  `dto/` · `guards/` (if any) · `<feature>.errors.ts` · `<feature>.module.ts`. One class per file, named
+  `<name>.controller.ts` / `<name>.service.ts` / `<name>.repository.ts` / `<name>.dto.ts` / `<name>.guard.ts`.
+  No flat `<feature>.service.ts` next to the module file, no `http/` folder. Infra modules `mail/` and `security/` are
+  ports + adapters (no controllers) and stay flat.
 - **Controller**: HTTP only — DTO in, call one service method, return its result. No logic, no Drizzle.
 - **Service**: use cases and rules. Multi-step writes go through `UnitOfWork.run(async (tx) => …)`.
 - **Repository**: the only place with Drizzle queries; every method takes `db: Executor = this.db` so it can join a transaction.

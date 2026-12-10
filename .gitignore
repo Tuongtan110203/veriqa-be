@@ -8,3 +8,6 @@ coverage/
 
 # local Claude Code settings
 .claude/settings.local.json
+
+# local uploads when R2 is not configured (STORAGE_LOCAL_DIR)
+/storage/

@@ -13,7 +13,7 @@ implementation (`src/modules/projects/`) — open the matching file there before
 Write down: the user story, roles allowed (owner/admin/member/viewer/public), request/response shape, business rules,
 error cases with their codes, and which FE screen will call it. If the schema must change, do **be-db-migration** first.
 
-## 1. Repository — `<feature>.repository.ts` (or `repositories/<name>.repository.ts`)
+## 1. Repository — `repositories/<name>.repository.ts`
 
 ```ts
 @Injectable()
@@ -39,7 +39,7 @@ export const ThingErrors = {
 ```
 - `SCREAMING_SNAKE` code, unique across the app; user-facing English message; extras (e.g. `retryAfter`) as 4th arg → `error.details`.
 
-## 3. Service — `<feature>.service.ts` (or `services/`)
+## 3. Service — `services/<name>.service.ts`
 
 - Business rules + orchestration; throws from the errors factory.
 - Several writes → `await this.uow.run(async (tx) => { await repoA.x(…, tx); await repoB.y(…, tx); })`.
@@ -53,7 +53,7 @@ export const ThingErrors = {
 - `Update…Dto extends PartialType(Create…Dto)`; query params get their own class (`ListProjectsQuery`).
 - Custom messages for rules the FE shows to users (they arrive in `error.details[field]`).
 
-## 5. Controller — `http/<feature>.controller.ts`
+## 5. Controller — `controllers/<name>.controller.ts` (guards in `guards/<name>.guard.ts`)
 
 ```ts
 @ApiTags('things') @ApiCookieAuth()
@@ -88,6 +88,6 @@ EP/BVA, 401, role decision table, IDOR → 404, state transitions, error paths).
 ## 8. Finish
 
 1. `npx tsc --noEmit -p tsconfig.json` · `npx eslint "{src,test}/**/*.ts" --fix` · `npm run test:e2e`.
-2. **be-fe-sync**: update `D:\Veriqa-FE\lib\api\endpoints.ts` (+ screens) for new/changed routes and error codes.
+2. **be-fe-sync**: update `D:\Veriqa-FE\lib\api\<module>.api.ts` (+ screens) for new/changed routes and error codes.
 3. README API table + `MEMORY.md` if a decision or open item changed.
 4. **qa-testing-be** report.

@@ -6,7 +6,7 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import { sessions, users } from '../../../db/schema';
-import type { UserIdentity } from '../../users/users.repository';
+import type { UserIdentity } from '../../users/repositories/users.repository';
 
 /** Data access for `sessions` (rows are keyed by the HMAC of the cookie token). */
 @Injectable()

@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
 import { MembersRepository } from '../repositories/members.repository';
-import { WorkspacesRepository } from '../repositories/workspaces.repository';
+import {
+  presentWorkspace,
+  WorkspacesRepository,
+} from '../repositories/workspaces.repository';
 import type { Membership } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
 
@@ -43,7 +46,7 @@ export class WorkspacesService {
         tx,
       );
       await this.members.add(workspace.id, ownerId, 'owner', tx);
-      return { ...workspace, role: 'owner' as const };
+      return { ...presentWorkspace(workspace), role: 'owner' as const };
     };
     return db ? work(db) : this.uow.run(work);
   }
@@ -55,7 +58,7 @@ export class WorkspacesService {
   async get(membership: Membership) {
     const workspace = await this.workspaces.findById(membership.workspaceId);
     if (!workspace) throw WorkspaceErrors.notFound();
-    return { ...workspace, role: membership.role };
+    return { ...presentWorkspace(workspace), role: membership.role };
   }
 
   async update(
@@ -67,7 +70,7 @@ export class WorkspacesService {
       patch,
     );
     if (!workspace) throw WorkspaceErrors.notFound();
-    return { ...workspace, role: membership.role };
+    return { ...presentWorkspace(workspace), role: membership.role };
   }
 
   async delete(membership: Membership) {

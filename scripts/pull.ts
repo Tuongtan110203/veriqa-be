@@ -21,7 +21,20 @@ rmSync(join(out, 'meta'), { recursive: true, force: true });
 for (const f of readdirSync(out)) if (f.endsWith('.sql')) rmSync(join(out, f));
 
 const schemaPath = join(out, 'schema.ts');
-let schema = readFileSync(schemaPath, 'utf8')
+const raw = readFileSync(schemaPath, 'utf8');
+// Only citext is mapped. Any other type drizzle-kit can't parse must not be guessed (bytea once became citext).
+const unknownTypes = [
+  ...raw.matchAll(/TODO: failed to parse database type '([^']+)'/g),
+]
+  .map((m) => m[1])
+  .filter((t) => t !== 'citext');
+if (unknownTypes.length) {
+  console.error(
+    `✖ drizzle-kit cannot map: ${[...new Set(unknownTypes)].join(', ')} — use a supported column type in the migration.`,
+  );
+  process.exit(1);
+}
+let schema = raw
   .replace(/^\s*\/\/ TODO: failed to parse database type 'citext'\r?\n/gm, '')
   .replace(/\bunknown\(/g, 'citext(')
   // drizzle-kit 0.31 bugs: DEFAULT '' is emitted as default('), DEFAULT '{}' (empty array) as default([""])

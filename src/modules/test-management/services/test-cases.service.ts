@@ -89,6 +89,16 @@ export class TestCasesService {
     return this.get(projectId, id);
   }
 
+  /** For other modules that create cases as part of their own transaction (e.g. accepting AI-generated cases). */
+  createInTransaction(
+    m: Membership,
+    projectId: string,
+    dto: CreateTestCaseDto,
+    tx: Executor,
+  ) {
+    return this.createOne(m, projectId, dto, null, tx);
+  }
+
   /** All rows or none: one invalid suite/owner aborts the whole import. */
   async import(m: Membership, projectId: string, dto: ImportTestCasesDto) {
     const ids = await this.uow.run(async (tx) => {

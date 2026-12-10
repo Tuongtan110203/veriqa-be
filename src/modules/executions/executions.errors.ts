@@ -1,0 +1,114 @@
+import { HttpStatus } from '@nestjs/common';
+import { AppException } from '../../common/app.exception';
+
+export const ExecutionErrors = {
+  /** Also used when the run belongs to another project. */
+  runNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'RUN_NOT_FOUND',
+      'Test run not found.',
+    ),
+  /** Also used when the result belongs to another run. */
+  resultNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'RESULT_NOT_FOUND',
+      'This test is not part of the run.',
+    ),
+  stepNotFound: () =>
+    new AppException(HttpStatus.NOT_FOUND, 'STEP_NOT_FOUND', 'Step not found.'),
+  attachmentNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'ATTACHMENT_NOT_FOUND',
+      'Attachment not found.',
+    ),
+  commentNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'COMMENT_NOT_FOUND',
+      'Comment not found.',
+    ),
+  noCases: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RUN_HAS_NO_CASES',
+      'Pick at least one test case for the run.',
+    ),
+  tooManyCases: (max: number) =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RUN_TOO_MANY_CASES',
+      `A run can hold at most ${max} test cases.`,
+      { max },
+    ),
+  assigneeNotMember: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'ASSIGNEE_NOT_MEMBER',
+      'The assignee must be a member of the workspace.',
+    ),
+  /** Completed / cancelled runs are read-only until reopened. */
+  runClosed: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'RUN_CLOSED',
+      'This run is completed. Reopen it to change results.',
+    ),
+  runNotClosed: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'RUN_NOT_CLOSED',
+      'This run is still in progress.',
+    ),
+  notManual: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'RUN_NOT_MANUAL',
+      'Automated runs are filled by the CI reporter and cannot be edited here.',
+    ),
+  nothingToRerun: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'NOTHING_TO_RERUN',
+      'No tests in this run have the chosen statuses.',
+    ),
+  fileRequired: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'FILE_REQUIRED',
+      'Choose a file to upload.',
+    ),
+  unsupportedFile: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'UNSUPPORTED_FILE',
+      'Upload an image, video, PDF, text/log, JSON, HAR or ZIP file.',
+    ),
+  tooManyAttachments: (max: number) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'TOO_MANY_ATTACHMENTS',
+      `A test can have at most ${max} attachments.`,
+      { max },
+    ),
+  notYourRun: () =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'NOT_YOUR_RUN',
+      'Only the person who created the run or an admin can delete it.',
+    ),
+  notYourAttachment: () =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'NOT_YOUR_ATTACHMENT',
+      'Only the person who uploaded the file or an admin can delete it.',
+    ),
+  notYourComment: () =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'NOT_YOUR_COMMENT',
+      'Only the author (or an admin, for deleting) can change this comment.',
+    ),
+};

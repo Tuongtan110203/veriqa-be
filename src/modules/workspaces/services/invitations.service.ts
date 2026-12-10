@@ -7,7 +7,7 @@ import { TokenService } from '../../security/token.service';
 import {
   type UserIdentity,
   UsersRepository,
-} from '../../users/users.repository';
+} from '../../users/repositories/users.repository';
 import { InvitationsRepository } from '../repositories/invitations.repository';
 import { MembersRepository } from '../repositories/members.repository';
 import { WorkspacesRepository } from '../repositories/workspaces.repository';
@@ -80,6 +80,10 @@ export class InvitationsService {
       email: invitation.email,
       role: invitation.role,
       expiresAt: invitation.expiresAt,
+      // Shown once to the inviter, to share another way when mail is filtered (school/company spam
+      // filters often quarantine first mails). Only a hash is stored, so it can't be shown again —
+      // inviting the same email again issues a new link.
+      inviteUrl: link,
     };
   }
 

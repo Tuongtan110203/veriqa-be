@@ -1,0 +1,116 @@
+import type { AiConfig } from '../../config/ai.config';
+
+export type AiProvider = 'anthropic' | 'openai' | 'gemini';
+
+export interface CatalogModel {
+  /** Stored id: "<provider>:<model>" */
+  id: string;
+  provider: AiProvider;
+  /** The provider's own model name, sent in the API call. */
+  model: string;
+  label: string;
+  /** USD per 1M tokens; null = not known (cost not tracked). */
+  inputUsdPerMTok: number | null;
+  outputUsdPerMTok: number | null;
+  /** Hint for the UI: which models suit analysis/generation vs light tasks. */
+  tier: 'best' | 'balanced' | 'fast';
+}
+
+const m = (
+  provider: AiProvider,
+  model: string,
+  label: string,
+  input: number | null,
+  output: number | null,
+  tier: CatalogModel['tier'],
+): CatalogModel => ({
+  id: `${provider}:${model}`,
+  provider,
+  model,
+  label,
+  inputUsdPerMTok: input,
+  outputUsdPerMTok: output,
+  tier,
+});
+
+/**
+ * Models Veriqa offers per provider, with first-party list prices (standard tier, short prompts).
+ * Operator-maintained: check the providers' pricing pages when updating.
+ *  - Anthropic: platform.claude.com pricing (Opus 5.5 is Anthropic's default model).
+ *  - OpenAI: developers.openai.com/api/docs/pricing (checked 2026-11-28).
+ *  - Gemini: ai.google.dev/gemini-api/docs/pricing (checked 2026-11-28; Argon uses the price from 2026-12-01).
+ * OpenAI and Gemini model ids were taken from their docs but not yet called with a real key.
+ */
+export const STATIC_MODELS: CatalogModel[] = [
+  m('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', 4, 20, 'best'),
+  m('anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', 2, 10, 'balanced'),
+  m('anthropic', 'claude-haiku-5-5', 'Claude Haiku 5.5', 0.1, 0.5, 'fast'),
+  m('openai', 'gpt-6.2-astra', 'GPT-6.2 Astra', 8, 40, 'best'),
+  m('openai', 'gpt-6.2-sol', 'GPT-6.2 Sol', 2, 10, 'balanced'),
+  m('gemini', 'gemini-4-argon', 'Gemini 4 Argon', 4, 20, 'best'),
+  m(
+    'gemini',
+    'gemini-3-flash-preview',
+    'Gemini 3 Flash (preview)',
+    0.5,
+    3,
+    'fast',
+  ),
+];
+
+export const DEFAULT_MODEL = 'anthropic:claude-opus-5-5';
+export const DEFAULT_LIGHT_MODEL = 'anthropic:claude-haiku-5-5';
+
+/** Catalog + which providers can be used on this server (a key is configured). */
+export class AiCatalog {
+  readonly models: CatalogModel[] = STATIC_MODELS;
+
+  constructor(private readonly cfg: AiConfig) {}
+
+  available(p: AiProvider): boolean {
+    return !!this.cfg.keys[p];
+  }
+
+  find(id: string): CatalogModel | undefined {
+    return this.models.find((x) => x.id === id);
+  }
+
+  isUsable(id: string): boolean {
+    const model = this.find(id);
+    return !!model && this.available(model.provider);
+  }
+
+  /**
+   * The model a job really uses: the chosen one when its provider has a key, otherwise the first usable model
+   * of the same tier (then any usable model). Null when no provider is configured at all.
+   */
+  resolve(id: string): CatalogModel | null {
+    if (this.isUsable(id)) return this.find(id)!;
+    const tier = this.find(id)?.tier;
+    const usable = this.models.filter((x) => this.available(x.provider));
+    return usable.find((x) => x.tier === tier) ?? usable[0] ?? null;
+  }
+
+  credentials(model: CatalogModel): { apiKey: string } {
+    return { apiKey: this.cfg.keys[model.provider]! };
+  }
+
+  /** Cost of one call; 0 when the price is unknown. Haiku 5.5 costs 5× per token above 100K input tokens. */
+  cost(id: string, inputTokens: number, outputTokens: number): number {
+    const model = this.find(id);
+    if (
+      !model ||
+      model.inputUsdPerMTok === null ||
+      model.outputUsdPerMTok === null
+    )
+      return 0;
+    const scale =
+      model.model === 'claude-haiku-5-5' && inputTokens > 100_000 ? 5 : 1;
+    return (
+      ((inputTokens * model.inputUsdPerMTok +
+        outputTokens * model.outputUsdPerMTok) *
+        scale) /
+      1_000_000
+    );
+  }
+}

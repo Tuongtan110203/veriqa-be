@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
-import { ProjectAccessGuard } from './http/project-access.guard';
+import { ProjectAccessGuard } from './guards/project-access.guard';
 import {
   ProjectsController,
   WorkspaceProjectsController,
-} from './http/projects.controller';
-import { ProjectsRepository } from './projects.repository';
-import { ProjectsService } from './projects.service';
+} from './controllers/projects.controller';
+import { ProjectsRepository } from './repositories/projects.repository';
+import { ProjectsService } from './services/projects.service';
 
 @Module({
   imports: [WorkspacesModule],

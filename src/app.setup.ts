@@ -21,6 +21,8 @@ export function setupApp(app: INestApplication) {
   app.enableCors({
     origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
     credentials: true,
+    // lets the FE read the file name of downloads (run reports)
+    exposedHeaders: ['Content-Disposition'],
   });
 
   const doc = new DocumentBuilder()

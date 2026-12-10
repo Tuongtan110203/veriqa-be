@@ -4,7 +4,7 @@ import { UnitOfWork } from '../../../db/database.module';
 import {
   type UserIdentity,
   UsersRepository,
-} from '../../users/users.repository';
+} from '../../users/repositories/users.repository';
 import { InvitationsService } from '../../workspaces/services/invitations.service';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import { AuthErrors } from '../auth.errors';

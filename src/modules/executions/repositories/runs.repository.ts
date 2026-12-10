@@ -1,0 +1,301 @@
+import { Injectable } from '@nestjs/common';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
+import {
+  type Database,
+  type Executor,
+  InjectDb,
+} from '../../../db/database.module';
+import {
+  projects,
+  suites,
+  testCases,
+  testResults,
+  testRuns,
+  testSteps,
+  users,
+} from '../../../db/schema';
+
+export type RunRow = typeof testRuns.$inferSelect;
+export type RunInsert = Pick<
+  typeof testRuns.$inferInsert,
+  | 'projectId'
+  | 'kind'
+  | 'name'
+  | 'description'
+  | 'status'
+  | 'trigger'
+  | 'environment'
+  | 'build'
+  | 'triggeredBy'
+  | 'rerunOfId'
+  | 'startedAt'
+>;
+export type RunPatch = Partial<
+  Pick<
+    typeof testRuns.$inferInsert,
+    | 'name'
+    | 'description'
+    | 'environment'
+    | 'build'
+    | 'status'
+    | 'finishedAt'
+    | 'durationMs'
+  >
+>;
+export type RunFilters = {
+  kind?: RunRow['kind'];
+  status?: RunRow['status'][];
+  environment?: RunRow['environment'];
+  q?: string;
+};
+/** A test case copied into a manual run. */
+export type CaseSnapshot = {
+  id: string;
+  code: string;
+  title: string;
+  suiteName: string | null;
+  priority: (typeof testCases.$inferSelect)['priority'];
+  preconditions: string;
+  format: (typeof testCases.$inferSelect)['format'];
+  body: string | null;
+};
+
+const r = testRuns;
+const escapeLike = (q: string) =>
+  `%${q.replace(/[%_\\]/g, (ch) => `\\${ch}`)}%`;
+
+/** Data access for `test_runs` (and reading the cases a new run copies). */
+@Injectable()
+export class RunsRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  private columns() {
+    return {
+      id: r.id,
+      projectId: r.projectId,
+      number: r.number,
+      kind: r.kind,
+      name: r.name,
+      description: r.description,
+      status: r.status,
+      trigger: r.trigger,
+      environment: r.environment,
+      build: r.build,
+      branch: r.branch,
+      commitSha: r.commitSha,
+      ciProvider: r.ciProvider,
+      ciUrl: r.ciUrl,
+      browsers: r.browsers,
+      rerunOfId: r.rerunOfId,
+      createdBy: { id: users.id, name: users.name, color: users.color },
+      total: r.total,
+      passed: r.passed,
+      failed: r.failed,
+      skipped: r.skipped,
+      flaky: r.flaky,
+      blocked: r.blocked,
+      retest: r.retest,
+      untested: r.untested,
+      progress: r.progress,
+      durationMs: r.durationMs,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
+  }
+
+  async list(
+    projectId: string,
+    f: RunFilters,
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const w: (SQL | undefined)[] = [eq(r.projectId, projectId)];
+    if (f.kind) w.push(eq(r.kind, f.kind));
+    if (f.status?.length) w.push(inArray(r.status, f.status));
+    if (f.environment) w.push(eq(r.environment, f.environment));
+    if (f.q) {
+      const like = escapeLike(f.q.replace(/^#/, ''));
+      w.push(
+        or(
+          ilike(r.name, like),
+          ilike(r.build, like),
+          ilike(r.branch, like),
+          sql`${r.number}::text ilike ${like}`,
+        ),
+      );
+    }
+    const where = and(...w);
+    const [items, [{ total }]] = await Promise.all([
+      db
+        .select(this.columns())
+        .from(r)
+        .leftJoin(users, eq(users.id, r.triggeredBy))
+        .where(where)
+        .orderBy(desc(r.number))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(r)
+        .where(where),
+    ]);
+    return { items, total };
+  }
+
+  async find(projectId: string, runId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select(this.columns())
+      .from(r)
+      .leftJoin(users, eq(users.id, r.triggeredBy))
+      .where(and(eq(r.projectId, projectId), eq(r.id, runId)))
+      .limit(1);
+    return row;
+  }
+
+  /** Locks the run row so concurrent edits of its results recount in order. */
+  async lock(projectId: string, runId: string, db: Executor) {
+    const [row] = await db
+      .select()
+      .from(r)
+      .where(and(eq(r.projectId, projectId), eq(r.id, runId)))
+      .for('update');
+    return row as RunRow | undefined;
+  }
+
+  async create(values: RunInsert, db: Executor = this.db) {
+    const [row] = await db
+      .insert(r)
+      .values({
+        ...values,
+        number: sql`next_project_number(${values.projectId}::uuid, 'test_run')`,
+      })
+      .returning({ id: r.id });
+    return row.id;
+  }
+
+  async update(runId: string, patch: RunPatch, db: Executor = this.db) {
+    const set = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined),
+    );
+    if (Object.keys(set).length)
+      await db.update(r).set(set).where(eq(r.id, runId));
+  }
+
+  async delete(runId: string, db: Executor = this.db) {
+    await db.delete(r).where(eq(r.id, runId));
+  }
+
+  /** Totals + progress from the run's results. */
+  async recount(runId: string, db: Executor = this.db) {
+    const n = (s: string) =>
+      sql`(select count(*) from ${testResults} x where x.run_id = ${runId} and x.status = ${s})::int`;
+    const total = sql`(select count(*) from ${testResults} x where x.run_id = ${runId})::int`;
+    await db
+      .update(r)
+      .set({
+        total: sql`${total}`,
+        passed: sql`${n('passed')}`,
+        failed: sql`${n('failed')}`,
+        skipped: sql`${n('skipped')}`,
+        flaky: sql`${n('flaky')}`,
+        blocked: sql`${n('blocked')}`,
+        retest: sql`${n('retest')}`,
+        untested: sql`${n('not_run')}`,
+        progress: sql`case when ${total} = 0 then 0 else (100 * (${total} - ${n('not_run')}) / ${total}) end`,
+      })
+      .where(eq(r.id, runId));
+  }
+
+  /**
+   * Live, non-deprecated cases picked for a new run — by id, by suite (with sub-suites) or all — ordered
+   * like the suite tree (suite path, then case number). Ids from another project are ignored.
+   */
+  async pickCases(
+    projectId: string,
+    pick: { caseIds?: string[]; suiteIds?: string[]; all?: boolean },
+    db: Executor = this.db,
+  ): Promise<CaseSnapshot[]> {
+    const c = testCases;
+    const any: SQL[] = [];
+    if (pick.all) any.push(sql`true`);
+    if (pick.caseIds?.length) any.push(inArray(c.id, pick.caseIds));
+    if (pick.suiteIds?.length)
+      any.push(sql`${c.suiteId} in (
+        with recursive tree as (
+          select s.id from ${suites} s
+          where s.project_id = ${projectId}
+            and s.id in (${sql.join(
+              pick.suiteIds.map((id) => sql`${id}::uuid`),
+              sql`, `,
+            )})
+          union
+          select s.id from ${suites} s join tree t on s.parent_id = t.id
+        ) select id from tree)`);
+    if (!any.length) return [];
+
+    return db
+      .select({
+        id: c.id,
+        code: sql<string>`${projects.key} || '-' || ${c.number}`,
+        title: c.title,
+        suiteName: suites.name,
+        priority: c.priority,
+        preconditions: c.preconditions,
+        format: c.format,
+        body: c.body,
+      })
+      .from(c)
+      .innerJoin(projects, eq(projects.id, c.projectId))
+      .leftJoin(suites, eq(suites.id, c.suiteId))
+      .where(
+        and(
+          eq(c.projectId, projectId),
+          sql`${c.deletedAt} is null`,
+          sql`${c.status} <> 'deprecated'`,
+          or(...any),
+        ),
+      )
+      .orderBy(
+        sql`${suites.position} nulls last`,
+        asc(suites.name),
+        asc(c.number),
+      );
+  }
+
+  /** Key and name of the project, for report headers and file names. */
+  async projectLabel(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ key: projects.key, name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    return row;
+  }
+
+  async caseSteps(caseIds: string[], db: Executor = this.db) {
+    if (!caseIds.length) return [];
+    return db
+      .select({
+        caseId: testSteps.testCaseId,
+        position: testSteps.position,
+        action: testSteps.action,
+        data: testSteps.data,
+        expected: testSteps.expected,
+      })
+      .from(testSteps)
+      .where(inArray(testSteps.testCaseId, caseIds))
+      .orderBy(asc(testSteps.testCaseId), asc(testSteps.position));
+  }
+}
