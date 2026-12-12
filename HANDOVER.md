@@ -33,7 +33,8 @@ cd Veriqa-BE && npm run test:e2e    # dùng DB veriqa_test, KHÔNG đụng DB de
 - [ ] Thông báo Slack.
 - [ ] AI của Anthropic và OpenAI (mới chạy thật với Gemini; bản miễn phí chỉ 20 lượt/ngày).
 - [ ] AI Explorer trên website thật (dùng site test, AI bấm nút và gửi form thật).
-- [ ] `Dockerfile`, `deploy/`, `DEPLOY.md`: **chưa build lần nào** (Docker Desktop đang tắt).
+- [ ] Deploy: đã build và chạy thử trên máy này ngày 13/12 (đạt). **Chưa thử** trên server thật với tên miền,
+      chứng chỉ công khai, mail, R2 và key AI.
 
 ## 3. Chưa làm — cần bạn cung cấp trước
 

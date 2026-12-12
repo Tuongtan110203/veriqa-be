@@ -5,6 +5,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Current state (2026-12-12)
 
+- **Deploy stack verified locally, 2026-12-13** (`docker compose -p veriqa-test`, `*.veriqa.localhost`): all images build,
+  migrations apply, cookie sign-in works across app./api., Chromium check works, data survives restart. The API image
+  now runs as `node` (it opens strangers' websites). Not tried: public domains/certificates, SMTP, R2, AI keys.
 - **Small leftovers, 2026-12-13** (branch `feature/remaining`): invented landing metrics and testimonials removed;
   `lib/mock-data.ts`, brand-demo and mock visual page deleted; `/health` signs in to the mail server (cached 5 min,
   email `down` if it cannot); viewers can no longer chat with the assistant or rate answers (member+); remaining FE

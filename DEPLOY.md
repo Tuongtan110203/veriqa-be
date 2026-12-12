@@ -1,6 +1,8 @@
 # Deploying Veriqa on one server
 
-> These files have not been built or run yet. Try them on a throw-away server first.
+> Built and run on one machine with Docker Desktop (13/12/2026): migrations, sign-up, sign-in across both names,
+> a website check with Chromium, restart and backup. **Not tried yet:** real domains with a public certificate, real
+> mail, R2 and AI keys.
 
 ## What you need
 
