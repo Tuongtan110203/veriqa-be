@@ -5,8 +5,8 @@ description: "Keep the Veriqa FE (D:\\Veriqa-FE, Next.js) in step with this API:
 
 # Sync an API change to the Veriqa FE
 
-FE: `D:\Veriqa-FE` (Next.js 16 App Router, React 19). Its `AGENTS.md` warns this Next.js differs from older versions —
-read the relevant guide in `D:\Veriqa-FE\node_modules\next\dist\docs\` before using an unfamiliar Next API.
+FE: `D:\Veriqa\Veriqa-FE` (Next.js 16 App Router, React 19). Its `AGENTS.md` warns this Next.js differs from older versions —
+read the relevant guide in `D:\Veriqa\Veriqa-FE\node_modules\next\dist\docs\` before using an unfamiliar Next API.
 
 ## Where things live in the FE
 
@@ -30,7 +30,7 @@ read the relevant guide in `D:\Veriqa-FE\node_modules\next\dist\docs\` before us
 4. **Errors** — branch on `isApiError(e, 'CODE')`, never on message text. `VALIDATION_FAILED` → `e.fields` onto form fields
    (field names = DTO property names). Fallback: `toast.error(errorMessage(e))`.
 5. **Session effects** — after changes to the user or workspaces call `refresh()`; after joining/creating a workspace call `setWorkspaceId(id)`.
-6. **Verify** — `cd D:\Veriqa-FE; npx tsc --noEmit`; with both servers running, click the flow in a browser
+6. **Verify** — `cd D:\Veriqa\Veriqa-FE; npx tsc --noEmit`; with both servers running, click the flow in a browser
    (Playwright headless is available at `D:\Personal\Automation\DemoCICD\node_modules\playwright`); check the console for errors.
    Use a QA BE instance without SMTP if the flow sends email (see **be-run-local**).
 7. Report which FE files changed. Don't leave a renamed/removed field silently unused on the FE.

@@ -88,6 +88,6 @@ EP/BVA, 401, role decision table, IDOR → 404, state transitions, error paths).
 ## 8. Finish
 
 1. `npx tsc --noEmit -p tsconfig.json` · `npx eslint "{src,test}/**/*.ts" --fix` · `npm run test:e2e`.
-2. **be-fe-sync**: update `D:\Veriqa-FE\lib\api\<module>.api.ts` (+ screens) for new/changed routes and error codes.
+2. **be-fe-sync**: update `D:\Veriqa\Veriqa-FE\lib\api\<module>.api.ts` (+ screens) for new/changed routes and error codes.
 3. README API table + `MEMORY.md` if a decision or open item changed.
 4. **qa-testing-be** report.

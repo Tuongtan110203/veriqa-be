@@ -5,6 +5,18 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Current state (2026-12-12)
 
+- **"Everything left" pass, 2026-12-12** (branch `feature/remaining`, both repos; the explorer + bell + permissions are
+  already in `main`). Migrations `0011` (healing `auto_scan`, `visual_schedules`) and `0011a` (`pr_webhooks`)
+  applied dev + test. Added: real ⌘K runs/scripts and the RUN-xxxx mock deleted; notification preferences incl. email
+  (`/workspaces/:id/inbox/preferences`, off by default); Billing panel says payment is not available; auto scan when a
+  CI run fails (acts as whoever switched it on, while still admin) and the verify result on the heal event; scheduled
+  visual checks (in-process, hourly/daily/weekly); GitHub webhook `POST /webhooks/github/:projectId` (HMAC, needs a
+  public URL, never tried with real GitHub; needs `rawBody`); `GET /me/export`, `DELETE /me` (refused while owning a
+  workspace with others) and project/workspace deletion now removes storage files; Vietnamese for the main screens
+  (strings built from variables are partly still English); `Dockerfile` + `deploy/` + `DEPLOY.md` — **never built**
+  (Docker was off).
+  Still needs the user: billing (merchant account, prices), SSO/Google login (client ids), hosted runners and a real
+  server, legal entity for Terms/Privacy, trying PR/Slack with real services, pushing `test/` (they chose earlier not to).
 - **Bell + sidebar counts, and a permission pass, 2026-12-12** (same uncommitted branch as the explorer).
   `src/modules/notifications/` (global; table from 0005): `GET/POST /workspaces/:id/inbox[/read]` — unread, items, and
   `badges {runningRuns, newFailures}`. Sent on: failed run (manual/CI), tests/bug assigned, comment, bug resolved, AI
@@ -140,7 +152,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`, `0010`
   (nothing pending). `test/` is git-ignored (kept on disk only).
-- e2e: 163 tests across 27 suites (explorer, notifications, permissions added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
+- e2e: 170 tests across 28 suites (account added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
   requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;
   other screens still use `lib/mock-data.ts` by design.

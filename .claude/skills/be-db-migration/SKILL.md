@@ -40,7 +40,7 @@ SQL in `db/migrations/` is the source of truth. `src/db/schema.ts` + `relations.
    Review the diff of `schema.ts`; it must only contain your new objects. Never hand-edit it.
 6. Keep resets in sync: add new tables that hold per-test data to the `TRUNCATE` in `test/test-app.ts` (`reset()`),
    and to `scripts/seed.ts` if seed data covers them; extend `db/seed/phase<N>.ts` with sample rows mirroring
-   `D:\Veriqa-FE\lib\mock-data.ts` when the FE screen needs realistic data.
+   `D:\Veriqa\Veriqa-FE\lib\mock-data.ts` when the FE screen needs realistic data.
 7. `npx tsc --noEmit -p tsconfig.json` → `npm run test:e2e` → `npm run db:seed` (must still succeed).
 8. Update README's migration table and `MEMORY.md` (“Current state”: which migrations are applied).
 

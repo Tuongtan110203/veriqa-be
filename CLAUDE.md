@@ -1,7 +1,7 @@
 # Veriqa BE
 
 NestJS 11 + Drizzle ORM (database-first) + PostgreSQL API for **Veriqa**, an AI QA platform.
-FE is a separate Next.js 16 app at `D:\Veriqa-FE` (port 3000) that calls this API (port 4000) with a session cookie.
+FE is a separate Next.js 16 app at `D:\Veriqa\Veriqa-FE` (port 3000) that calls this API (port 4000) with a session cookie.
 The user writes in Vietnamese — reply in Vietnamese; code, comments and commit messages stay in English.
 
 Project state, decisions and open items: @MEMORY.md — read it before starting, update it when something durable changes.
@@ -50,7 +50,7 @@ Project state, decisions and open items: @MEMORY.md — read it before starting,
 - Never commit `.env` (it holds the DB password and the Gmail app password). `.env.example` documents every key.
 - Run manual/browser tests on the test DB via the QA instance (`be-run-local`), not the dev DB. The dev DB holds the
   user's own accounts: `npm run db:seed` wipes them — only reseed it when the user agrees.
-- FE code lives in `D:\Veriqa-FE` (not the old `D:\TestPilot-AI`). An API change is not done until the FE client is updated — see the `be-fe-sync` skill.
+- FE code lives in `D:\Veriqa\Veriqa-FE` (not the old `D:\TestPilot-AI`). An API change is not done until the FE client is updated — see the `be-fe-sync` skill.
 
 ## Skills for this repo (`.claude/skills/`)
 

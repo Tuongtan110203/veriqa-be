@@ -8,7 +8,7 @@ description: "Run, restart, stop and troubleshoot the Veriqa stack locally — B
 | Piece | Where | Start | URL |
 |---|---|---|---|
 | BE | `d:\Veriqa-BE` | `npm run start:dev` | http://localhost:4000 · `/swagger` |
-| FE | `D:\Veriqa-FE` | `npm run dev` | http://localhost:3000 (`NEXT_PUBLIC_API_URL` in `.env.local`) |
+| FE | `D:\Veriqa\Veriqa-FE` | `npm run dev` | http://localhost:3000 (`NEXT_PUBLIC_API_URL` in `.env.local`) |
 | DB | local Postgres | — | dev `veriqa`, test `veriqa_test` |
 
 Seed accounts (`npm run db:seed`, password `Veriqa@2026`): `linh.nguyen@auroralabs.io` (owner/admin of all 3 workspaces),
