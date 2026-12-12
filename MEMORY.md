@@ -8,8 +8,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - **Four pretend buttons made real, 2026-12-12** (`0011b`, dev + test; branch `feature/remaining`): assistant
   helpful/not helpful stored (`assistant_messages.feedback`, no screen reads it yet), failure-analysis "Yes" records the
   class as confirmed by a person, investigation ticks are saved (cleared on re-analyze), and Documentation has 6 real
-  guides (`FE lib/docs/articles.ts`, EN+VI — update them when behaviour changes). Known gap: the assistant context has
-  no test-case count. Landing page metrics and testimonials are still invented (user not asked to remove them yet).
+  guides (`FE lib/docs/articles.ts`, EN+VI — update them when behaviour changes). The assistant context now has test-case counts per
+  project. Landing page metrics and testimonials are still invented (user not asked to remove them yet).
 - **"Everything left" pass, 2026-12-12** (branch `feature/remaining`, both repos; the explorer + bell + permissions are
   already in `main`). Migrations `0011` (healing `auto_scan`, `visual_schedules`) and `0011a` (`pr_webhooks`)
   applied dev + test. Added: real ⌘K runs/scripts and the RUN-xxxx mock deleted; notification preferences incl. email
@@ -308,6 +308,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Gotchas
 
+- nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
+  ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
+  itself and passes `tls.servername` (2026-12-12).
 - The FE can read a download's file name only because CORS exposes `Content-Disposition` (`app.setup.ts`).
 - FE `html, body` are locked to the viewport (`overflow: hidden`); a printable page must override it or prints only page 1.
 - react-pdf: FE `package.json` overrides `@react-pdf/font` to 4.1.2 — 4.2.0 pulls a second pdfkit (0.21) and every PDF fails

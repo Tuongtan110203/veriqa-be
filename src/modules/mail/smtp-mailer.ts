@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { Mailer, type MailMessage } from './mailer';
 
@@ -32,20 +34,36 @@ export function smtpConfigFromEnv(): SmtpConfig | null {
 export class SmtpMailer extends Mailer {
   override readonly delivers = true;
   private readonly logger = new Logger('Mail');
-  private readonly transport: Transporter;
 
   constructor(private readonly cfg: SmtpConfig) {
     super();
-    this.transport = nodemailer.createTransport({
-      host: cfg.host,
-      port: cfg.port,
-      secure: cfg.secure,
-      auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
+  }
+
+  /**
+   * The address comes from the operating system's resolver, like for every other program. nodemailer asks
+   * DNS servers itself, which times out on some networks (VPNs, company resolvers) and then nothing is sent.
+   * The certificate is still checked against the server's name.
+   */
+  private async transport(): Promise<Transporter> {
+    const { host, port, secure, user, pass } = this.cfg;
+    const address = isIP(host)
+      ? host
+      : await lookup(host)
+          .then((r) => r.address)
+          .catch(() => host);
+    return nodemailer.createTransport({
+      host: address,
+      port,
+      secure,
+      tls: isIP(host) ? undefined : { servername: host },
+      auth: user ? { user, pass } : undefined,
     });
   }
 
   async send(message: MailMessage): Promise<void> {
-    await this.transport.sendMail({
+    await (
+      await this.transport()
+    ).sendMail({
       from: this.cfg.from,
       to: message.to,
       subject: message.subject,

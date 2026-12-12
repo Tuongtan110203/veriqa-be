@@ -147,6 +147,9 @@ export class AssistantRepository {
         id: projects.id,
         key: projects.key,
         name: projects.name,
+        // "projects"."id" is written out: Drizzle drops the table name inside sql`` (see MEMORY.md)
+        testCases: sql<number>`(select count(*)::int from test_cases c where c.project_id = "projects"."id" and c.deleted_at is null)`,
+        automatedTestCases: sql<number>`(select count(*)::int from test_cases c where c.project_id = "projects"."id" and c.deleted_at is null and c.automated)`,
       })
       .from(projects)
       .where(
