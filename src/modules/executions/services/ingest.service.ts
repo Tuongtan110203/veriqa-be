@@ -20,6 +20,7 @@ import { ExecutionErrors } from '../executions.errors';
 import { ResultsRepository } from '../repositories/results.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { EvidenceService, type UploadedFile } from './evidence.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 
@@ -27,6 +28,7 @@ type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 @Injectable()
 export class IngestService {
   constructor(
+    private readonly notifications: NotificationsService,
     private readonly uow: UnitOfWork,
     private readonly runs: RunsRepository,
     private readonly results: ResultsRepository,
@@ -307,6 +309,14 @@ export class IngestService {
     });
     await this.flaky.recompute(projectId);
     await this.slack.notifyRunFinished(projectId, finished);
+    if (finished && finished.status === 'failed')
+      await this.notifications.send({
+        projectId,
+        kind: 'fail',
+        title: 'CI run failed',
+        body: `#${finished.number} ${finished.name} · ${finished.failed} failed`,
+        href: `/executions/${finished.id}?project=${projectId}`,
+      });
     return finished;
   }
 }

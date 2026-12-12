@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import type { z } from 'zod';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { AiCatalog } from '../catalog';
 import { LlmClient, LlmError, type LlmRequest } from '../llm-client';
 import {
@@ -16,6 +17,26 @@ export type JobCall = <S extends z.ZodType>(
   schema: S,
 ) => Promise<z.infer<S>>;
 
+const BACKGROUND: Partial<
+  Record<AiJobKind, { done: string; failed: string; href: string }>
+> = {
+  test_generation: {
+    done: 'Test cases are ready to review',
+    failed: 'Test generation failed',
+    href: '/test-generator',
+  },
+  script_generation: {
+    done: 'The automation script is ready',
+    failed: 'Script generation failed',
+    href: '/automation',
+  },
+  requirement_analysis: {
+    done: 'Requirement analysis finished',
+    failed: 'Requirement analysis failed',
+    href: '/requirements',
+  },
+};
+
 /**
  * Every AI job is one ai_jobs row: who asked, which model, tokens, cost (the monthly budget sums it).
  * `begin()` checks the model + budget and records the job (fast, inside the HTTP request);
@@ -31,6 +52,7 @@ export class AiJobsService implements OnApplicationBootstrap {
     private readonly settings: AiSettingsService,
     private readonly llm: LlmClient,
     private readonly catalog: AiCatalog,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -102,6 +124,7 @@ export class AiJobsService implements OnApplicationBootstrap {
       const result = await work(call);
       await persist?.(result);
       await this.jobs.succeed(jobId, { ...usage, output: result });
+      await this.announce(jobId, null);
       return result;
     } catch (e) {
       const message =
@@ -118,8 +141,25 @@ export class AiJobsService implements OnApplicationBootstrap {
           e instanceof Error ? e.stack : e,
         );
       await this.jobs.fail(jobId, message, usage);
+      await this.announce(jobId, message);
       throw new LlmError(message);
     }
+  }
+
+  /** Jobs that go on in the background: their owner may be elsewhere by the time they end. */
+  private async announce(jobId: string, error: string | null) {
+    const job = await this.jobs.find(jobId).catch(() => undefined);
+    const about = job && BACKGROUND[job.kind];
+    if (!about) return;
+    await this.notifications.send({
+      workspaceId: job.workspaceId,
+      projectId: job.projectId ?? undefined,
+      to: [job.requestedBy],
+      kind: error === null ? 'ai' : 'fail',
+      title: error === null ? about.done : about.failed,
+      body: error ?? '',
+      href: about.href,
+    });
   }
 
   find(jobId: string) {

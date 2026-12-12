@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { MembersRepository } from '../repositories/members.repository';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { type AssignableRole, type Membership, Roles } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
 
@@ -10,7 +11,10 @@ import { WorkspaceErrors } from '../workspaces.errors';
  */
 @Injectable()
 export class MembersService {
-  constructor(private readonly members: MembersRepository) {}
+  constructor(
+    private readonly members: MembersRepository,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   list(membership: Membership) {
     return this.members.list(membership.workspaceId);
@@ -29,6 +33,16 @@ export class MembersService {
       throw WorkspaceErrors.cannotManageMember();
     }
     await this.members.updateRole(actor.workspaceId, targetUserId, role);
+    if (role !== target.role)
+      await this.notifications.send({
+        workspaceId: actor.workspaceId,
+        to: [targetUserId],
+        except: actor.userId,
+        kind: 'info',
+        title: 'Your role was changed',
+        body: role,
+        href: '/settings?tab=workspace',
+      });
     return { userId: targetUserId, role };
   }
 

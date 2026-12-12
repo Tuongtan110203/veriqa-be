@@ -125,6 +125,7 @@ export class AuthService {
       await this.invitations.joinNewUser(inv, userId, tx);
       return verified!;
     });
+    await this.invitations.joined(inv.workspaceId, user.id, input.email);
 
     return {
       verificationRequired: false as const,

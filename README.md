@@ -267,7 +267,7 @@ Nguồn sự thật là các file SQL trong `db/migrations`, mỗi phase của R
 | `0007_pr_impact.sql` | 7 | PR impact analysis |
 | `0008_self_healing.sql` | 8 | healing policies, heal events, candidates |
 | `0009_visual_regression.sql` | 9 | baselines, snapshots, diff regions, masks |
-| `0010_explorer_billing.sql` | 10 | AI Explorer, subscriptions |
+| `0010_explorer.sql` | 10 | AI Explorer sessions, steps, findings, proposed cases |
 
 ```powershell
 npm run db:migrate -- --phase 1   # áp các file còn thiếu tới phase 1

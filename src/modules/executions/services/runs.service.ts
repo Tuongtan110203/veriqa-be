@@ -20,6 +20,7 @@ import {
   type StepInsert,
 } from '../repositories/results.repository';
 import { type RunRow, RunsRepository } from '../repositories/runs.repository';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 const OPEN: RunRow['status'][] = ['queued', 'running'];
 
@@ -29,6 +30,7 @@ export class RunsService {
   private readonly log = new Logger(RunsService.name);
 
   constructor(
+    private readonly notifications: NotificationsService,
     private readonly runs: RunsRepository,
     private readonly results: ResultsRepository,
     private readonly attachments: AttachmentsRepository,
@@ -122,6 +124,15 @@ export class RunsService {
       await this.runs.recount(id, tx);
       return id;
     });
+    await this.notifications.send({
+      projectId,
+      to: [dto.assigneeId],
+      except: m.userId,
+      kind: 'mention',
+      title: 'Tests assigned to you',
+      body: `${dto.name} · ${cases.length} tests`,
+      href: `/executions/${runId}?project=${projectId}`,
+    });
     return this.get(projectId, runId);
   }
 
@@ -137,7 +148,7 @@ export class RunsService {
   }
 
   /** Close a manual run: passed when nothing failed or is blocked. Untested tests may remain. */
-  async complete(projectId: string, runId: string) {
+  async complete(projectId: string, runId: string, actorId?: string) {
     await this.uow.run(async (tx) => {
       const run = await this.runs.lock(projectId, runId, tx);
       if (!run) throw ExecutionErrors.runNotFound();
@@ -160,6 +171,15 @@ export class RunsService {
     });
     const finished = await this.get(projectId, runId);
     await this.slack.notifyRunFinished(projectId, finished);
+    if (finished.status === 'failed')
+      await this.notifications.send({
+        projectId,
+        except: actorId,
+        kind: 'fail',
+        title: 'Test run failed',
+        body: `#${finished.number} ${finished.name} · ${finished.failed} failed`,
+        href: `/executions/${finished.id}?project=${projectId}`,
+      });
     return finished;
   }
 

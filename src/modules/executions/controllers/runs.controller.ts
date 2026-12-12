@@ -151,10 +151,11 @@ export class RunsController {
   @ApiResponse({ status: 404, description: 'RUN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'RUN_CLOSED · RUN_NOT_MANUAL' })
   complete(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('runId', runIdPipe) runId: string,
   ) {
-    return this.runs.complete(projectId, runId);
+    return this.runs.complete(projectId, runId, m.userId);
   }
 
   @Post('runs/:runId/reopen')

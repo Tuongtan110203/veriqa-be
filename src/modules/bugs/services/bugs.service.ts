@@ -13,6 +13,7 @@ import type {
 } from '../dto/bugs.dto';
 import { BugsRepository } from '../repositories/bugs.repository';
 import { BugAttachmentsService } from './bug-attachments.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 const DONE: BugStatus[] = ['resolved', 'closed', 'rejected'];
 
@@ -49,6 +50,7 @@ const join = (...parts: string[]) => parts.filter(Boolean).join('\n\n');
 @Injectable()
 export class BugsService {
   constructor(
+    private readonly notifications: NotificationsService,
     private readonly bugs: BugsRepository,
     private readonly access: WorkspaceAccessService,
     private readonly files: BugAttachmentsService,
@@ -134,7 +136,12 @@ export class BugsService {
     });
     if (source.evidenceFrom && dto.copyEvidence !== false)
       await this.files.copyFromResult(m, projectId, id, source.evidenceFrom);
-    return this.get(projectId, id);
+    const bug = await this.get(projectId, id);
+    await this.tell(m, projectId, bug, 'A bug was assigned to you', [
+      dto.assigneeId,
+      dto.qaAssigneeId,
+    ]);
+    return bug;
   }
 
   async update(
@@ -177,7 +184,17 @@ export class BugsService {
     };
     if (Object.values(values).some((v) => v !== undefined))
       await this.bugs.update(bugId, values);
-    return this.get(projectId, bugId);
+    const next = await this.get(projectId, bugId);
+    // only what changed: saving the same assignee again tells nobody
+    await this.tell(m, projectId, next, 'A bug was assigned to you', [
+      dto.assigneeId !== bug.assignee?.id ? dto.assigneeId : null,
+      dto.qaAssigneeId !== bug.qaAssignee?.id ? dto.qaAssigneeId : null,
+    ]);
+    if (dto.status === 'resolved' && bug.status !== 'resolved')
+      await this.tell(m, projectId, next, 'A bug is ready to verify', [
+        next.qaAssignee?.id,
+      ]);
+    return next;
   }
 
   async delete(m: Membership, projectId: string, bugId: string) {
@@ -196,7 +213,13 @@ export class BugsService {
   ) {
     await this.require(projectId, bugId);
     await this.bugs.addComment(bugId, m.userId, dto.body);
-    return this.get(projectId, bugId);
+    const bug = await this.get(projectId, bugId);
+    await this.tell(m, projectId, bug, 'New comment on a bug', [
+      bug.reporter?.id,
+      bug.assignee?.id,
+      bug.qaAssignee?.id,
+    ]);
+    return bug;
   }
 
   async deleteComment(
@@ -210,6 +233,24 @@ export class BugsService {
     if (!comment) throw BugErrors.commentNotFound();
     this.assertOwnOrAdmin(m, comment.authorId);
     await this.bugs.deleteComment(commentId);
+  }
+
+  private tell(
+    m: Membership,
+    projectId: string,
+    bug: { id: string; code: string; title: string },
+    title: string,
+    to: (string | null | undefined)[],
+  ) {
+    return this.notifications.send({
+      projectId,
+      to,
+      except: m.userId,
+      kind: 'mention',
+      title,
+      body: `${bug.code} ${bug.title}`,
+      href: `/bugs?project=${projectId}&bug=${bug.id}`,
+    });
   }
 
   private async require(projectId: string, bugId: string) {

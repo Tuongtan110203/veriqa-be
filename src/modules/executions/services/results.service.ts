@@ -18,6 +18,7 @@ import {
 } from '../repositories/results.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { RunsService } from './runs.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 const CASE_HISTORY_LIMIT = 50;
 
@@ -38,6 +39,7 @@ export function statusFromSteps(steps: ResultStatus[]): ResultStatus | null {
 @Injectable()
 export class ResultsService {
   constructor(
+    private readonly notifications: NotificationsService,
     private readonly runs: RunsRepository,
     private readonly runService: RunsService,
     private readonly results: ResultsRepository,
@@ -107,6 +109,7 @@ export class ResultsService {
       );
       return dto.status && row.testCaseId ? [row.testCaseId] : [];
     });
+    await this.assigned(m, projectId, runId, dto.assigneeId, 1);
     return this.get(projectId, runId, resultId);
   }
 
@@ -132,7 +135,27 @@ export class ResultsService {
         count: rows.length,
       };
     });
+    await this.assigned(m, projectId, runId, dto.assigneeId, updated.count);
     return { updated: updated.count };
+  }
+
+  private async assigned(
+    m: Membership,
+    projectId: string,
+    runId: string,
+    assigneeId: string | null | undefined,
+    tests: number,
+  ) {
+    if (!tests) return;
+    await this.notifications.send({
+      projectId,
+      to: [assigneeId],
+      except: m.userId,
+      kind: 'mention',
+      title: 'Tests assigned to you',
+      body: `${tests} tests`,
+      href: `/executions/${runId}?project=${projectId}`,
+    });
   }
 
   /**

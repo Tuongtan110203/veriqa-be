@@ -5,6 +5,25 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Current state (2026-12-12)
 
+- **Bell + sidebar counts, and a permission pass, 2026-12-12** (same uncommitted branch as the explorer).
+  `src/modules/notifications/` (global; table from 0005): `GET/POST /workspaces/:id/inbox[/read]` — unread, items, and
+  `badges {runningRuns, newFailures}`. Sent on: failed run (manual/CI), tests/bug assigned, comment, bug resolved, AI
+  generation/script/analysis ended, explorer ended, member joined, role changed. Titles are fixed English phrases
+  (FE `t()`), `send()` never throws, only current members receive. FE: `lib/inbox.tsx` polls 30 s.
+  Permissions: `test/permissions.e2e-spec.ts` walks every Swagger route (viewer → 403 on writes, outsider → 404);
+  a new write route without `@RequireRole` fails it. Viewers may still chat with the AI assistant (spends budget).
+  FE write controls are hidden for viewers. Not built: per-project roles; Settings → Notifications is still a mock.
+- **Phase 10 (part) — AI Explorer, BE + FE done 2026-12-12** on branch `feature/phase-10-explorer` (both repos, not
+  committed). `0010_explorer.sql` (renamed from `0010_explorer_billing`; billing needs a later file) applied dev + test.
+  `src/modules/explorer/`, `/projects/:projectId/explorer`: an `ExplorerBrowser` port (Playwright adapter) + a loop —
+  one AI call per screen (`explorer` job), ≤ 4 actions per call, step/time limits, stop button, 1 run per project and 2
+  per server, in-process. Guardrails in code (`guardrails.ts`, `permitted()`): same origin only, blocked words EN/VI,
+  unnamed controls never clicked, DELETE answered 403, confirm dialogs dismissed, popups not followed; the test
+  password is never stored or sent to the AI. Findings (AI + measured by the browser) → bug in one click; walked flows →
+  draft test case tagged `ai-explorer`. Real run with Gemini against a made-up shop found the planted bug. Free Gemini
+  = 20 calls/day, one run uses ~5–15. Hosted runners, billing, SSO not built. Shared browser code now in
+  `visual/browser.ts`. Lesson: inside `context.route` never let an error escape and never call `request.frame()`
+  unguarded — a `target=_blank` navigation throws and takes the whole server down.
 - **Phase 8 — Self-Healing locators, BE + FE done 2026-12-12** (`0008` + `0008a`, applied alone with `--only`; 0008a drops the
   circular FK `heal_events.chosen_candidate_id` because it made the generated Drizzle types `any`). `src/modules/healing/`,
   `/projects/:projectId/healing`: **Scan** reads the project's failed CI results (14 days) whose error names a missing locator
@@ -119,9 +138,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   bulk add/remove tags; ⌘K searches real cases across projects (`/test-cases?project=&open=`).
   Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
-- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`
-  (`0010` pending). `test/` is git-ignored (kept on disk only).
-- e2e: 151 tests across 24 suites (healing added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
+- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`, `0010`
+  (nothing pending). `test/` is git-ignored (kept on disk only).
+- e2e: 163 tests across 27 suites (explorer, notifications, permissions added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
   requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;
   other screens still use `lib/mock-data.ts` by design.

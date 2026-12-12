@@ -13,6 +13,8 @@ import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AutomationModule } from './modules/automation/automation.module';
 import { HealingModule } from './modules/healing/healing.module';
+import { ExplorerModule } from './modules/explorer/explorer.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PrImpactModule } from './modules/pr-impact/pr-impact.module';
 import { VisualModule } from './modules/visual/visual.module';
 import { BugsModule } from './modules/bugs/bugs.module';
@@ -67,6 +69,8 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     VisualModule,
     PrImpactModule,
     HealingModule,
+    ExplorerModule,
+    NotificationsModule,
     IntegrationsModule,
     HealthModule,
   ],

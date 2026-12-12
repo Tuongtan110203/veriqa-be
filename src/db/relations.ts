@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, assistantConversations, assistantMessages, scripts, prProposedTests, healingPolicies, testCaseRevisions, healEvents, healCandidates, visualBaselines, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, visualSiteLogin, visualTargets, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
+import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, assistantConversations, assistantMessages, scripts, prProposedTests, healingPolicies, testCaseRevisions, healEvents, healCandidates, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
 
 export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	user: one(users, {
@@ -89,6 +89,7 @@ export const usersRelations = relations(users, ({many}) => ({
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
+	explorerSessions: many(explorerSessions),
 	visualSiteLogins: many(visualSiteLogin),
 	visualChecks: many(visualChecks),
 	projectStars: many(projectStars),
@@ -142,6 +143,7 @@ export const testCasesRelations = relations(testCases, ({one, many}) => ({
 	prProposedTests: many(prProposedTests),
 	testCaseRevisions: many(testCaseRevisions),
 	healEvents: many(healEvents),
+	explorerCases: many(explorerCases),
 	testCaseTags: many(testCaseTags),
 	requirementTestCases: many(requirementTestCases),
 	scriptTestCases: many(scriptTestCases),
@@ -206,6 +208,7 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
+	explorerSessions: many(explorerSessions),
 	visualSiteLogins: many(visualSiteLogin),
 	visualChecks: many(visualChecks),
 	visualTargets: many(visualTargets),
@@ -286,6 +289,7 @@ export const aiJobsRelations = relations(aiJobs, ({one, many}) => ({
 	scripts: many(scripts),
 	healEvents: many(healEvents),
 	visualSnapshots: many(visualSnapshots),
+	explorerSessions: many(explorerSessions),
 	generatedScenarios: many(generatedScenarios),
 }));
 
@@ -547,6 +551,7 @@ export const bugsRelations = relations(bugs, ({one, many}) => ({
 		references: [testCases.id]
 	}),
 	bugAttachments: many(bugAttachments),
+	explorerFindings: many(explorerFindings),
 }));
 
 export const failureClustersRelations = relations(failureClusters, ({one, many}) => ({
@@ -768,6 +773,32 @@ export const visualBaselinesRelations = relations(visualBaselines, ({one, many})
 	visualSnapshots: many(visualSnapshots),
 }));
 
+export const explorerStepsRelations = relations(explorerSteps, ({one, many}) => ({
+	explorerSession: one(explorerSessions, {
+		fields: [explorerSteps.sessionId],
+		references: [explorerSessions.id]
+	}),
+	explorerFindings: many(explorerFindings),
+}));
+
+export const explorerSessionsRelations = relations(explorerSessions, ({one, many}) => ({
+	explorerSteps: many(explorerSteps),
+	aiJob: one(aiJobs, {
+		fields: [explorerSessions.aiJobId],
+		references: [aiJobs.id]
+	}),
+	project: one(projects, {
+		fields: [explorerSessions.projectId],
+		references: [projects.id]
+	}),
+	user: one(users, {
+		fields: [explorerSessions.startedBy],
+		references: [users.id]
+	}),
+	explorerFindings: many(explorerFindings),
+	explorerCases: many(explorerCases),
+}));
+
 export const visualDiffRegionsRelations = relations(visualDiffRegions, ({one}) => ({
 	visualSnapshot: one(visualSnapshots, {
 		fields: [visualDiffRegions.snapshotId],
@@ -830,6 +861,21 @@ export const visualChecksRelations = relations(visualChecks, ({one, many}) => ({
 	}),
 }));
 
+export const explorerFindingsRelations = relations(explorerFindings, ({one}) => ({
+	bug: one(bugs, {
+		fields: [explorerFindings.bugId],
+		references: [bugs.id]
+	}),
+	explorerSession: one(explorerSessions, {
+		fields: [explorerFindings.sessionId],
+		references: [explorerSessions.id]
+	}),
+	explorerStep: one(explorerSteps, {
+		fields: [explorerFindings.stepId],
+		references: [explorerSteps.id]
+	}),
+}));
+
 export const visualSiteLoginRelations = relations(visualSiteLogin, ({one}) => ({
 	project: one(projects, {
 		fields: [visualSiteLogin.projectId],
@@ -845,6 +891,17 @@ export const visualTargetsRelations = relations(visualTargets, ({one}) => ({
 	project: one(projects, {
 		fields: [visualTargets.projectId],
 		references: [projects.id]
+	}),
+}));
+
+export const explorerCasesRelations = relations(explorerCases, ({one}) => ({
+	explorerSession: one(explorerSessions, {
+		fields: [explorerCases.sessionId],
+		references: [explorerSessions.id]
+	}),
+	testCase: one(testCases, {
+		fields: [explorerCases.testCaseId],
+		references: [testCases.id]
 	}),
 }));
 

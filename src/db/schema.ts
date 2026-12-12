@@ -19,6 +19,7 @@ export const documentFormat = pgEnum("document_format", ['pdf', 'docx', 'txt', '
 export const environment = pgEnum("environment", ['production', 'staging', 'uat', 'development'])
 export const failureClass = pgEnum("failure_class", ['product_bug', 'test_script_issue', 'environment', 'flaky_timing', 'test_data'])
 export const failureStatus = pgEnum("failure_status", ['new', 'investigating', 'resolved', 'ignored'])
+export const findingKind = pgEnum("finding_kind", ['bug', 'console_error', 'accessibility', 'ux', 'performance'])
 export const genStatus = pgEnum("gen_status", ['new', 'accepted', 'rejected'])
 export const healMode = pgEnum("heal_mode", ['off', 'suggest', 'auto_apply'])
 export const healStatus = pgEnum("heal_status", ['pending_review', 'auto_applied', 'approved', 'rejected'])
@@ -1396,6 +1397,26 @@ export const visualBaselines = pgTable("visual_baselines", {
 		}).onDelete("cascade"),
 ]);
 
+export const explorerSteps = pgTable("explorer_steps", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	sessionId: uuid("session_id").notNull(),
+	seq: integer().notNull(),
+	url: text().notNull(),
+	action: text().notNull(),
+	outcome: text(),
+	x: real(),
+	y: real(),
+	screenshotKey: text("screenshot_key"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.sessionId],
+			foreignColumns: [explorerSessions.id],
+			name: "explorer_steps_session_id_fkey"
+		}).onDelete("cascade"),
+	unique("explorer_steps_session_id_seq_key").on(table.seq, table.sessionId),
+]);
+
 export const visualDiffRegions = pgTable("visual_diff_regions", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	snapshotId: uuid("snapshot_id").notNull(),
@@ -1509,6 +1530,74 @@ export const visualSnapshots = pgTable("visual_snapshots", {
 	check("visual_snapshots_source_check", sql`(run_id IS NOT NULL) OR (check_id IS NOT NULL)`),
 ]);
 
+export const explorerSessions = pgTable("explorer_sessions", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	targetUrl: text("target_url").notNull(),
+	goal: text().default('').notNull(),
+	signedIn: boolean("signed_in").default(false).notNull(),
+	maxSteps: integer("max_steps").notNull(),
+	timeBudgetS: integer("time_budget_s").notNull(),
+	blockedWords: text("blocked_words").array().default([]).notNull(),
+	status: jobStatus().default('queued').notNull(),
+	stopReason: text("stop_reason"),
+	summary: text(),
+	error: text(),
+	aiJobId: uuid("ai_job_id"),
+	startedBy: uuid("started_by"),
+	finishedAt: timestamp("finished_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("explorer_sessions_project_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "explorer_sessions_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "explorer_sessions_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.startedBy],
+			foreignColumns: [users.id],
+			name: "explorer_sessions_started_by_fkey"
+		}).onDelete("set null"),
+]);
+
+export const explorerFindings = pgTable("explorer_findings", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	sessionId: uuid("session_id").notNull(),
+	stepId: uuid("step_id"),
+	severity: priority().notNull(),
+	kind: findingKind().notNull(),
+	fromAi: boolean("from_ai").notNull(),
+	title: text().notNull(),
+	page: text().notNull(),
+	evidence: text().notNull(),
+	bugId: uuid("bug_id"),
+	dismissedAt: timestamp("dismissed_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("explorer_findings_session_idx").using("btree", table.sessionId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.bugId],
+			foreignColumns: [bugs.id],
+			name: "explorer_findings_bug_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.sessionId],
+			foreignColumns: [explorerSessions.id],
+			name: "explorer_findings_session_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.stepId],
+			foreignColumns: [explorerSteps.id],
+			name: "explorer_findings_step_id_fkey"
+		}).onDelete("set null"),
+]);
+
 export const visualSiteLogin = pgTable("visual_site_login", {
 	projectId: uuid("project_id").primaryKey().notNull(),
 	loginUrl: text("login_url").notNull(),
@@ -1600,6 +1689,29 @@ export const visualTargets = pgTable("visual_targets", {
 	unique("visual_targets_project_id_name_key").on(table.name, table.projectId),
 	check("visual_targets_wait_ms_check", sql`(wait_ms >= 0) AND (wait_ms <= 15000)`),
 	check("visual_targets_width_check", sql`(width >= 320) AND (width <= 3840)`),
+]);
+
+export const explorerCases = pgTable("explorer_cases", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	sessionId: uuid("session_id").notNull(),
+	title: text().notNull(),
+	preconditions: text().default('').notNull(),
+	steps: jsonb().default([]).notNull(),
+	priority: priority().default('medium').notNull(),
+	testCaseId: uuid("test_case_id"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("explorer_cases_session_idx").using("btree", table.sessionId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.sessionId],
+			foreignColumns: [explorerSessions.id],
+			name: "explorer_cases_session_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "explorer_cases_test_case_id_fkey"
+		}).onDelete("set null"),
 ]);
 
 export const testCaseTags = pgTable("test_case_tags", {

@@ -18,11 +18,13 @@ import {
   Roles,
 } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 /** Invite by email → single-use link (7 days) → the invited user accepts and becomes a member. */
 @Injectable()
 export class InvitationsService {
   constructor(
+    private readonly notifications: NotificationsService,
     private readonly invitations: InvitationsRepository,
     private readonly members: MembersRepository,
     private readonly workspaces: WorkspacesRepository,
@@ -118,11 +120,25 @@ export class InvitationsService {
       await this.members.add(inv.workspaceId, user.id, inv.role, tx);
       await this.invitations.markAccepted(inv.id, tx);
     });
+    await this.joined(inv.workspaceId, user.id, user.email);
     return {
       workspaceId: inv.workspaceId,
       workspaceName: inv.workspaceName,
       role: inv.role,
     };
+  }
+
+  /** Tells the admins. Sign-up calls it too, once its transaction has committed. */
+  async joined(workspaceId: string, userId: string, email: string) {
+    await this.notifications.send({
+      workspaceId,
+      roles: ['owner', 'admin'],
+      except: userId,
+      kind: 'info',
+      title: 'Someone joined the workspace',
+      body: email,
+      href: '/settings?tab=workspace',
+    });
   }
 
   /**

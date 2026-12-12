@@ -12,5 +12,7 @@ import { BugsService } from './services/bugs.service';
   imports: [ProjectsModule, WorkspacesModule, StorageModule],
   controllers: [BugsController],
   providers: [BugsRepository, BugsService, BugAttachmentsService],
+  // The explorer (phase 10) reports its findings as bugs.
+  exports: [BugsService, BugAttachmentsService],
 })
 export class BugsModule {}
