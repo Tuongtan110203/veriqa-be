@@ -1393,6 +1393,25 @@ export const healCandidates = pgTable("heal_candidates", {
 	check("heal_candidates_confidence_check", sql`(confidence >= (0)::double precision) AND (confidence <= (1)::double precision)`),
 ]);
 
+export const prWebhooks = pgTable("pr_webhooks", {
+	projectId: uuid("project_id").primaryKey().notNull(),
+	secretEncrypted: text("secret_encrypted").notNull(),
+	createdBy: uuid("created_by"),
+	lastEventAt: timestamp("last_event_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "pr_webhooks_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "pr_webhooks_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const visualBaselines = pgTable("visual_baselines", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),

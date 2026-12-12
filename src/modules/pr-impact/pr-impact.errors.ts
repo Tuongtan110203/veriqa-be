@@ -2,6 +2,12 @@ import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/app.exception';
 
 export const PrErrors = {
+  badSignature: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'WEBHOOK_SIGNATURE_INVALID',
+      'The signature does not match.',
+    ),
   notFound: () =>
     new AppException(
       HttpStatus.NOT_FOUND,

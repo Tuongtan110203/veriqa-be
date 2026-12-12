@@ -4,7 +4,10 @@ import { AppModule } from './app.module';
 import { setupApp } from './app.setup';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    // webhooks are verified against the bytes as they arrived
+    rawBody: true,
+  });
   setupApp(app);
   app.enableShutdownHooks();
   const port = process.env.PORT ?? 4000;

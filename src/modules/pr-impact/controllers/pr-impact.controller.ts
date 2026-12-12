@@ -1,5 +1,6 @@
 import {
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -25,6 +26,7 @@ import {
 } from '../../workspaces/roles';
 import { PrErrors } from '../pr-impact.errors';
 import { PrActionsService } from '../services/pr-actions.service';
+import { PrWebhookService } from '../services/pr-webhook.service';
 import { PrImpactService } from '../services/pr-impact.service';
 import { PrProposalsService } from '../services/pr-proposals.service';
 
@@ -42,6 +44,7 @@ const prId = new ParseUUIDPipe({ exceptionFactory: () => PrErrors.notFound() });
 export class PrImpactController {
   constructor(
     private readonly prs: PrImpactService,
+    private readonly webhooks: PrWebhookService,
     private readonly proposals: PrProposalsService,
     private readonly actions: PrActionsService,
   ) {}
@@ -65,6 +68,31 @@ export class PrImpactController {
   @ApiResponse({ status: 502, description: 'PR_GITHUB_FAILED' })
   sync(@Param('projectId') projectId: string) {
     return this.prs.sync(projectId);
+  }
+
+  @Get('webhook')
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Is GitHub set up to call Veriqa (admin+)' })
+  webhook(@Param('projectId') projectId: string) {
+    return this.webhooks.get(projectId);
+  }
+
+  @Post('webhook')
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Create the webhook secret, shown once (admin+)' })
+  enableWebhook(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.webhooks.enable(projectId, m.userId);
+  }
+
+  @Delete('webhook')
+  @RequireRole('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Stop accepting calls from GitHub (admin+)' })
+  disableWebhook(@Param('projectId') projectId: string) {
+    return this.webhooks.disable(projectId);
   }
 
   @Get(':id')

@@ -412,4 +412,17 @@ export class PrImpactRepository {
       );
     return rows;
   }
+
+  async idByNumber(projectId: string, number: number) {
+    const [row] = await this.db
+      .select({ id: pullRequests.id })
+      .from(pullRequests)
+      .where(
+        and(
+          eq(pullRequests.projectId, projectId),
+          eq(pullRequests.number, number),
+        ),
+      );
+    return row?.id;
+  }
 }

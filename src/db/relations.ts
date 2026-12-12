@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, testCaseRevisions, healEvents, healCandidates, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
+import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, testCaseRevisions, healEvents, healCandidates, prWebhooks, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
 
 export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	user: one(users, {
@@ -87,6 +87,7 @@ export const usersRelations = relations(users, ({many}) => ({
 	}),
 	testCaseRevisions: many(testCaseRevisions),
 	healEvents: many(healEvents),
+	prWebhooks: many(prWebhooks),
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
@@ -207,6 +208,7 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 	pullRequests: many(pullRequests),
 	scripts: many(scripts),
 	healEvents: many(healEvents),
+	prWebhooks: many(prWebhooks),
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
@@ -771,6 +773,17 @@ export const healCandidatesRelations = relations(healCandidates, ({one}) => ({
 	healEvent: one(healEvents, {
 		fields: [healCandidates.healEventId],
 		references: [healEvents.id]
+	}),
+}));
+
+export const prWebhooksRelations = relations(prWebhooks, ({one}) => ({
+	user: one(users, {
+		fields: [prWebhooks.createdBy],
+		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [prWebhooks.projectId],
+		references: [projects.id]
 	}),
 }));
 
