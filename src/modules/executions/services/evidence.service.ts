@@ -1,8 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import type { resultAttachments } from '../../../db/schema';
 import { FileStorage } from '../../storage/file-storage';
+import {
+  type AttachmentKind as Kind,
+  contentDisposition,
+  FILE_TYPES,
+  MAX_ATTACHMENT_BYTES,
+  uploadedName,
+} from '../../storage/file-types';
 import { type Membership, Roles } from '../../workspaces/roles';
 import { ExecutionErrors } from '../executions.errors';
 import { AttachmentsRepository } from '../repositories/attachments.repository';
@@ -10,34 +16,8 @@ import { CommentsRepository } from '../repositories/comments.repository';
 import { ResultsRepository } from '../repositories/results.repository';
 import { RunsService } from './runs.service';
 
-export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export { MAX_ATTACHMENT_BYTES };
 export const MAX_ATTACHMENTS_PER_RESULT = 20;
-
-type Kind = (typeof resultAttachments.$inferSelect)['kind'];
-/**
- * Accepted files by extension → the content type we serve them with (never the browser's claim) and kind.
- * No HTML/SVG: they could run scripts when opened from the API origin.
- */
-const TYPES: Record<string, { type: string; kind: Kind }> = {
-  '.png': { type: 'image/png', kind: 'screenshot' },
-  '.jpg': { type: 'image/jpeg', kind: 'screenshot' },
-  '.jpeg': { type: 'image/jpeg', kind: 'screenshot' },
-  '.gif': { type: 'image/gif', kind: 'screenshot' },
-  '.webp': { type: 'image/webp', kind: 'screenshot' },
-  '.mp4': { type: 'video/mp4', kind: 'video' },
-  '.webm': { type: 'video/webm', kind: 'video' },
-  '.mov': { type: 'video/quicktime', kind: 'video' },
-  '.pdf': { type: 'application/pdf', kind: 'other' },
-  '.txt': { type: 'text/plain; charset=utf-8', kind: 'log' },
-  '.log': { type: 'text/plain; charset=utf-8', kind: 'log' },
-  '.csv': { type: 'text/plain; charset=utf-8', kind: 'other' },
-  '.md': { type: 'text/plain; charset=utf-8', kind: 'other' },
-  '.json': { type: 'application/json', kind: 'other' },
-  '.har': { type: 'application/json', kind: 'log' },
-  '.zip': { type: 'application/zip', kind: 'trace' },
-};
-/** Opened in the browser; anything else downloads. */
-const INLINE = /^(image\/|video\/|application\/pdf|text\/plain)/;
 
 export type UploadedFile = {
   originalname: string;
@@ -69,23 +49,51 @@ export class EvidenceService {
     file: UploadedFile | undefined,
     stepId: string | undefined,
   ) {
-    if (!file?.size) throw ExecutionErrors.fileRequired();
     const run = await this.runService.requireManual(projectId, runId);
     if (run.status !== 'running' && run.status !== 'queued')
       throw ExecutionErrors.runClosed();
     await this.requireResult(runId, resultId);
     if (stepId && !(await this.results.findStep(resultId, stepId)))
       throw ExecutionErrors.stepNotFound();
+
+    return this.storeAttachment(projectId, runId, resultId, file, {
+      stepId: stepId ?? null,
+      uploadedBy: m.userId,
+    });
+  }
+
+  /** Upload an attachment from the CI reporter (automated run). */
+  async uploadFromCi(
+    projectId: string,
+    runId: string,
+    resultId: string,
+    file: UploadedFile | undefined,
+    kindOverride?: Kind,
+  ) {
+    return this.storeAttachment(projectId, runId, resultId, file, {
+      stepId: null,
+      uploadedBy: null,
+      kindOverride,
+    });
+  }
+
+  private async storeAttachment(
+    projectId: string,
+    runId: string,
+    resultId: string,
+    file: UploadedFile | undefined,
+    opts: {
+      stepId: string | null;
+      uploadedBy: string | null;
+      kindOverride?: Kind;
+    },
+  ) {
+    if (!file?.size) throw ExecutionErrors.fileRequired();
     if ((await this.attachments.count(resultId)) >= MAX_ATTACHMENTS_PER_RESULT)
       throw ExecutionErrors.tooManyAttachments(MAX_ATTACHMENTS_PER_RESULT);
 
-    // multer decodes multipart file names as latin1; browsers send UTF-8 (Vietnamese names).
-    const name =
-      Buffer.from(file.originalname, 'latin1')
-        .toString('utf8')
-        .replace(/[\\/\0\r\n]/g, '_')
-        .slice(-200) || 'file';
-    const type = TYPES[extname(name).toLowerCase()];
+    const name = uploadedName(file.originalname);
+    const type = FILE_TYPES[extname(name).toLowerCase()];
     if (!type) throw ExecutionErrors.unsupportedFile();
 
     const key = `projects/${projectId}/runs/${runId}/${resultId}/${randomUUID()}${extname(name).toLowerCase()}`;
@@ -93,13 +101,13 @@ export class EvidenceService {
     try {
       const id = await this.attachments.insert({
         resultId,
-        stepId: stepId ?? null,
-        kind: type.kind,
+        stepId: opts.stepId,
+        kind: opts.kindOverride ?? type.kind,
         name,
         storageKey: key,
         contentType: type.type,
         sizeBytes: file.size,
-        uploadedBy: m.userId,
+        uploadedBy: opts.uploadedBy,
       });
       return (await this.attachments.list(resultId)).find((a) => a.id === id)!;
     } catch (e) {
@@ -130,7 +138,7 @@ export class EvidenceService {
       stream: obj.body,
       type: row.contentType,
       length: Number(row.sizeBytes),
-      disposition: `${INLINE.test(row.contentType) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+      disposition: contentDisposition(row.contentType, row.name),
     };
   }
 

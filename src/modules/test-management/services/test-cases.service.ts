@@ -5,9 +5,11 @@ import type { Membership } from '../../workspaces/roles';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import type {
   BulkPatchDto,
+  CreateTagDto,
   CreateTestCaseDto,
   ImportTestCasesDto,
   ListTestCasesQuery,
+  UpdateTagDto,
   UpdateTestCaseDto,
 } from '../dto/test-cases.dto';
 import { RevisionsRepository } from '../repositories/revisions.repository';
@@ -80,6 +82,13 @@ export class TestCasesService {
     const found = await this.cases.findDetail(projectId, caseId);
     if (!found) throw TestManagementErrors.caseNotFound();
     return found;
+  }
+
+  /** By the number in the case code (KEY-12 → 12). */
+  async getByNumber(projectId: string, number: number) {
+    const id = await this.cases.findIdByNumber(projectId, number);
+    if (!id) throw TestManagementErrors.caseNotFound();
+    return this.get(projectId, id);
   }
 
   async create(m: Membership, projectId: string, dto: CreateTestCaseDto) {
@@ -241,6 +250,38 @@ export class TestCasesService {
 
   tagList(projectId: string) {
     return this.tags.list(projectId);
+  }
+
+  async createTag(projectId: string, dto: CreateTagDto) {
+    const tag = await this.tags.create(projectId, {
+      name: dto.name,
+      color: dto.color ?? null,
+      enabled: dto.enabled ?? true,
+    });
+    if (!tag) throw TestManagementErrors.tagDuplicate();
+    return tag;
+  }
+
+  async updateTag(projectId: string, tagId: string, dto: UpdateTagDto) {
+    try {
+      const tag = await this.tags.update(projectId, tagId, {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.color !== undefined ? { color: dto.color } : {}),
+        ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
+      });
+      if (!tag) throw TestManagementErrors.tagNotFound();
+      return tag;
+    } catch (e: unknown) {
+      if ((e as { code?: string })?.code === '23505') {
+        throw TestManagementErrors.tagDuplicate();
+      }
+      throw e;
+    }
+  }
+
+  async deleteTag(projectId: string, tagId: string) {
+    const ok = await this.tags.remove(projectId, tagId);
+    if (!ok) throw TestManagementErrors.tagNotFound();
   }
 
   stats(projectId: string) {

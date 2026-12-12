@@ -88,4 +88,47 @@ export const RequirementErrors = {
       'TEST_CASE_NOT_FOUND',
       'Test case not found.',
     ),
+  notionNotConnected: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'NOTION_NOT_CONNECTED',
+      'No Notion workspace is connected yet. Connect Notion in Settings or the import dialog.',
+    ),
+  notionOAuthNotConfigured: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'NOTION_OAUTH_NOT_CONFIGURED',
+      'Notion OAuth is not configured on this server. Connect with an integration token instead.',
+    ),
+  notionApiError: (message: string) =>
+    new AppException(
+      HttpStatus.BAD_GATEWAY,
+      'NOTION_API_ERROR',
+      message || 'Notion API request failed.',
+    ),
+  notionPageNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'NOTION_PAGE_NOT_FOUND',
+      'Notion page was not found or is not shared with this integration.',
+    ),
+  notionPageAlreadyImported: (code: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'NOTION_PAGE_ALREADY_IMPORTED',
+      `This Notion page is already imported as ${code}. Use Sync from Notion to update it.`,
+      { code },
+    ),
+  notionEmptyPage: () =>
+    new AppException(
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      'NOTION_EMPTY_PAGE',
+      'This Notion page has too little text content to analyze (minimum 20 characters).',
+    ),
+  notFromNotion: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'REQUIREMENT_NOT_FROM_NOTION',
+      'Only requirements imported from Notion can be synced from Notion.',
+    ),
 };

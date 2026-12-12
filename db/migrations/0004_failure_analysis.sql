@@ -34,6 +34,7 @@ CREATE TABLE failure_clusters (
   occurrences         integer NOT NULL DEFAULT 0,
   first_seen_at       timestamptz NOT NULL DEFAULT now(),
   last_seen_at        timestamptz NOT NULL DEFAULT now(),
+  assignee_id         uuid REFERENCES users(id) ON DELETE SET NULL,
   resolved_by         uuid REFERENCES users(id) ON DELETE SET NULL,
   resolved_at         timestamptz,
   updated_at          timestamptz NOT NULL DEFAULT now(),

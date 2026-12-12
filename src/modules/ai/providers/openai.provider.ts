@@ -37,7 +37,21 @@ export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
         model: req.model,
         messages: [
           { role: 'system', content: req.system },
-          { role: 'user', content: req.user },
+          {
+            role: 'user',
+            content: req.images?.length
+              ? [
+                  ...req.images.flatMap((i) => [
+                    { type: 'text', text: i.label },
+                    {
+                      type: 'image_url',
+                      image_url: { url: `data:image/png;base64,${i.data}` },
+                    },
+                  ]),
+                  { type: 'text', text: req.user },
+                ]
+              : req.user,
+          },
         ],
         response_format: {
           type: 'json_schema',

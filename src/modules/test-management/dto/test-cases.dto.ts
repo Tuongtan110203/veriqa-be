@@ -12,6 +12,7 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -384,4 +385,48 @@ export class ImportTestCasesDto {
   @ValidateNested({ each: true })
   @Type(() => CreateTestCaseDto)
   cases!: CreateTestCaseDto[];
+}
+
+const cleanTag = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim().replace(/^[#@]+/, '') : value;
+
+export class CreateTagDto {
+  @ApiProperty({ example: 'smoke' })
+  @Transform(cleanTag)
+  @IsString()
+  @Length(1, 40)
+  name!: string;
+
+  @ApiPropertyOptional({ example: '#6366f1', nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @Matches(/^#[0-9a-fA-F]{6}$/)
+  color?: string | null;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
+export class UpdateTagDto {
+  @ApiPropertyOptional({ example: 'smoke' })
+  @IsOptional()
+  @Transform(cleanTag)
+  @IsString()
+  @Length(1, 40)
+  name?: string;
+
+  @ApiPropertyOptional({ example: '#6366f1', nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @Matches(/^#[0-9a-fA-F]{6}$/)
+  color?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
 }

@@ -1,0 +1,166 @@
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
+import {
+  CurrentMembership,
+  type Membership,
+  RequireRole,
+} from '../../workspaces/roles';
+import { PrErrors } from '../pr-impact.errors';
+import { PrActionsService } from '../services/pr-actions.service';
+import { PrImpactService } from '../services/pr-impact.service';
+import { PrProposalsService } from '../services/pr-proposals.service';
+
+const proposalId = new ParseUUIDPipe({
+  exceptionFactory: () => PrErrors.proposalNotFound(),
+});
+const prId = new ParseUUIDPipe({ exceptionFactory: () => PrErrors.notFound() });
+
+@ApiTags('pull-requests')
+@ApiCookieAuth()
+@ApiParam({ name: 'projectId', format: 'uuid' })
+@ApiResponse({ status: 404, description: 'PR_NOT_FOUND' })
+@UseGuards(ProjectAccessGuard)
+@Controller('projects/:projectId/pull-requests')
+export class PrImpactController {
+  constructor(
+    private readonly prs: PrImpactService,
+    private readonly proposals: PrProposalsService,
+    private readonly actions: PrActionsService,
+  ) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'Pull requests of the connected repository (any member)',
+  })
+  @ApiQuery({ name: 'state', enum: ['open', 'all'], required: false })
+  list(@Param('projectId') projectId: string, @Query('state') state?: string) {
+    return this.prs.list(projectId, state !== 'all');
+  }
+
+  @Post('sync')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Fetch the open pull requests from GitHub (member+)',
+  })
+  @ApiResponse({ status: 409, description: 'PR_REPO_NOT_CONNECTED' })
+  @ApiResponse({ status: 502, description: 'PR_GITHUB_FAILED' })
+  sync(@Param('projectId') projectId: string) {
+    return this.prs.sync(projectId);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'One pull request with its latest analysis (any member)',
+  })
+  get(@Param('projectId') projectId: string, @Param('id', prId) id: string) {
+    return this.prs.get(projectId, id);
+  }
+
+  @Post(':id/analyze')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Work out risk and affected tests from the changed files (member+)',
+  })
+  analyze(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+  ) {
+    return this.prs.analyze(m, projectId, id);
+  }
+
+  @Post(':id/proposed/accept-all')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Add every proposed test to the project as a draft tagged "new" (member+)',
+  })
+  @ApiResponse({ status: 409, description: 'PR_NOT_ANALYZED' })
+  acceptAll(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+  ) {
+    return this.proposals.acceptAll(m, projectId, id);
+  }
+
+  @Post(':id/proposed/:proposedId/accept')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Add one proposed test to the project (member+)' })
+  @ApiResponse({ status: 404, description: 'PR_PROPOSAL_NOT_FOUND' })
+  accept(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+    @Param('proposedId', proposalId) proposed: string,
+  ) {
+    return this.proposals.accept(m, projectId, id, proposed);
+  }
+
+  @Post(':id/proposed/:proposedId/reject')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Dismiss a proposed test (member+)' })
+  @ApiResponse({ status: 404, description: 'PR_PROPOSAL_NOT_FOUND' })
+  reject(
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+    @Param('proposedId', proposalId) proposed: string,
+  ) {
+    return this.proposals.reject(projectId, id, proposed);
+  }
+
+  @Post(':id/run')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Run the affected tests that have a script, on the PR branch (member+)',
+  })
+  @ApiResponse({ status: 409, description: 'PR_NOT_ANALYZED · PR_NO_SCRIPTS' })
+  run(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+  ) {
+    return this.actions.run(projectId, id, m.userId);
+  }
+
+  @Post(':id/comment')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Write the analysis on the pull request; posting again edits it (member+)',
+  })
+  @ApiResponse({ status: 409, description: 'PR_NOT_ANALYZED' })
+  comment(
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+  ) {
+    return this.actions.comment(projectId, id);
+  }
+}

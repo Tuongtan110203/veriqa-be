@@ -1,0 +1,188 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { WithMeta } from '../../../common/http/api-response';
+import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
+import {
+  CurrentMembership,
+  type Membership,
+  RequireRole,
+} from '../../workspaces/roles';
+import {
+  AnalyzeRunDto,
+  ListFailuresQuery,
+  ListFlakyTestsQuery,
+  QuarantineCaseDto,
+  UpdateFailureClusterDto,
+} from '../dto/failure-analysis.dto';
+import { FailureAnalysisErrors } from '../failure-analysis.errors';
+import { FailureAnalysisService } from '../services/failure-analysis.service';
+import { FlakyService } from '../services/flaky.service';
+
+const clusterIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => FailureAnalysisErrors.clusterNotFound(),
+});
+
+const runIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => FailureAnalysisErrors.runNotFound(),
+});
+
+const caseIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => FailureAnalysisErrors.caseNotFound(),
+});
+
+@ApiTags('failure-analysis')
+@ApiCookieAuth()
+@ApiParam({ name: 'projectId', format: 'uuid' })
+@ApiResponse({
+  status: 404,
+  description: 'PROJECT_NOT_FOUND (also when not a member)',
+})
+@UseGuards(ProjectAccessGuard)
+@Controller('projects/:projectId')
+export class FailureAnalysisController {
+  constructor(
+    private readonly analysis: FailureAnalysisService,
+    private readonly flaky: FlakyService,
+  ) {}
+
+  @Get('failures')
+  @RequireRole('viewer')
+  @ApiOperation({ summary: 'List failure clusters (viewer+)' })
+  async listFailures(
+    @Param('projectId') projectId: string,
+    @Query() query: ListFailuresQuery,
+  ) {
+    const { items, total } = await this.analysis.list(projectId, query);
+    return new WithMeta(items, {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+    });
+  }
+
+  @Get('failures/:clusterId')
+  @RequireRole('viewer')
+  @ApiParam({ name: 'clusterId', format: 'uuid' })
+  @ApiOperation({ summary: 'Get failure cluster detail (viewer+)' })
+  @ApiResponse({ status: 404, description: 'CLUSTER_NOT_FOUND' })
+  getFailure(
+    @Param('projectId') projectId: string,
+    @Param('clusterId', clusterIdPipe) clusterId: string,
+  ) {
+    return this.analysis.get(projectId, clusterId);
+  }
+
+  @Post('runs/:runId/analyze-failures')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'runId', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Cluster failed results of a run and run AI analysis (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'RUN_NOT_FOUND' })
+  analyzeRun(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('runId', runIdPipe) runId: string,
+    @Body() dto: AnalyzeRunDto,
+  ) {
+    return this.analysis.analyzeRun(
+      m,
+      projectId,
+      runId,
+      dto.reanalyze ?? false,
+    );
+  }
+
+  @Post('failures/:clusterId/analyze')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'clusterId', format: 'uuid' })
+  @ApiOperation({ summary: 'Re-analyze a failure cluster with AI (member+)' })
+  @ApiResponse({ status: 404, description: 'CLUSTER_NOT_FOUND' })
+  analyzeCluster(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('clusterId', clusterIdPipe) clusterId: string,
+  ) {
+    return this.analysis.analyzeCluster(m, projectId, clusterId);
+  }
+
+  @Patch('failures/:clusterId')
+  @RequireRole('member')
+  @ApiParam({ name: 'clusterId', format: 'uuid' })
+  @ApiOperation({
+    summary:
+      'Update failure cluster status, classification, or assignee (member+)',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'CLUSTER_NOT_FOUND | ASSIGNEE_NOT_FOUND',
+  })
+  updateFailure(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('clusterId', clusterIdPipe) clusterId: string,
+    @Body() dto: UpdateFailureClusterDto,
+  ) {
+    return this.analysis.update(m, projectId, clusterId, dto);
+  }
+
+  @Get('flaky-tests')
+  @RequireRole('viewer')
+  @ApiOperation({ summary: 'List flaky and quarantined test cases (viewer+)' })
+  async listFlaky(
+    @Param('projectId') projectId: string,
+    @Query() query: ListFlakyTestsQuery,
+  ) {
+    const { items, total } = await this.flaky.list(projectId, query);
+    return new WithMeta(items, {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+    });
+  }
+
+  @Post('flaky-tests/recompute')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Recompute flaky scores from execution history (member+)',
+  })
+  recomputeFlaky(@Param('projectId') projectId: string) {
+    return this.flaky.recompute(projectId);
+  }
+
+  @Post('test-cases/:caseId/quarantine')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'caseId', format: 'uuid' })
+  @ApiOperation({ summary: 'Quarantine or unquarantine a test case (member+)' })
+  @ApiResponse({ status: 404, description: 'TEST_CASE_NOT_FOUND' })
+  quarantineCase(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+    @Body() dto: QuarantineCaseDto,
+  ) {
+    return this.flaky.quarantine(m, projectId, caseId, dto.quarantined);
+  }
+}

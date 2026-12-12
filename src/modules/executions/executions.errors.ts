@@ -68,6 +68,12 @@ export const ExecutionErrors = {
       'RUN_NOT_MANUAL',
       'Automated runs are filled by the CI reporter and cannot be edited here.',
     ),
+  notAutomated: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'RUN_NOT_AUTOMATED',
+      'Only automated runs accept CI reporter results.',
+    ),
   nothingToRerun: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,
@@ -99,6 +105,38 @@ export const ExecutionErrors = {
       'NOT_YOUR_RUN',
       'Only the person who created the run or an admin can delete it.',
     ),
+  ciNotConnected: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'CI_NOT_CONNECTED',
+      'No GitHub CI connection is configured for this project.',
+    ),
+  ciTokenRequired: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CI_TOKEN_REQUIRED',
+      'Connect your GitHub account or provide a Personal Access Token.',
+    ),
+  githubNotConnected: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'GITHUB_NOT_CONNECTED',
+      'GitHub is not connected for this workspace yet.',
+    ),
+  oauthNotConfigured: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'GITHUB_OAUTH_NOT_CONFIGURED',
+      'GitHub OAuth is not configured on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing).',
+    ),
+  invalidOAuthState: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'INVALID_OAUTH_STATE',
+      'GitHub authorization state is invalid or expired. Please try again.',
+    ),
+  githubError: (message: string) =>
+    new AppException(HttpStatus.BAD_GATEWAY, 'GITHUB_API_ERROR', message),
   notYourAttachment: () =>
     new AppException(
       HttpStatus.FORBIDDEN,

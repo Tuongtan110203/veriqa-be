@@ -1,3 +1,4 @@
+import { SlackService } from '../../integrations/services/slack.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { WithMeta } from '../../../common/http/api-response';
 import { UnitOfWork } from '../../../db/database.module';
@@ -34,6 +35,7 @@ export class RunsService {
     private readonly storage: FileStorage,
     private readonly access: WorkspaceAccessService,
     private readonly uow: UnitOfWork,
+    private readonly slack: SlackService,
   ) {}
 
   async list(projectId: string, q: ListRunsQuery) {
@@ -49,6 +51,12 @@ export class RunsService {
 
   async get(projectId: string, runId: string) {
     const run = await this.runs.find(projectId, runId);
+    if (!run) throw ExecutionErrors.runNotFound();
+    return run;
+  }
+
+  async getByNumber(projectId: string, number: number) {
+    const run = await this.runs.findByNumber(projectId, number);
     if (!run) throw ExecutionErrors.runNotFound();
     return run;
   }
@@ -150,7 +158,9 @@ export class RunsService {
         tx,
       );
     });
-    return this.get(projectId, runId);
+    const finished = await this.get(projectId, runId);
+    await this.slack.notifyRunFinished(projectId, finished);
+    return finished;
   }
 
   async reopen(projectId: string, runId: string) {

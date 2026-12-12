@@ -32,6 +32,13 @@ import {
   RequireRole,
 } from '../../workspaces/roles';
 import {
+  ApplyNotionSyncDto,
+  ImportNotionDto,
+  PreviewNotionSyncDto,
+  SyncNotionDto,
+} from '../dto/notion.dto';
+import {
+  AddCriteriaDto,
   GenerateTestsDto,
   LinkTestCaseDto,
   UpdateRequirementDto,
@@ -110,6 +117,98 @@ export class RequirementsController {
     @Body() dto: UploadRequirementDto,
   ) {
     return this.requirements.upload(m, projectId, file, dto);
+  }
+
+  @Post('import-notion')
+  @RequireRole('member')
+  @AiThrottle()
+  @ApiOperation({
+    summary:
+      'Import 1–15 Notion pages into project requirements (member+). Starts AI analysis unless autoAnalyze=false.',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'NOTION_NOT_CONNECTED · NOTION_PAGE_NOT_FOUND',
+  })
+  @ApiResponse({ status: 409, description: 'NOTION_PAGE_ALREADY_IMPORTED' })
+  @ApiResponse({ status: 422, description: 'NOTION_EMPTY_PAGE' })
+  importNotion(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: ImportNotionDto,
+  ) {
+    return this.requirements.importFromNotion(m, projectId, dto);
+  }
+
+  @Post(':requirementId/sync-notion')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Re-sync a Notion-sourced requirement with latest Notion content (member+)',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'REQUIREMENT_NOT_FROM_NOTION',
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'REQUIREMENT_NOT_FOUND · NOTION_NOT_CONNECTED · NOTION_PAGE_NOT_FOUND',
+  })
+  syncNotion(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('requirementId', ParseUUIDPipe) id: string,
+    @Body() dto: SyncNotionDto,
+  ) {
+    return this.requirements.syncFromNotion(m, projectId, id, dto);
+  }
+
+  @Post(':requirementId/sync-notion/preview')
+  @RequireRole('member')
+  @AiThrottle()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Fetch latest Notion content, compute line diff against current version, and propose incremental ACs (member+)',
+  })
+  previewSyncNotion(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('requirementId', ParseUUIDPipe) id: string,
+    @Body() dto: PreviewNotionSyncDto,
+  ) {
+    return this.requirements.previewSyncFromNotion(m, projectId, id, dto);
+  }
+
+  @Post(':requirementId/sync-notion/apply')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Apply reviewed Notion sync changes and append user-approved acceptance criteria (member+)',
+  })
+  applySyncNotion(
+    @Param('projectId') projectId: string,
+    @Param('requirementId', ParseUUIDPipe) id: string,
+    @Body() dto: ApplyNotionSyncDto,
+  ) {
+    return this.requirements.applySyncFromNotion(projectId, id, dto);
+  }
+
+  @Post(':requirementId/criteria')
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Append 1–10 acceptance criteria to a requirement, e.g. promoting detected risks to ACs (member+)',
+  })
+  addCriteria(
+    @Param('projectId') projectId: string,
+    @Param('requirementId', ParseUUIDPipe) id: string,
+    @Body() dto: AddCriteriaDto,
+  ) {
+    return this.requirements.addCriteria(projectId, id, dto);
   }
 
   @Get(':requirementId')

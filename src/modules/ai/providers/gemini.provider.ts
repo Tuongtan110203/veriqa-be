@@ -46,7 +46,18 @@ export async function callGemini(req: LlmRequest): Promise<LlmResult> {
           systemInstruction: {
             parts: [{ text: req.system + jsonInstruction(req.schema) }],
           },
-          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                ...(req.images ?? []).flatMap((i) => [
+                  { text: i.label },
+                  { inlineData: { mimeType: 'image/png', data: i.data } },
+                ]),
+                { text: req.user },
+              ],
+            },
+          ],
           generationConfig: {
             responseMimeType: 'application/json',
             maxOutputTokens: req.maxTokens,

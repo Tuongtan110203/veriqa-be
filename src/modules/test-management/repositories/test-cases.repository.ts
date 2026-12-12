@@ -270,6 +270,25 @@ export class TestCasesRepository {
     return { ...row, ...text, steps };
   }
 
+  async findIdByNumber(
+    projectId: string,
+    number: number,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select({ id: c.id })
+      .from(c)
+      .where(
+        and(
+          eq(c.projectId, projectId),
+          eq(c.number, number),
+          isNull(c.deletedAt),
+        ),
+      )
+      .limit(1);
+    return row?.id;
+  }
+
   /** Raw row — for rules (exists in project, deleted or not). */
   async findRow(projectId: string, id: string, db: Executor = this.db) {
     const [row] = await db

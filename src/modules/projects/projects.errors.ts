@@ -21,4 +21,22 @@ export const ProjectErrors = {
       'OWNER_NOT_MEMBER',
       'The project owner must be a member of the workspace.',
     ),
+  avatarMissing: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'PROJECT_AVATAR_MISSING',
+      'Choose an image file to upload.',
+    ),
+  invalidAvatarType: () =>
+    new AppException(
+      HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+      'INVALID_PROJECT_AVATAR_TYPE',
+      'Upload a PNG, JPG, WEBP, or GIF image.',
+    ),
+  avatarNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'PROJECT_AVATAR_NOT_FOUND',
+      'Project image not found.',
+    ),
 };

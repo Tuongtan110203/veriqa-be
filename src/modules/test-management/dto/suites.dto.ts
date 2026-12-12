@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -10,6 +11,9 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+
+export const SUITE_KINDS = ['folder', 'suite'] as const;
+export type SuiteKind = (typeof SUITE_KINDS)[number];
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -32,12 +36,17 @@ export class CreateSuiteDto {
     format: 'uuid',
     nullable: true,
     description:
-      'Parent suite in the same project; omit or null for a top-level suite',
+      'Parent suite/folder in the same project; omit or null for a top-level node',
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @IsUUID()
   parentId?: string | null;
+
+  @ApiPropertyOptional({ enum: SUITE_KINDS, default: 'suite' })
+  @IsOptional()
+  @IsIn(SUITE_KINDS)
+  kind?: SuiteKind;
 }
 
 export class UpdateSuiteDto {
@@ -73,4 +82,9 @@ export class UpdateSuiteDto {
   @IsInt()
   @Min(0)
   position?: number;
+
+  @ApiPropertyOptional({ enum: SUITE_KINDS })
+  @IsOptional()
+  @IsIn(SUITE_KINDS)
+  kind?: SuiteKind;
 }

@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { GEMINI_QUOTA_FALLBACKS } from '../catalog';
 import {
   LlmClient,
   LlmError,
@@ -23,17 +24,29 @@ const RETRIES = 4;
  */
 @Injectable()
 export class ProviderLlmClient extends LlmClient {
+  private readonly log = new Logger(ProviderLlmClient.name);
+
   async generate(req: LlmRequest): Promise<LlmResult> {
+    const tried = new Set<string>([req.model]);
+    let currentReq = req;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.once(req);
+        return await this.once(currentReq);
       } catch (e) {
-        if (
-          !(e instanceof LlmError) ||
-          e.retryAfterMs === null ||
-          attempt >= RETRIES
-        )
-          throw e;
+        if (!(e instanceof LlmError)) throw e;
+        if (e.quotaExhausted && currentReq.provider === 'gemini') {
+          const nextModel = GEMINI_QUOTA_FALLBACKS.find((m) => !tried.has(m));
+          if (nextModel) {
+            tried.add(nextModel);
+            this.log.warn(
+              `Gemini quota exhausted for ${currentReq.model}; falling back to ${nextModel}`,
+            );
+            currentReq = { ...currentReq, model: nextModel };
+            attempt = -1;
+            continue;
+          }
+        }
+        if (e.retryAfterMs === null || attempt >= RETRIES) throw e;
         await retryWait.sleep(e.retryAfterMs);
       }
     }

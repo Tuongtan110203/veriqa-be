@@ -1,0 +1,129 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import { TokenService } from '../../security/token.service';
+import type { Membership } from '../../workspaces/roles';
+import type { ConnectSlackDto } from '../dto/slack.dto';
+import { IntegrationErrors } from '../integrations.errors';
+import { IntegrationsRepository } from '../repositories/integrations.repository';
+import { SlackClient } from '../slack-client';
+
+export type FinishedRun = {
+  id: string;
+  number: number;
+  name: string;
+  status: string;
+  environment: string;
+  branch: string | null;
+  total: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+};
+
+/** Slack's mrkdwn control characters — user text must not become links or mentions. */
+const escape = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+@Injectable()
+export class SlackService {
+  private readonly logger = new Logger(SlackService.name);
+
+  constructor(
+    private readonly repo: IntegrationsRepository,
+    private readonly tokens: TokenService,
+    private readonly slack: SlackClient,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
+
+  /** Never returns the webhook URL: whoever has it can post to the channel. */
+  async get(workspaceId: string) {
+    const row = await this.repo.findSlack(workspaceId);
+    return {
+      connected: !!row,
+      channel: row?.channel || null,
+      status: row?.status ?? null,
+      lastError: row?.lastError ?? null,
+      connectedAt: row?.connectedAt ?? null,
+      connectedBy: row?.connectedBy ?? null,
+    };
+  }
+
+  /** Saved only after Slack accepted a first message. */
+  async connect(m: Membership, dto: ConnectSlackDto) {
+    await this.deliver(
+      dto.webhookUrl,
+      'Veriqa is connected. Failed test runs will be reported here.',
+    );
+    await this.repo.saveSlack(m.workspaceId, {
+      secret: this.tokens.encrypt(dto.webhookUrl),
+      channel: dto.channel ?? '',
+      userId: m.userId,
+    });
+    return this.get(m.workspaceId);
+  }
+
+  async test(workspaceId: string) {
+    const row = await this.repo.findSlack(workspaceId);
+    if (!row?.secret) throw IntegrationErrors.slackNotConnected();
+    try {
+      await this.deliver(
+        this.tokens.decrypt(row.secret),
+        'Test message from Veriqa.',
+      );
+    } catch (e) {
+      await this.repo.markSlack(workspaceId, (e as Error).message);
+      throw e;
+    }
+    await this.repo.markSlack(workspaceId, null);
+    return this.get(workspaceId);
+  }
+
+  async disconnect(workspaceId: string) {
+    if (!(await this.repo.deleteSlack(workspaceId)))
+      throw IntegrationErrors.slackNotConnected();
+  }
+
+  /** Called after a run finishes. Never throws: a Slack problem must not fail the run. */
+  async notifyRunFinished(projectId: string, run: FinishedRun) {
+    if (run.status !== 'failed') return;
+    try {
+      const project = await this.repo.findProject(projectId);
+      if (!project) return;
+      const row = await this.repo.findSlack(project.workspaceId);
+      if (!row?.secret) return;
+      const url = `${this.cfg.appUrl.replace(/\/$/, '')}/executions/${run.id}?project=${projectId}`;
+      const counts = [
+        `${run.failed} failed`,
+        run.blocked ? `${run.blocked} blocked` : '',
+        `${run.passed} passed`,
+        `${run.total} total`,
+      ].filter(Boolean);
+      const where = [run.environment, run.branch].filter(Boolean).join(' · ');
+      const text = [
+        `:red_circle: *Test run failed* — ${escape(project.name)} (${project.key})`,
+        `#${run.number} ${escape(run.name)}${where ? ` · ${escape(where)}` : ''}`,
+        counts.join(' · '),
+        `<${url}|Open in Veriqa>`,
+      ].join('\n');
+      try {
+        await this.deliver(this.tokens.decrypt(row.secret), text);
+        await this.repo.markSlack(project.workspaceId, null);
+      } catch (e) {
+        await this.repo.markSlack(project.workspaceId, (e as Error).message);
+        throw e;
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Slack notification for run ${run.id} failed: ${(e as Error).message}`,
+      );
+    }
+  }
+
+  private async deliver(url: string, text: string) {
+    try {
+      await this.slack.post(url, text);
+    } catch (e) {
+      throw IntegrationErrors.slackFailed((e as Error).message);
+    }
+  }
+}

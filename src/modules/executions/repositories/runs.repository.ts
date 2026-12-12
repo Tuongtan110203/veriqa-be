@@ -4,6 +4,7 @@ import {
   asc,
   desc,
   eq,
+  gte,
   ilike,
   inArray,
   or,
@@ -36,6 +37,12 @@ export type RunInsert = Pick<
   | 'trigger'
   | 'environment'
   | 'build'
+  | 'branch'
+  | 'commitSha'
+  | 'ciProvider'
+  | 'ciUrl'
+  | 'browsers'
+  | 'apiTokenId'
   | 'triggeredBy'
   | 'rerunOfId'
   | 'startedAt'
@@ -47,6 +54,7 @@ export type RunPatch = Partial<
     | 'description'
     | 'environment'
     | 'build'
+    | 'browsers'
     | 'status'
     | 'finishedAt'
     | 'durationMs'
@@ -164,6 +172,20 @@ export class RunsRepository {
     return row;
   }
 
+  async findByNumber(
+    projectId: string,
+    number: number,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select(this.columns())
+      .from(r)
+      .leftJoin(users, eq(users.id, r.triggeredBy))
+      .where(and(eq(r.projectId, projectId), eq(r.number, number)))
+      .limit(1);
+    return row;
+  }
+
   /** Locks the run row so concurrent edits of its results recount in order. */
   async lock(projectId: string, runId: string, db: Executor) {
     const [row] = await db
@@ -183,6 +205,36 @@ export class RunsRepository {
       })
       .returning({ id: r.id });
     return row.id;
+  }
+
+  /** Claims the oldest recent queued CI run (if any) when the reporter starts streaming. */
+  async claimQueuedCiRun(
+    projectId: string,
+    branch: string | null,
+    patch: Partial<RunInsert>,
+    db: Executor = this.db,
+  ): Promise<string | null> {
+    const cutoff = new Date(Date.now() - 30 * 60_000).toISOString();
+    const conds: SQL[] = [
+      eq(r.projectId, projectId),
+      eq(r.kind, 'automated'),
+      eq(r.trigger, 'ci'),
+      eq(r.status, 'queued'),
+      gte(r.createdAt, cutoff),
+    ];
+    if (branch) conds.push(eq(r.branch, branch));
+    const [queued] = await db
+      .select({ id: r.id })
+      .from(r)
+      .where(and(...conds))
+      .orderBy(asc(r.createdAt))
+      .limit(1);
+    if (!queued) return null;
+    await db
+      .update(r)
+      .set({ ...patch, status: 'running' })
+      .where(eq(r.id, queued.id));
+    return queued.id;
   }
 
   async update(runId: string, patch: RunPatch, db: Executor = this.db) {

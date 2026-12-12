@@ -19,7 +19,19 @@ export type RequirementRow = typeof requirements.$inferSelect;
 export type RequirementPatch = Partial<
   Pick<
     RequirementRow,
-    'title' | 'module' | 'status' | 'progress' | 'summary' | 'risks' | 'error'
+    | 'title'
+    | 'module'
+    | 'status'
+    | 'progress'
+    | 'summary'
+    | 'risks'
+    | 'error'
+    | 'contentText'
+    | 'fileSizeBytes'
+    | 'notionUrl'
+    | 'notionPath'
+    | 'lastSyncedAt'
+    | 'sourceChangedAt'
   >
 >;
 
@@ -42,6 +54,11 @@ export class RequirementsRepository {
       format: r.format,
       fileName: r.fileName,
       fileSizeBytes: r.fileSizeBytes,
+      notionPageId: r.notionPageId,
+      notionUrl: r.notionUrl,
+      notionPath: r.notionPath,
+      lastSyncedAt: r.lastSyncedAt,
+      sourceChangedAt: r.sourceChangedAt,
       status: r.status,
       progress: r.progress,
       summary: r.summary,
@@ -103,7 +120,18 @@ export class RequirementsRepository {
       | 'fileSizeBytes'
       | 'contentText'
       | 'uploadedBy'
-    >,
+    > &
+      Partial<
+        Pick<
+          RequirementRow,
+          | 'source'
+          | 'notionPageId'
+          | 'notionUrl'
+          | 'notionPath'
+          | 'lastSyncedAt'
+          | 'sourceChangedAt'
+        >
+      >,
     db: Executor = this.db,
   ) {
     // Serialise numbering per project (REQ-1, REQ-2 …) for the rest of the transaction.
@@ -133,6 +161,26 @@ export class RequirementsRepository {
       .where(and(eq(r.id, id), sql`${r.status} <> 'analyzing'`))
       .returning({ id: r.id });
     return rows.length > 0;
+  }
+
+  async findByNotionPageIds(
+    projectId: string,
+    notionPageIds: string[],
+    db: Executor = this.db,
+  ) {
+    if (!notionPageIds.length) return [];
+    return db
+      .select({
+        id: r.id,
+        code: sql<string>`'REQ-' || ${r.number}`,
+        notionPageId: r.notionPageId,
+        lastSyncedAt: r.lastSyncedAt,
+        sourceChangedAt: r.sourceChangedAt,
+      })
+      .from(r)
+      .where(
+        and(eq(r.projectId, projectId), inArray(r.notionPageId, notionPageIds)),
+      );
   }
 
   async remove(id: string, db: Executor = this.db) {
@@ -226,6 +274,65 @@ export class RequirementsRepository {
           inArray(acceptanceCriteria.code, codes),
         ),
       );
+  }
+
+  /** Appends new acceptance criteria (AC{max+1}…) while skipping duplicate texts and preserving existing links. */
+  async appendCriteria(
+    requirementId: string,
+    texts: string[],
+    db: Executor = this.db,
+  ) {
+    const cleaned = texts.map((t) => t.trim()).filter(Boolean);
+    if (!cleaned.length) return [];
+
+    await db.execute(
+      sql`select pg_advisory_xact_lock(hashtext('criteria:' || ${requirementId}))`,
+    );
+    const existing = await db
+      .select({
+        code: acceptanceCriteria.code,
+        position: acceptanceCriteria.position,
+        text: acceptanceCriteria.text,
+      })
+      .from(acceptanceCriteria)
+      .where(eq(acceptanceCriteria.requirementId, requirementId));
+
+    const seen = new Set(existing.map((e) => e.text.trim().toLowerCase()));
+    const toInsert: string[] = [];
+    for (const text of cleaned) {
+      const key = text.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        toInsert.push(text);
+      }
+    }
+    if (!toInsert.length) return [];
+
+    let maxPos = existing.reduce((m, e) => Math.max(m, e.position), 0);
+    let maxCodeNum = existing.reduce((m, e) => {
+      const hit = /^AC(\d+)$/i.exec(e.code);
+      return hit ? Math.max(m, Number(hit[1])) : m;
+    }, existing.length);
+
+    return db
+      .insert(acceptanceCriteria)
+      .values(
+        toInsert.map((text) => {
+          maxPos += 1;
+          maxCodeNum += 1;
+          return {
+            requirementId,
+            code: `AC${maxCodeNum}`,
+            position: maxPos,
+            text,
+          };
+        }),
+      )
+      .returning({
+        id: acceptanceCriteria.id,
+        code: acceptanceCriteria.code,
+        text: acceptanceCriteria.text,
+      });
   }
 
   /* ---------- traceability ---------- */

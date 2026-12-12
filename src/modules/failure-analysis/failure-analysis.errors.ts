@@ -1,0 +1,35 @@
+import { HttpStatus } from '@nestjs/common';
+import { AppException } from '../../common/app.exception';
+
+export const FailureAnalysisErrors = {
+  clusterNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'CLUSTER_NOT_FOUND',
+      'Failure cluster not found.',
+    ),
+  runNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'RUN_NOT_FOUND',
+      'Test run not found.',
+    ),
+  caseNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'TEST_CASE_NOT_FOUND',
+      'Test case not found.',
+    ),
+  assigneeNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'ASSIGNEE_NOT_FOUND',
+      'Assignee is not a member of this workspace.',
+    ),
+  conversationNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'CONVERSATION_NOT_FOUND',
+      'Assistant conversation not found.',
+    ),
+};

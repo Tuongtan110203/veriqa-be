@@ -11,3 +11,7 @@ coverage/
 
 # local uploads when R2 is not configured (STORAGE_LOCAL_DIR)
 /storage/
+.playwright-mcp/
+
+# local e2e test suite (keep on disk for `npm run test:e2e`, do not push)
+/test/

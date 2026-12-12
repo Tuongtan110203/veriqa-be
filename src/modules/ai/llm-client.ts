@@ -12,6 +12,8 @@ export interface LlmRequest {
   system: string;
   /** The user turn (document text + instructions). */
   user: string;
+  /** PNG screenshots shown to the model before `user`, each with a caption. */
+  images?: { label: string; data: string }[];
   /** JSON Schema the reply must follow. */
   schema: Record<string, unknown>;
   effort: 'low' | 'medium' | 'high';
@@ -33,6 +35,7 @@ export class LlmError extends Error {
   constructor(
     message: string,
     readonly retryAfterMs: number | null = null,
+    readonly quotaExhausted = false,
   ) {
     super(message);
   }
@@ -82,6 +85,8 @@ export function httpError(
     if (/limit:\s*0\b/.test(body))
       return new LlmError(
         `This model has no quota on the server’s ${provider} key (free tiers often exclude the larger models). Pick another model in Settings → AI.`,
+        null,
+        true,
       );
     const delay = retryDelayMs(body);
     if (
@@ -90,6 +95,8 @@ export function httpError(
     )
       return new LlmError(
         `The server’s ${provider} key has used up its quota for this model for now (free tiers allow only a few requests a day). Try again later.`,
+        null,
+        true,
       );
     return new LlmError(
       `${provider} is rate-limiting requests. Try again in a minute.`,

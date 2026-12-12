@@ -1,47 +1,250 @@
 import { relations } from "drizzle-orm/relations";
-import { users, workspaces, projects, requirements, acceptanceCriteria, aiJobs, testCases, testCaseRevisions, generatedScenarios, generatedCases, sessions, accounts, workspaceInvitations, suites, apiTokens, testRuns, testResults, resultSteps, resultAttachments, resultComments, testSteps, tags, testCaseTags, requirementTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers } from "./schema";
+import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, assistantConversations, assistantMessages, scripts, prProposedTests, testCaseRevisions, visualBaselines, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, visualSiteLogin, visualTargets, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
 
 export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	user: one(users, {
 		fields: [workspaces.createdBy],
 		references: [users.id]
 	}),
+	apiTokens: many(apiTokens),
+	integrations: many(integrations),
 	aiJobs: many(aiJobs),
+	mcpServerSettings: many(mcpServerSettings),
+	notifications: many(notifications),
 	workspaceInvitations: many(workspaceInvitations),
 	projects: many(projects),
-	apiTokens: many(apiTokens),
+	workspaceGithubConnections: many(workspaceGithubConnections),
+	auditLogs: many(auditLog),
+	workspaceNotionConnections: many(workspaceNotionConnections),
+	assistantConversations: many(assistantConversations),
 	workspaceMembers: many(workspaceMembers),
+	notificationPreferences: many(notificationPreferences),
 }));
 
 export const usersRelations = relations(users, ({many}) => ({
 	workspaces: many(workspaces),
-	requirements: many(requirements),
-	aiJobs: many(aiJobs),
-	testCaseRevisions: many(testCaseRevisions),
 	generatedCases: many(generatedCases),
-	sessions: many(sessions),
-	accounts: many(accounts),
-	workspaceInvitations: many(workspaceInvitations),
-	projects: many(projects),
-	testCases_ownerId: many(testCases, {
-		relationName: "testCases_ownerId_users_id"
-	}),
-	testCases_createdBy: many(testCases, {
-		relationName: "testCases_createdBy_users_id"
-	}),
 	apiTokens: many(apiTokens),
 	testRuns: many(testRuns),
+	integrations: many(integrations),
+	requirements: many(requirements),
+	aiJobs: many(aiJobs),
+	externalIssues: many(externalIssues),
 	testResults_assigneeId: many(testResults, {
 		relationName: "testResults_assigneeId_users_id"
 	}),
 	testResults_executedBy: many(testResults, {
 		relationName: "testResults_executedBy_users_id"
 	}),
+	sessions: many(sessions),
 	resultSteps: many(resultSteps),
+	mcpServerSettings: many(mcpServerSettings),
+	notifications: many(notifications),
+	accounts: many(accounts),
+	workspaceInvitations: many(workspaceInvitations),
 	resultAttachments: many(resultAttachments),
+	projects: many(projects),
+	testCases_createdBy: many(testCases, {
+		relationName: "testCases_createdBy_users_id"
+	}),
+	testCases_ownerId: many(testCases, {
+		relationName: "testCases_ownerId_users_id"
+	}),
+	testCases_quarantinedBy: many(testCases, {
+		relationName: "testCases_quarantinedBy_users_id"
+	}),
 	resultComments: many(resultComments),
+	projectCiConnections: many(projectCiConnections),
+	workspaceGithubConnections: many(workspaceGithubConnections),
+	auditLogs: many(auditLog),
+	bugComments: many(bugComments),
+	bugs_assigneeId: many(bugs, {
+		relationName: "bugs_assigneeId_users_id"
+	}),
+	bugs_qaAssigneeId: many(bugs, {
+		relationName: "bugs_qaAssigneeId_users_id"
+	}),
+	bugs_reporterId: many(bugs, {
+		relationName: "bugs_reporterId_users_id"
+	}),
+	prImpactAnalyses: many(prImpactAnalyses),
+	workspaceNotionConnections: many(workspaceNotionConnections),
+	bugAttachments: many(bugAttachments),
+	failureClusters_assigneeId: many(failureClusters, {
+		relationName: "failureClusters_assigneeId_users_id"
+	}),
+	failureClusters_resolvedBy: many(failureClusters, {
+		relationName: "failureClusters_resolvedBy_users_id"
+	}),
+	assistantConversations: many(assistantConversations),
+	scripts_approvedBy: many(scripts, {
+		relationName: "scripts_approvedBy_users_id"
+	}),
+	scripts_authorId: many(scripts, {
+		relationName: "scripts_authorId_users_id"
+	}),
+	testCaseRevisions: many(testCaseRevisions),
+	visualBaselines: many(visualBaselines),
+	visualMasks: many(visualMasks),
+	visualSnapshots: many(visualSnapshots),
+	visualSiteLogins: many(visualSiteLogin),
+	visualChecks: many(visualChecks),
 	projectStars: many(projectStars),
 	workspaceMembers: many(workspaceMembers),
+	notificationPreferences: many(notificationPreferences),
+}));
+
+export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
+	testCase: one(testCases, {
+		fields: [generatedCases.acceptedTestCaseId],
+		references: [testCases.id]
+	}),
+	user: one(users, {
+		fields: [generatedCases.reviewedBy],
+		references: [users.id]
+	}),
+	generatedScenario: one(generatedScenarios, {
+		fields: [generatedCases.scenarioId],
+		references: [generatedScenarios.id]
+	}),
+}));
+
+export const testCasesRelations = relations(testCases, ({one, many}) => ({
+	generatedCases: many(generatedCases),
+	testResults: many(testResults),
+	user_createdBy: one(users, {
+		fields: [testCases.createdBy],
+		references: [users.id],
+		relationName: "testCases_createdBy_users_id"
+	}),
+	user_ownerId: one(users, {
+		fields: [testCases.ownerId],
+		references: [users.id],
+		relationName: "testCases_ownerId_users_id"
+	}),
+	project: one(projects, {
+		fields: [testCases.projectId],
+		references: [projects.id]
+	}),
+	user_quarantinedBy: one(users, {
+		fields: [testCases.quarantinedBy],
+		references: [users.id],
+		relationName: "testCases_quarantinedBy_users_id"
+	}),
+	suite: one(suites, {
+		fields: [testCases.suiteId],
+		references: [suites.id]
+	}),
+	testSteps: many(testSteps),
+	bugs: many(bugs),
+	prProposedTests: many(prProposedTests),
+	testCaseRevisions: many(testCaseRevisions),
+	testCaseTags: many(testCaseTags),
+	requirementTestCases: many(requirementTestCases),
+	scriptTestCases: many(scriptTestCases),
+	criterionTestCases: many(criterionTestCases),
+	prImpactedTests: many(prImpactedTests),
+}));
+
+export const generatedScenariosRelations = relations(generatedScenarios, ({one, many}) => ({
+	generatedCases: many(generatedCases),
+	aiJob: one(aiJobs, {
+		fields: [generatedScenarios.aiJobId],
+		references: [aiJobs.id]
+	}),
+	requirement: one(requirements, {
+		fields: [generatedScenarios.requirementId],
+		references: [requirements.id]
+	}),
+}));
+
+export const apiTokensRelations = relations(apiTokens, ({one, many}) => ({
+	user: one(users, {
+		fields: [apiTokens.createdBy],
+		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [apiTokens.projectId],
+		references: [projects.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [apiTokens.workspaceId],
+		references: [workspaces.id]
+	}),
+	testRuns: many(testRuns),
+	auditLogs: many(auditLog),
+}));
+
+export const projectsRelations = relations(projects, ({one, many}) => ({
+	apiTokens: many(apiTokens),
+	testRuns: many(testRuns),
+	requirements: many(requirements),
+	aiJobs: many(aiJobs),
+	externalIssues: many(externalIssues),
+	testResults: many(testResults),
+	user: one(users, {
+		fields: [projects.ownerId],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [projects.workspaceId],
+		references: [workspaces.id]
+	}),
+	testCases: many(testCases),
+	suites: many(suites),
+	projectCiConnections: many(projectCiConnections),
+	tags: many(tags),
+	bugs: many(bugs),
+	failureClusters: many(failureClusters),
+	pullRequests: many(pullRequests),
+	scripts: many(scripts),
+	visualBaselines: many(visualBaselines),
+	visualMasks: many(visualMasks),
+	visualSnapshots: many(visualSnapshots),
+	visualSiteLogins: many(visualSiteLogin),
+	visualChecks: many(visualChecks),
+	visualTargets: many(visualTargets),
+	projectCounters: many(projectCounters),
+	projectStars: many(projectStars),
+}));
+
+export const testRunsRelations = relations(testRuns, ({one, many}) => ({
+	apiToken: one(apiTokens, {
+		fields: [testRuns.apiTokenId],
+		references: [apiTokens.id]
+	}),
+	project: one(projects, {
+		fields: [testRuns.projectId],
+		references: [projects.id]
+	}),
+	testRun: one(testRuns, {
+		fields: [testRuns.rerunOfId],
+		references: [testRuns.id],
+		relationName: "testRuns_rerunOfId_testRuns_id"
+	}),
+	testRuns: many(testRuns, {
+		relationName: "testRuns_rerunOfId_testRuns_id"
+	}),
+	user: one(users, {
+		fields: [testRuns.triggeredBy],
+		references: [users.id]
+	}),
+	testResults: many(testResults),
+	bugs: many(bugs),
+	scripts: many(scripts),
+	visualSnapshots: many(visualSnapshots),
+}));
+
+export const integrationsRelations = relations(integrations, ({one, many}) => ({
+	user: one(users, {
+		fields: [integrations.connectedBy],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [integrations.workspaceId],
+		references: [workspaces.id]
+	}),
+	externalIssues: many(externalIssues),
 }));
 
 export const requirementsRelations = relations(requirements, ({one, many}) => ({
@@ -58,40 +261,7 @@ export const requirementsRelations = relations(requirements, ({one, many}) => ({
 	requirementTestCases: many(requirementTestCases),
 }));
 
-export const projectsRelations = relations(projects, ({one, many}) => ({
-	requirements: many(requirements),
-	aiJobs: many(aiJobs),
-	workspace: one(workspaces, {
-		fields: [projects.workspaceId],
-		references: [workspaces.id]
-	}),
-	user: one(users, {
-		fields: [projects.ownerId],
-		references: [users.id]
-	}),
-	testCases: many(testCases),
-	apiTokens: many(apiTokens),
-	testRuns: many(testRuns),
-	testResults: many(testResults),
-	suites: many(suites),
-	tags: many(tags),
-	projectCounters: many(projectCounters),
-	projectStars: many(projectStars),
-}));
-
-export const acceptanceCriteriaRelations = relations(acceptanceCriteria, ({one, many}) => ({
-	requirement: one(requirements, {
-		fields: [acceptanceCriteria.requirementId],
-		references: [requirements.id]
-	}),
-	criterionTestCases: many(criterionTestCases),
-}));
-
 export const aiJobsRelations = relations(aiJobs, ({one, many}) => ({
-	workspace: one(workspaces, {
-		fields: [aiJobs.workspaceId],
-		references: [workspaces.id]
-	}),
 	project: one(projects, {
 		fields: [aiJobs.projectId],
 		references: [projects.id]
@@ -100,169 +270,34 @@ export const aiJobsRelations = relations(aiJobs, ({one, many}) => ({
 		fields: [aiJobs.requestedBy],
 		references: [users.id]
 	}),
+	workspace: one(workspaces, {
+		fields: [aiJobs.workspaceId],
+		references: [workspaces.id]
+	}),
+	prImpactAnalyses: many(prImpactAnalyses),
+	failureClusters: many(failureClusters),
+	assistantMessages: many(assistantMessages),
+	scripts: many(scripts),
+	visualSnapshots: many(visualSnapshots),
 	generatedScenarios: many(generatedScenarios),
 }));
 
-export const testCaseRevisionsRelations = relations(testCaseRevisions, ({one}) => ({
-	testCase: one(testCases, {
-		fields: [testCaseRevisions.testCaseId],
-		references: [testCases.id]
-	}),
+export const externalIssuesRelations = relations(externalIssues, ({one}) => ({
 	user: one(users, {
-		fields: [testCaseRevisions.changedBy],
+		fields: [externalIssues.createdBy],
 		references: [users.id]
 	}),
-}));
-
-export const testCasesRelations = relations(testCases, ({one, many}) => ({
-	testCaseRevisions: many(testCaseRevisions),
-	generatedCases: many(generatedCases),
-	project: one(projects, {
-		fields: [testCases.projectId],
-		references: [projects.id]
-	}),
-	suite: one(suites, {
-		fields: [testCases.suiteId],
-		references: [suites.id]
-	}),
-	user_ownerId: one(users, {
-		fields: [testCases.ownerId],
-		references: [users.id],
-		relationName: "testCases_ownerId_users_id"
-	}),
-	user_createdBy: one(users, {
-		fields: [testCases.createdBy],
-		references: [users.id],
-		relationName: "testCases_createdBy_users_id"
-	}),
-	testResults: many(testResults),
-	testSteps: many(testSteps),
-	testCaseTags: many(testCaseTags),
-	requirementTestCases: many(requirementTestCases),
-	criterionTestCases: many(criterionTestCases),
-}));
-
-export const generatedScenariosRelations = relations(generatedScenarios, ({one, many}) => ({
-	aiJob: one(aiJobs, {
-		fields: [generatedScenarios.aiJobId],
-		references: [aiJobs.id]
-	}),
-	requirement: one(requirements, {
-		fields: [generatedScenarios.requirementId],
-		references: [requirements.id]
-	}),
-	generatedCases: many(generatedCases),
-}));
-
-export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
-	generatedScenario: one(generatedScenarios, {
-		fields: [generatedCases.scenarioId],
-		references: [generatedScenarios.id]
-	}),
-	testCase: one(testCases, {
-		fields: [generatedCases.acceptedTestCaseId],
-		references: [testCases.id]
-	}),
-	user: one(users, {
-		fields: [generatedCases.reviewedBy],
-		references: [users.id]
-	}),
-}));
-
-export const sessionsRelations = relations(sessions, ({one}) => ({
-	user: one(users, {
-		fields: [sessions.userId],
-		references: [users.id]
-	}),
-}));
-
-export const accountsRelations = relations(accounts, ({one}) => ({
-	user: one(users, {
-		fields: [accounts.userId],
-		references: [users.id]
-	}),
-}));
-
-export const workspaceInvitationsRelations = relations(workspaceInvitations, ({one}) => ({
-	workspace: one(workspaces, {
-		fields: [workspaceInvitations.workspaceId],
-		references: [workspaces.id]
-	}),
-	user: one(users, {
-		fields: [workspaceInvitations.invitedBy],
-		references: [users.id]
-	}),
-}));
-
-export const suitesRelations = relations(suites, ({one, many}) => ({
-	testCases: many(testCases),
-	project: one(projects, {
-		fields: [suites.projectId],
-		references: [projects.id]
-	}),
-	suite: one(suites, {
-		fields: [suites.parentId],
-		references: [suites.id],
-		relationName: "suites_parentId_suites_id"
-	}),
-	suites: many(suites, {
-		relationName: "suites_parentId_suites_id"
-	}),
-}));
-
-export const apiTokensRelations = relations(apiTokens, ({one, many}) => ({
-	workspace: one(workspaces, {
-		fields: [apiTokens.workspaceId],
-		references: [workspaces.id]
+	integration: one(integrations, {
+		fields: [externalIssues.integrationId],
+		references: [integrations.id]
 	}),
 	project: one(projects, {
-		fields: [apiTokens.projectId],
+		fields: [externalIssues.projectId],
 		references: [projects.id]
 	}),
-	user: one(users, {
-		fields: [apiTokens.createdBy],
-		references: [users.id]
-	}),
-	testRuns: many(testRuns),
-}));
-
-export const testRunsRelations = relations(testRuns, ({one, many}) => ({
-	testRun: one(testRuns, {
-		fields: [testRuns.rerunOfId],
-		references: [testRuns.id],
-		relationName: "testRuns_rerunOfId_testRuns_id"
-	}),
-	testRuns: many(testRuns, {
-		relationName: "testRuns_rerunOfId_testRuns_id"
-	}),
-	project: one(projects, {
-		fields: [testRuns.projectId],
-		references: [projects.id]
-	}),
-	user: one(users, {
-		fields: [testRuns.triggeredBy],
-		references: [users.id]
-	}),
-	apiToken: one(apiTokens, {
-		fields: [testRuns.apiTokenId],
-		references: [apiTokens.id]
-	}),
-	testResults: many(testResults),
 }));
 
 export const testResultsRelations = relations(testResults, ({one, many}) => ({
-	testRun: one(testRuns, {
-		fields: [testResults.runId],
-		references: [testRuns.id]
-	}),
-	project: one(projects, {
-		fields: [testResults.projectId],
-		references: [projects.id]
-	}),
-	testCase: one(testCases, {
-		fields: [testResults.testCaseId],
-		references: [testCases.id]
-	}),
 	user_assigneeId: one(users, {
 		fields: [testResults.assigneeId],
 		references: [users.id],
@@ -273,9 +308,31 @@ export const testResultsRelations = relations(testResults, ({one, many}) => ({
 		references: [users.id],
 		relationName: "testResults_executedBy_users_id"
 	}),
+	project: one(projects, {
+		fields: [testResults.projectId],
+		references: [projects.id]
+	}),
+	testRun: one(testRuns, {
+		fields: [testResults.runId],
+		references: [testRuns.id]
+	}),
+	testCase: one(testCases, {
+		fields: [testResults.testCaseId],
+		references: [testCases.id]
+	}),
 	resultSteps: many(resultSteps),
 	resultAttachments: many(resultAttachments),
 	resultComments: many(resultComments),
+	bugs: many(bugs),
+	visualSnapshots: many(visualSnapshots),
+	failureOccurrences: many(failureOccurrences),
+}));
+
+export const sessionsRelations = relations(sessions, ({one}) => ({
+	user: one(users, {
+		fields: [sessions.userId],
+		references: [users.id]
+	}),
 }));
 
 export const resultStepsRelations = relations(resultSteps, ({one, many}) => ({
@@ -288,6 +345,46 @@ export const resultStepsRelations = relations(resultSteps, ({one, many}) => ({
 		references: [users.id]
 	}),
 	resultAttachments: many(resultAttachments),
+}));
+
+export const mcpServerSettingsRelations = relations(mcpServerSettings, ({one}) => ({
+	user: one(users, {
+		fields: [mcpServerSettings.updatedBy],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [mcpServerSettings.workspaceId],
+		references: [workspaces.id]
+	}),
+}));
+
+export const notificationsRelations = relations(notifications, ({one}) => ({
+	user: one(users, {
+		fields: [notifications.userId],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [notifications.workspaceId],
+		references: [workspaces.id]
+	}),
+}));
+
+export const accountsRelations = relations(accounts, ({one}) => ({
+	user: one(users, {
+		fields: [accounts.userId],
+		references: [users.id]
+	}),
+}));
+
+export const workspaceInvitationsRelations = relations(workspaceInvitations, ({one}) => ({
+	user: one(users, {
+		fields: [workspaceInvitations.invitedBy],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [workspaceInvitations.workspaceId],
+		references: [workspaces.id]
+	}),
 }));
 
 export const resultAttachmentsRelations = relations(resultAttachments, ({one}) => ({
@@ -305,14 +402,52 @@ export const resultAttachmentsRelations = relations(resultAttachments, ({one}) =
 	}),
 }));
 
+export const suitesRelations = relations(suites, ({one, many}) => ({
+	testCases: many(testCases),
+	suite: one(suites, {
+		fields: [suites.parentId],
+		references: [suites.id],
+		relationName: "suites_parentId_suites_id"
+	}),
+	suites: many(suites, {
+		relationName: "suites_parentId_suites_id"
+	}),
+	project: one(projects, {
+		fields: [suites.projectId],
+		references: [projects.id]
+	}),
+}));
+
 export const resultCommentsRelations = relations(resultComments, ({one}) => ({
+	user: one(users, {
+		fields: [resultComments.authorId],
+		references: [users.id]
+	}),
 	testResult: one(testResults, {
 		fields: [resultComments.resultId],
 		references: [testResults.id]
 	}),
+}));
+
+export const projectCiConnectionsRelations = relations(projectCiConnections, ({one}) => ({
 	user: one(users, {
-		fields: [resultComments.authorId],
+		fields: [projectCiConnections.connectedBy],
 		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [projectCiConnections.projectId],
+		references: [projects.id]
+	}),
+}));
+
+export const workspaceGithubConnectionsRelations = relations(workspaceGithubConnections, ({one}) => ({
+	user: one(users, {
+		fields: [workspaceGithubConnections.connectedBy],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [workspaceGithubConnections.workspaceId],
+		references: [workspaces.id]
 	}),
 }));
 
@@ -320,6 +455,29 @@ export const testStepsRelations = relations(testSteps, ({one}) => ({
 	testCase: one(testCases, {
 		fields: [testSteps.testCaseId],
 		references: [testCases.id]
+	}),
+}));
+
+export const acceptanceCriteriaRelations = relations(acceptanceCriteria, ({one, many}) => ({
+	requirement: one(requirements, {
+		fields: [acceptanceCriteria.requirementId],
+		references: [requirements.id]
+	}),
+	criterionTestCases: many(criterionTestCases),
+}));
+
+export const auditLogRelations = relations(auditLog, ({one}) => ({
+	user: one(users, {
+		fields: [auditLog.actorUserId],
+		references: [users.id]
+	}),
+	apiToken: one(apiTokens, {
+		fields: [auditLog.apiTokenId],
+		references: [apiTokens.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [auditLog.workspaceId],
+		references: [workspaces.id]
 	}),
 }));
 
@@ -331,14 +489,304 @@ export const tagsRelations = relations(tags, ({one, many}) => ({
 	testCaseTags: many(testCaseTags),
 }));
 
-export const testCaseTagsRelations = relations(testCaseTags, ({one}) => ({
+export const bugCommentsRelations = relations(bugComments, ({one}) => ({
+	user: one(users, {
+		fields: [bugComments.authorId],
+		references: [users.id]
+	}),
+	bug: one(bugs, {
+		fields: [bugComments.bugId],
+		references: [bugs.id]
+	}),
+}));
+
+export const bugsRelations = relations(bugs, ({one, many}) => ({
+	bugComments: many(bugComments),
+	user_assigneeId: one(users, {
+		fields: [bugs.assigneeId],
+		references: [users.id],
+		relationName: "bugs_assigneeId_users_id"
+	}),
+	failureCluster: one(failureClusters, {
+		fields: [bugs.failureClusterId],
+		references: [failureClusters.id]
+	}),
+	project: one(projects, {
+		fields: [bugs.projectId],
+		references: [projects.id]
+	}),
+	user_qaAssigneeId: one(users, {
+		fields: [bugs.qaAssigneeId],
+		references: [users.id],
+		relationName: "bugs_qaAssigneeId_users_id"
+	}),
+	user_reporterId: one(users, {
+		fields: [bugs.reporterId],
+		references: [users.id],
+		relationName: "bugs_reporterId_users_id"
+	}),
+	testResult: one(testResults, {
+		fields: [bugs.resultId],
+		references: [testResults.id]
+	}),
+	testRun: one(testRuns, {
+		fields: [bugs.runId],
+		references: [testRuns.id]
+	}),
 	testCase: one(testCases, {
-		fields: [testCaseTags.testCaseId],
+		fields: [bugs.testCaseId],
 		references: [testCases.id]
 	}),
+	bugAttachments: many(bugAttachments),
+}));
+
+export const failureClustersRelations = relations(failureClusters, ({one, many}) => ({
+	bugs: many(bugs),
+	aiJob: one(aiJobs, {
+		fields: [failureClusters.aiJobId],
+		references: [aiJobs.id]
+	}),
+	user_assigneeId: one(users, {
+		fields: [failureClusters.assigneeId],
+		references: [users.id],
+		relationName: "failureClusters_assigneeId_users_id"
+	}),
+	project: one(projects, {
+		fields: [failureClusters.projectId],
+		references: [projects.id]
+	}),
+	user_resolvedBy: one(users, {
+		fields: [failureClusters.resolvedBy],
+		references: [users.id],
+		relationName: "failureClusters_resolvedBy_users_id"
+	}),
+	failureOccurrences: many(failureOccurrences),
+}));
+
+export const prImpactAnalysesRelations = relations(prImpactAnalyses, ({one, many}) => ({
+	aiJob: one(aiJobs, {
+		fields: [prImpactAnalyses.aiJobId],
+		references: [aiJobs.id]
+	}),
+	user: one(users, {
+		fields: [prImpactAnalyses.analyzedBy],
+		references: [users.id]
+	}),
+	pullRequest: one(pullRequests, {
+		fields: [prImpactAnalyses.pullRequestId],
+		references: [pullRequests.id]
+	}),
+	prProposedTests: many(prProposedTests),
+	prImpactedTests: many(prImpactedTests),
+	prChangedFiles: many(prChangedFiles),
+}));
+
+export const pullRequestsRelations = relations(pullRequests, ({one, many}) => ({
+	prImpactAnalyses: many(prImpactAnalyses),
+	project: one(projects, {
+		fields: [pullRequests.projectId],
+		references: [projects.id]
+	}),
+	scripts: many(scripts),
+}));
+
+export const workspaceNotionConnectionsRelations = relations(workspaceNotionConnections, ({one}) => ({
+	user: one(users, {
+		fields: [workspaceNotionConnections.connectedBy],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [workspaceNotionConnections.workspaceId],
+		references: [workspaces.id]
+	}),
+}));
+
+export const bugAttachmentsRelations = relations(bugAttachments, ({one}) => ({
+	bug: one(bugs, {
+		fields: [bugAttachments.bugId],
+		references: [bugs.id]
+	}),
+	user: one(users, {
+		fields: [bugAttachments.uploadedBy],
+		references: [users.id]
+	}),
+}));
+
+export const assistantConversationsRelations = relations(assistantConversations, ({one, many}) => ({
+	user: one(users, {
+		fields: [assistantConversations.userId],
+		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [assistantConversations.workspaceId],
+		references: [workspaces.id]
+	}),
+	assistantMessages: many(assistantMessages),
+}));
+
+export const assistantMessagesRelations = relations(assistantMessages, ({one}) => ({
+	aiJob: one(aiJobs, {
+		fields: [assistantMessages.aiJobId],
+		references: [aiJobs.id]
+	}),
+	assistantConversation: one(assistantConversations, {
+		fields: [assistantMessages.conversationId],
+		references: [assistantConversations.id]
+	}),
+}));
+
+export const scriptsRelations = relations(scripts, ({one, many}) => ({
+	aiJob: one(aiJobs, {
+		fields: [scripts.aiJobId],
+		references: [aiJobs.id]
+	}),
+	user_approvedBy: one(users, {
+		fields: [scripts.approvedBy],
+		references: [users.id],
+		relationName: "scripts_approvedBy_users_id"
+	}),
+	user_authorId: one(users, {
+		fields: [scripts.authorId],
+		references: [users.id],
+		relationName: "scripts_authorId_users_id"
+	}),
+	testRun: one(testRuns, {
+		fields: [scripts.lastRunId],
+		references: [testRuns.id]
+	}),
+	project: one(projects, {
+		fields: [scripts.projectId],
+		references: [projects.id]
+	}),
+	pullRequest: one(pullRequests, {
+		fields: [scripts.pullRequestId],
+		references: [pullRequests.id]
+	}),
+	scriptTestCases: many(scriptTestCases),
+}));
+
+export const prProposedTestsRelations = relations(prProposedTests, ({one}) => ({
+	prImpactAnalysis: one(prImpactAnalyses, {
+		fields: [prProposedTests.analysisId],
+		references: [prImpactAnalyses.id]
+	}),
+	testCase: one(testCases, {
+		fields: [prProposedTests.testCaseId],
+		references: [testCases.id]
+	}),
+}));
+
+export const testCaseRevisionsRelations = relations(testCaseRevisions, ({one}) => ({
+	user: one(users, {
+		fields: [testCaseRevisions.changedBy],
+		references: [users.id]
+	}),
+	testCase: one(testCases, {
+		fields: [testCaseRevisions.testCaseId],
+		references: [testCases.id]
+	}),
+}));
+
+export const visualBaselinesRelations = relations(visualBaselines, ({one, many}) => ({
+	user: one(users, {
+		fields: [visualBaselines.approvedBy],
+		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [visualBaselines.projectId],
+		references: [projects.id]
+	}),
+	visualSnapshots: many(visualSnapshots),
+}));
+
+export const visualDiffRegionsRelations = relations(visualDiffRegions, ({one}) => ({
+	visualSnapshot: one(visualSnapshots, {
+		fields: [visualDiffRegions.snapshotId],
+		references: [visualSnapshots.id]
+	}),
+}));
+
+export const visualSnapshotsRelations = relations(visualSnapshots, ({one, many}) => ({
+	visualDiffRegions: many(visualDiffRegions),
+	aiJob: one(aiJobs, {
+		fields: [visualSnapshots.aiJobId],
+		references: [aiJobs.id]
+	}),
+	visualBaseline: one(visualBaselines, {
+		fields: [visualSnapshots.baselineId],
+		references: [visualBaselines.id]
+	}),
+	visualCheck: one(visualChecks, {
+		fields: [visualSnapshots.checkId],
+		references: [visualChecks.id]
+	}),
+	project: one(projects, {
+		fields: [visualSnapshots.projectId],
+		references: [projects.id]
+	}),
+	testResult: one(testResults, {
+		fields: [visualSnapshots.resultId],
+		references: [testResults.id]
+	}),
+	user: one(users, {
+		fields: [visualSnapshots.reviewedBy],
+		references: [users.id]
+	}),
+	testRun: one(testRuns, {
+		fields: [visualSnapshots.runId],
+		references: [testRuns.id]
+	}),
+}));
+
+export const visualMasksRelations = relations(visualMasks, ({one}) => ({
+	user: one(users, {
+		fields: [visualMasks.createdBy],
+		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [visualMasks.projectId],
+		references: [projects.id]
+	}),
+}));
+
+export const visualChecksRelations = relations(visualChecks, ({one, many}) => ({
+	visualSnapshots: many(visualSnapshots),
+	project: one(projects, {
+		fields: [visualChecks.projectId],
+		references: [projects.id]
+	}),
+	user: one(users, {
+		fields: [visualChecks.triggeredBy],
+		references: [users.id]
+	}),
+}));
+
+export const visualSiteLoginRelations = relations(visualSiteLogin, ({one}) => ({
+	project: one(projects, {
+		fields: [visualSiteLogin.projectId],
+		references: [projects.id]
+	}),
+	user: one(users, {
+		fields: [visualSiteLogin.updatedBy],
+		references: [users.id]
+	}),
+}));
+
+export const visualTargetsRelations = relations(visualTargets, ({one}) => ({
+	project: one(projects, {
+		fields: [visualTargets.projectId],
+		references: [projects.id]
+	}),
+}));
+
+export const testCaseTagsRelations = relations(testCaseTags, ({one}) => ({
 	tag: one(tags, {
 		fields: [testCaseTags.tagId],
 		references: [tags.id]
+	}),
+	testCase: one(testCases, {
+		fields: [testCaseTags.testCaseId],
+		references: [testCases.id]
 	}),
 }));
 
@@ -349,6 +797,28 @@ export const requirementTestCasesRelations = relations(requirementTestCases, ({o
 	}),
 	testCase: one(testCases, {
 		fields: [requirementTestCases.testCaseId],
+		references: [testCases.id]
+	}),
+}));
+
+export const failureOccurrencesRelations = relations(failureOccurrences, ({one}) => ({
+	failureCluster: one(failureClusters, {
+		fields: [failureOccurrences.clusterId],
+		references: [failureClusters.id]
+	}),
+	testResult: one(testResults, {
+		fields: [failureOccurrences.resultId],
+		references: [testResults.id]
+	}),
+}));
+
+export const scriptTestCasesRelations = relations(scriptTestCases, ({one}) => ({
+	script: one(scripts, {
+		fields: [scriptTestCases.scriptId],
+		references: [scripts.id]
+	}),
+	testCase: one(testCases, {
+		fields: [scriptTestCases.testCaseId],
 		references: [testCases.id]
 	}),
 }));
@@ -372,23 +842,52 @@ export const projectCountersRelations = relations(projectCounters, ({one}) => ({
 }));
 
 export const projectStarsRelations = relations(projectStars, ({one}) => ({
-	user: one(users, {
-		fields: [projectStars.userId],
-		references: [users.id]
-	}),
 	project: one(projects, {
 		fields: [projectStars.projectId],
 		references: [projects.id]
 	}),
+	user: one(users, {
+		fields: [projectStars.userId],
+		references: [users.id]
+	}),
 }));
 
 export const workspaceMembersRelations = relations(workspaceMembers, ({one}) => ({
+	user: one(users, {
+		fields: [workspaceMembers.userId],
+		references: [users.id]
+	}),
 	workspace: one(workspaces, {
 		fields: [workspaceMembers.workspaceId],
 		references: [workspaces.id]
 	}),
+}));
+
+export const notificationPreferencesRelations = relations(notificationPreferences, ({one}) => ({
 	user: one(users, {
-		fields: [workspaceMembers.userId],
+		fields: [notificationPreferences.userId],
 		references: [users.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [notificationPreferences.workspaceId],
+		references: [workspaces.id]
+	}),
+}));
+
+export const prImpactedTestsRelations = relations(prImpactedTests, ({one}) => ({
+	prImpactAnalysis: one(prImpactAnalyses, {
+		fields: [prImpactedTests.analysisId],
+		references: [prImpactAnalyses.id]
+	}),
+	testCase: one(testCases, {
+		fields: [prImpactedTests.testCaseId],
+		references: [testCases.id]
+	}),
+}));
+
+export const prChangedFilesRelations = relations(prChangedFiles, ({one}) => ({
+	prImpactAnalysis: one(prImpactAnalyses, {
+		fields: [prChangedFiles.analysisId],
+		references: [prImpactAnalyses.id]
 	}),
 }));

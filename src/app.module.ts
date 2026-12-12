@@ -4,11 +4,23 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { aiConfig } from './config/ai.config';
 import { authConfig } from './config/auth.config';
+import { githubConfig } from './config/github.config';
+import { notionConfig } from './config/notion.config';
 import { storageConfig } from './config/storage.config';
+import { visualConfig } from './config/visual.config';
 import { DatabaseModule } from './db/database.module';
 import { AiModule } from './modules/ai/ai.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AutomationModule } from './modules/automation/automation.module';
+import { PrImpactModule } from './modules/pr-impact/pr-impact.module';
+import { VisualModule } from './modules/visual/visual.module';
+import { BugsModule } from './modules/bugs/bugs.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { ApiTokensModule } from './modules/api-tokens/api-tokens.module';
 import { ExecutionsModule } from './modules/executions/executions.module';
+import { FailureAnalysisModule } from './modules/failure-analysis/failure-analysis.module';
 import { HealthModule } from './modules/health/health.module';
+import { McpModule } from './modules/mcp/mcp.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { ProjectsModule } from './modules/projects/projects.module';
@@ -21,7 +33,14 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     // Typed config objects (registerAs) are loaded once and injectable everywhere.
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [authConfig, aiConfig, storageConfig],
+      load: [
+        authConfig,
+        aiConfig,
+        storageConfig,
+        githubConfig,
+        notionConfig,
+        visualConfig,
+      ],
     }),
     // Default 300 req/min/IP (an SPA screen like Test Cases issues ~5–8 calls per edit); auth routes
     // tighten this with @Throttle. Off under Jest.
@@ -37,7 +56,16 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     TestManagementModule,
     AiModule,
     RequirementsModule,
+    ApiTokensModule,
     ExecutionsModule,
+    AnalyticsModule,
+    FailureAnalysisModule,
+    McpModule,
+    BugsModule,
+    AutomationModule,
+    VisualModule,
+    PrImpactModule,
+    IntegrationsModule,
     HealthModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

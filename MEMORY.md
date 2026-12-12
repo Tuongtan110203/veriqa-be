@@ -3,9 +3,83 @@
 Durable context that is not obvious from the code. Newest first inside each section. Keep entries short;
 put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made or an open item closes.
 
-## Current state (2026-11-28)
+## Current state (2026-12-11)
 
-- **Phase 3a (manual test runs) BE + FE done 2026-11-28, not committed.** BE: `src/modules/executions/` (runs, results,
+- **Phase 9 — Visual Regression, BE + FE done 2026-12-11** (built before 7 and 8 on the user's call; `0009` applied
+  alone with the new `db:migrate -- --only 0009`, 0007/0008 still pending). `src/modules/visual/`: a CI attachment named
+  `<name>.visual.png` is compared (pixelmatch, > 50 changed pixels) with the approved baseline per name + browser +
+  width; review approve/reject, ignored areas, AI region classification on demand (`LlmRequest.images`, all three
+  adapters; real Gemini run worked). Works with the published reporter via `testInfo.attach`. Verified 2026-12-11 with a real Playwright run (published reporter) from `veriqa-pw-demo/tests/visual.spec.ts`.
+
+- **Phase 7 — PR Impact Analysis v1, BE + FE done 2026-12-12** (`0007`, `0007a`, applied alone with `--only`). No webhook
+  (dev has no public URL): "Sync pull requests" lists open PRs through the project's GitHub CI connection, "Analyze" reads the
+  changed files and matches them to test cases **by names** (area folder ↔ module/suite/tag, title words, scripts that
+  changed) — `pr-impact/impact.ts`, pure and unit-tested; risk 0–100 with listed factors. Optional "Refine with AI" (drops
+  name-only matches), "Run N tests" (workflow_dispatch with `spec` = escaped paths joined by `|`, PR branch), "Comment on
+  PR" (one comment, edited on repeat, `@` neutralised). `GITHUB_API_URL` points the repo client elsewhere (Enterprise / a
+  fake). **Analyze = the AI reads the diff** (`pr-change-analysis.service.ts`, user's call 2026-12-12: only what changed matters, and
+  tests missing for it must be defined): it lists the behaviours the PR changes, the existing tests that really check each
+  (`covered`) and **proposes new test cases** for what no test covers (`pr_proposed_tests`, `0007b`). "Add" creates a
+  real **draft** test case tagged `new` + `pr-<n>`. Without AI (not set up / over budget / error) the rough word match
+  (`impact.ts`: diff words ↔ test title only, never module/folder names) stays and the UI says so (`ai_status`). Verified with a fake GitHub and real AI. Not built: webhook, GitHub check run, coverage-based mapping (bản 2).
+- **Visual site checks, BE + FE done 2026-12-12** (`0009a`): Veriqa opens the customer's website itself — pages to watch
+  (`visual_targets`), a test-account login (password encrypted, admin only), "Check now" → capture → compare → review in
+  the same screen (tab "Monitored website"). `PageCapturer` port; the adapter uses `playwright-core` 1.65.2 (Chromium must
+  be installed on the server: `npx playwright-core install chromium`, or `VISUAL_BROWSER_CHANNEL`). SSRF guard
+  (`url-guard.ts`, checks every request incl. redirects; DNS rebinding not handled): private addresses refused in
+  production, allowed in dev (`VISUAL_ALLOW_PRIVATE_HOSTS`). Verified with a real browser against a made-up login site
+  and through the UI. A page can be captured signed out (`0009b`, e.g. the login page itself). Lesson: fill login forms only after the
+  page settled and re-read the value — a field filled before hydration is wiped (looked like a wrong password). Not built:
+  scheduled checks, several browsers.
+- **Phase 6 slice 1 — Automation Scripts, BE + FE done 2026-12-11.** `0006_automation.sql` rewritten before it was
+  applied (no `repositories` table: repo + token come from the project's GitHub CI connection), applied dev + test.
+  `src/modules/automation/`: `/projects/:projectId/scripts` — AI generates one spec from ≤ 10 cases (titles tagged
+  `@KEY-N`, "check this" notes), edit → approve → open/update a GitHub pull request (`GithubRepoClient` port). Paths are
+  limited to `*.spec|test.ts|js` outside dot folders so a PR can't touch workflows or source. FE `/automation` on the
+  real API. Real Gemini generation worked 2026-12-11; **no real PR opened yet**. Repo-aware
+  (`0006a`, `repo-context.ts`): when connected it reads config, example specs, what they import (page objects,
+  fixtures; ≤ 24 files / 90k chars, secrets masked, no .env/.auth/app source), follows that structure, and may add or
+  extend page objects/fixtures in the same PR. A PR never overwrites a file changed since generation
+  (`SCRIPT_REPO_CHANGED`). Free-tier Gemini may train on sent code — warn before real use. Monaco editor (self-hosted in FE `public/monaco`, copied by `postinstall`). "Run" (`0006b`) dispatches the
+  project's GitHub workflow with input `spec` (PR branch while open, else main) — Veriqa never executes code itself;
+  the workflow needs that input, and `VERIQA_API_URL` must be public or results never arrive. Merge is detected via
+  `/sync` and marks linked cases `automated`. Not built: ⌘K Scripts group and test-case Code tab (still mock).
+- **Bug reports made Jira-like, BE + FE done 2026-12-11** (`0005b_bug_details.sql`, applied dev + test). New fields:
+  steps to reproduce, expected / actual result, priority (besides severity), QA assignee (verifies; `assignee_id` = the
+  developer who fixes; defaults to the reporter), found / fixed in version, resolution (only on resolved/closed/rejected,
+  cleared on reopen). Evidence = `bug_attachments`, the bug keeps **its own copies** of the failed test's files (a
+  deleted run must not take them). `GET /projects/:id/bugs/draft?resultId|clusterId|testCaseId` pre-fills the form
+  (steps stop at the failed step). `?assignee=me` now matches developer **or** QA. File rules shared in `storage/file-types.ts`.
+- **Phase 5 slice 2 — built-in bug tracking + Slack alerts, BE + FE done 2026-12-11.** **User's call: no Jira**;
+  bugs live in Veriqa. `0005a_bugs.sql` (applied dev + test): `bugs` (BUG-n per project), `bug_comments`.
+  `src/modules/bugs/`: `/projects/:projectId/bugs` CRUD + comments; create from `resultId`/`clusterId` fills title and
+  description. `src/modules/integrations/`: `/workspaces/:id/slack` (webhook encrypted in `integrations`, only
+  hooks.slack.com accepted); a failed run (manual complete or CI finish) posts a message, errors never fail the run.
+  FE: `/bugs` page, "Report bug" on failed tests (manual + CI) and failure clusters, Slack card in Settings; Jira
+  entries removed. Not tried against a real Slack workspace yet.
+- **Phase 5 slice 1 — Veriqa MCP Server, BE + FE done 2026-12-11** (not clicked through in a browser yet).
+  `src/modules/mcp/`: `POST /mcp` (official `@modelcontextprotocol/sdk`, stateless Streamable HTTP, JSON), 8 tools,
+  `GET/PATCH /workspaces/:id/mcp` + `/activity`; API-token scopes `mcp:read|run|write`; calls logged in `audit_log`.
+  Off until an admin enables it. Effective permission = min(workspace setting, token scope, token creator's current
+  role). `analyze_failure` only calls the AI (spends budget) with run permission. OAuth for MCP clients not built
+  (API key header only). FE: Settings → MCP Server on the real API.
+  `0005_integrations.sql` applied to dev + test (`credentials_encrypted` changed bytea → text before apply).
+  Phase 5 is complete (Testomat import dropped, Notion import done).
+- **Phase 4 (AI failure analysis, flaky detection & quarantine, AI assistant ⌘J) BE + FE done 2026-12-11.**
+  - Migration `0004_failure_analysis.sql` applied (added `assignee_id` on `failure_clusters` before apply); `0005`–`0010` pending.
+  - BE `src/modules/failure-analysis/`: `FailureClusteringService` (normalized error + top-stack-frame SHA-256 fingerprint), `FailureAnalysisService` (`POST /projects/:projectId/runs/:runId/analyze-failures`, `POST .../failures/:clusterId/analyze`, `GET/PATCH .../failures`), `FlakyService` (`POST .../flaky-tests/recompute`, `GET .../flaky-tests`, `POST .../test-cases/:caseId/quarantine`), and `AssistantService` (`GET /workspaces/:workspaceId/assistant/conversations`, `POST .../chat` using live workspace context).
+  - FE (`D:\Veriqa-FE`): `lib/api/failure-analysis.api.ts`, `components/failure-analysis/failure-analysis-view.tsx` (Failure Clusters + Flaky & Quarantine tabs), `components/layout/ai-assistant.tsx` (⌘J wired to real workspace chat), and "Analyze failures" button on `automated-run-detail.tsx`.
+- **Notion doc import & sync (`0003d_notion_import.sql`) BE + FE done 2026-12-11.**
+  - `src/config/notion.config.ts`, `src/modules/requirements/notion-client.ts` (`NotionClient` port + `FetchNotionClient`), `repositories/workspace-notion.repository.ts`, `services/notion-connection.service.ts`, `controllers/notion-connection.controller.ts`: workspace-level Notion connection (Internal Integration Token or OAuth when `NOTION_CLIENT_ID`/`NOTION_CLIENT_SECRET` set), search shared pages, Markdown block extraction & preview, `POST /projects/:projectId/requirements/import-notion`, and `POST /projects/:projectId/requirements/:requirementId/sync-notion`.
+  - FE (`D:\Veriqa-FE`): `lib/api/requirements.api.ts` (`notionApi` + `importNotion`/`syncNotion`), `components/requirements/notion-import-dialog.tsx`, `requirements-view.tsx` (enabled Import from Notion + Sync Notion button), and `settings-view.tsx` (Notion integration card).
+- **Phase 3b (Playwright CI ingest, API tokens, GitHub CI trigger, analytics) BE + FE done 2026-12-10.**
+  - `src/modules/api-tokens/`: workspace/project API tokens (`GET/POST/DELETE /workspaces/:workspaceId/api-tokens`, paginated, `vq_live_...` HMAC-hashed via `TokenService`, `ApiTokenGuard` + `@RequireScope`).
+  - `src/modules/executions/controllers/ingest.controller.ts` & `services/ingest.service.ts`: CI endpoints (`POST /ingest/projects/:projectId/runs`, `POST .../results` with `@KEY-N` case linking, `last_result` sync, and `result_steps` persistence, `POST .../attachments` to R2/local, `PATCH .../finish`).
+  - `src/modules/executions/controllers/ci-connections.controller.ts` (`0003b_github_ci.sql` → `project_ci_connections`) & `controllers/github-connection.controller.ts` (`0003c_workspace_github.sql` → `workspace_github_connections`): workspace-level direct GitHub connect (OAuth `/workspaces/:workspaceId/github/oauth/start` + `@Public() /github/oauth/callback` when `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` set, or verified PAT `POST .../token`), auto-discovery (`repos`, `workflows`, `branches`), and project CI token inheritance (nullable `project_ci_connections.token_encrypted`), recent runs status, and `POST .../trigger` (`workflow_dispatch`).
+  - `src/modules/analytics/`: `GET /workspaces/:workspaceId/analytics/overview` (real summary, distribution, liveRuns, recentRuns, daily trends, per-project breakdown).
+  - `@veriqa-digiex/playwright-reporter`: moved to standalone `D:\veriqa-playwright-reporter` (`0.1.1` published on npm with `result.steps`, ANSI strip, and image attachment fix; `0.1.2`-ready run title update).
+  - FE (`D:\Veriqa-FE`): added `lib/api/api-tokens.api.ts`, `lib/api/analytics.api.ts`, `ciConnectionApi`, and reusable `components/shared/pagination.tsx`; wired Settings → API keys, Dashboard, Reports & Analytics, Executions (`All / Manual / CI` switcher + `Connect CI` + `Run on GitHub CI` trigger), and Automated Execution Detail (server-side pagination, steps, clean ANSI logs, inline screenshots + lightbox).
+- **Phase 3a (manual test runs) BE + FE done 2026-11-28.** BE: `src/modules/executions/` (runs, results,
   steps, evidence upload/download, comments, rerun, case history) + `src/modules/storage/` (`FileStorage` port: R2 via
   S3 API when all `R2_*` are set, else local folder `STORAGE_LOCAL_DIR`, default `./storage`, git-ignored). FE: Executions
   list + runner `/executions/<runId>?project=` (`components/executions/run-view.tsx`, `result-panel.tsx`), Start-run dialog
@@ -32,14 +106,16 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   bulk add/remove tags; ⌘K searches real cases across projects (`/test-cases?project=&open=`).
   Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
-- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`
-  (`0004`–`0010` pending).
-- e2e: 96 tests (auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
-  requirements/AI with the `ScriptedLlm` fake). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
+- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0009`, `0009a`, `0009b`
+  (`0008`, `0010` pending). `test/` is git-ignored (kept on disk only).
+- e2e: 146 tests across 23 suites (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
+  requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-12-11 — **No Testomat import** (user's call). Phase 5 is complete; next is phase 6 (Automation Scripts).
 
 - 2026-11-28 — **EN/VI interface + per-user time zone + table density** (user's call). FE `lib/i18n`: `t("English source")`
   looks up `lib/i18n/vi.ts` (missing → English), so screens are translated one at a time. Locale and `users.timezone`

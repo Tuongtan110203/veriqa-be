@@ -76,14 +76,128 @@ export function analysisPrompt(input: { fileName: string; text: string }) {
   return `Requirement document "${input.fileName}":\n\n<document>\n${input.text}\n</document>`;
 }
 
+/* ───────── Notion sync diff → incremental AC proposals ───────── */
+
+export const SYNC_DIFF_SYSTEM = `You are a senior QA analyst reviewing an updated software requirement document synced from Notion.
+
+You are given:
+- The existing acceptance criteria already tracked in Veriqa (do NOT repeat or rephrase ones already covered).
+- The lines added or modified in the latest Notion edit.
+- The full updated requirement document for context.
+
+Return:
+- suggestedCriteria: ONLY brand-new or materially changed testable acceptance criteria needed to cover the additions/changes in Notion. Each item must be a single, concrete, testable statement. At most 15 items. Empty array if the edit only fixed typos or added no new testable behaviour.
+- updatedSummary: a concise 2–4 sentence summary reflecting the updated document.
+- newRisks: new quality risks or ambiguities introduced by the changes (at most 5). Empty if none.
+
+Write in the same language as the document. Do not invent features the document does not describe.`;
+
+export const SYNC_DIFF_SCHEMA = obj({
+  suggestedCriteria: strArray,
+  updatedSummary: str,
+  newRisks: strArray,
+});
+
+export const SyncDiffResult = z.object({
+  suggestedCriteria: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .transform((s) => s.slice(0, 1000)),
+    )
+    .transform((xs) => xs.slice(0, 15)),
+  updatedSummary: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((s) => s.slice(0, 4000)),
+  newRisks: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .transform((s) => s.slice(0, 500)),
+    )
+    .transform((xs) => xs.slice(0, 5)),
+});
+export type SyncDiffResult = z.infer<typeof SyncDiffResult>;
+
+export function syncDiffPrompt(input: {
+  title: string;
+  existingCriteria: { code: string; text: string }[];
+  addedLines: string[];
+  removedLines: string[];
+  updatedText: string;
+}) {
+  const criteriaList = input.existingCriteria.length
+    ? input.existingCriteria.map((c) => `${c.code}: ${c.text}`).join('\n')
+    : '(none yet)';
+  const diffLines = [
+    ...input.removedLines.map((l) => `- ${l}`),
+    ...input.addedLines.map((l) => `+ ${l}`),
+  ].join('\n');
+
+  return `Requirement: "${input.title}"
+
+<existing_criteria>
+${criteriaList}
+</existing_criteria>
+
+<notion_changes>
+${diffLines || '(title/metadata updated)'}
+</notion_changes>
+
+<updated_document>
+${input.updatedText}
+</updated_document>`;
+}
+
 /* ───────── Test generation ───────── */
 
 export const SCENARIO_KINDS = [
   'positive',
   'negative',
   'boundary',
+  'equivalence_partitioning',
+  'decision_table',
+  'state_transition',
+  'error_guessing',
   'security',
 ] as const;
+export type ScenarioKind = (typeof SCENARIO_KINDS)[number];
+
+export const COVERAGE_DEPTHS = ['smoke', 'standard', 'deep'] as const;
+export type CoverageDepth = (typeof COVERAGE_DEPTHS)[number];
+
+const TECHNIQUE_GUIDANCE: Record<ScenarioKind, string> = {
+  positive:
+    'positive (Happy path: verify core valid flows and expected outcomes under normal conditions)',
+  negative:
+    'negative (Invalid inputs, missing required fields, rejected actions, and clear error feedback)',
+  boundary:
+    'boundary (Boundary Value Analysis: test exact limits using min-1, min, min+1, max-1, max, max+1)',
+  equivalence_partitioning:
+    'equivalence_partitioning (Equivalence Partitioning: split input domains into distinct valid and invalid classes and pick a representative from each)',
+  decision_table:
+    'decision_table (Decision Table Testing: identify multi-condition rules as Conditions × Actions and create cases for distinct rule combinations)',
+  state_transition:
+    'state_transition (State Transition Testing: test valid state transitions and forbidden/invalid transitions across lifecycle states)',
+  error_guessing:
+    'error_guessing (Error Guessing: target common bugs such as double-submit, stale state, whitespace/paste, special characters, and network/timeout failures)',
+  security:
+    'security (Auth, RBAC, enumeration prevention, rate limiting, session/cookie flags, injection/XSS, and open-redirect checks)',
+};
+
+const DEPTH_GUIDANCE: Record<CoverageDepth, string> = {
+  smoke:
+    'Focus on critical happy paths and high-risk blockers across primary criteria without redundant variations.',
+  standard:
+    'Cover every acceptance criterion thoroughly using the selected techniques; generate all distinct test cases needed without artificial limits.',
+  deep: 'Provide exhaustive coverage across every selected technique, decision-table combination, boundary, state transition, and edge case; generate as many distinct valuable test cases as needed.',
+};
 const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 const TYPES = [
   'functional',
@@ -112,12 +226,14 @@ const RULES = `- Every case must trace to one or more acceptance criteria by cod
 - Do not repeat cases that already exist (their titles are listed), and do not invent features the requirement does not describe.
 Write in the same language as the requirement.`;
 
-export const PLAN_SYSTEM = `You are a senior QA engineer planning manual test coverage for a requirement and its acceptance criteria.
+export const PLAN_SYSTEM = `You are a senior QA engineer planning manual test coverage for a requirement and its acceptance criteria using formal ISTQB test design techniques.
 
-Group the work into scenarios — one behaviour each — and list the test cases each scenario needs as short, distinct titles (what the case checks, not its steps).
+Group the work into scenarios — one behaviour or technique focus each — and list the test cases each scenario needs as short, distinct titles (what the case checks, not its steps).
 - Together the scenarios must cover every acceptance criterion you were given.
-- Prefer a few focused scenarios over many tiny ones; give risky behaviour (money, security, limits) more cases.
-- No two titles may test the same thing, and the number of titles in all scenarios together must not exceed the total you were given.
+- Apply ONLY the scenario kinds / test design techniques requested by the user and set each scenario's "kind" to the exact matching enum value.
+- For decision_table scenarios, explicitly cover distinct condition-action combinations; for equivalence_partitioning, cover distinct valid/invalid partitions; for state_transition, cover both valid and invalid transitions; for boundary, cover exact edge values (min-1, min, max, max+1); for error_guessing, target realistic defect-prone edge cases.
+- Prefer focused scenarios over tiny fragments; give risky behaviour (money, security, limits) thorough coverage.
+- No two titles may test the same thing. If a numeric maxCases limit is provided, stay within it; otherwise generate the full set of cases appropriate for the requested coverage depth.
 - Do not repeat test cases that already exist (their titles are listed).
 Write in the same language as the requirement.`;
 
@@ -241,13 +357,23 @@ const join = (lines: string[]) =>
   lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 
 export function planPrompt(
-  input: RequirementContext & { kinds: readonly string[]; maxCases: number },
+  input: RequirementContext & {
+    kinds: readonly ScenarioKind[];
+    depth: CoverageDepth;
+    maxCases: number | null;
+  },
 ) {
   return join([
     ...context(input),
     '',
     `Scenario kinds to cover: ${input.kinds.join(', ')}.`,
-    `Plan at most ${input.maxCases} test cases in total.`,
+    'Apply these test design techniques:',
+    ...input.kinds.map((k) => `- ${TECHNIQUE_GUIDANCE[k]}`),
+    '',
+    `Coverage depth: ${input.depth} — ${DEPTH_GUIDANCE[input.depth]}`,
+    input.maxCases !== null
+      ? `Plan at most ${input.maxCases} test cases in total.`
+      : 'No fixed cap on case count — include every distinct, non-redundant test case warranted by the coverage depth.',
   ]);
 }
 
@@ -276,10 +402,13 @@ export function casesPrompt(
 }
 
 /**
- * Fits the plan to the budget: at most `maxCases` titles in total (later ones are dropped) and at most 20 per
- * scenario; scenarios left without a title are dropped.
+ * Fits the plan to `maxCases` when an explicit numeric cap is given (max 20 per scenario);
+ * when `maxCases` is null, keeps every scenario and every generated title untouched.
  */
-export function fitPlan(plan: PlanResult, maxCases: number) {
+export function fitPlan(plan: PlanResult, maxCases: number | null) {
+  if (maxCases === null) {
+    return plan.scenarios.filter((s) => s.caseTitles.length > 0);
+  }
   let left = maxCases;
   const out: PlanResult['scenarios'] = [];
   for (const s of plan.scenarios) {

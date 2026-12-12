@@ -7,6 +7,7 @@ import {
   ilike,
   inArray,
   isNull,
+  lt,
   or,
   type SQL,
   sql,
@@ -18,6 +19,7 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import {
+  projects,
   resultAttachments,
   resultComments,
   resultSteps,
@@ -42,6 +44,17 @@ export type ResultInsert = Pick<
   | 'preconditions'
   | 'format'
   | 'body'
+  | 'filePath'
+  | 'line'
+  | 'browser'
+  | 'status'
+  | 'durationMs'
+  | 'retries'
+  | 'errorMessage'
+  | 'stackTrace'
+  | 'stdout'
+  | 'startedAt'
+  | 'executedAt'
   | 'assigneeId'
 >;
 export type ResultPatch = Partial<
@@ -61,6 +74,8 @@ export type StepInsert = {
   action: string;
   data: string | null;
   expected: string;
+  status?: ResultStatus;
+  actual?: string;
 };
 export type ResultFilters = {
   status?: ResultStatus[];
@@ -116,7 +131,12 @@ export class ResultsRepository {
       .leftJoin(executor, eq(executor.id, t.executedBy));
   }
 
-  async list(runId: string, f: ResultFilters, db: Executor = this.db) {
+  async list(
+    runId: string,
+    f: ResultFilters,
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
     const w: (SQL | undefined)[] = [eq(t.runId, runId)];
     if (f.status?.length) w.push(inArray(t.status, f.status));
     if (f.assigneeId === null) w.push(isNull(t.assigneeId));
@@ -128,12 +148,24 @@ export class ResultsRepository {
           ilike(t.title, like),
           ilike(t.caseCode, like),
           ilike(t.suiteName, like),
+          ilike(t.filePath, like),
+          ilike(t.browser, like),
         ),
       );
     }
-    return this.base(db)
-      .where(and(...w))
-      .orderBy(asc(t.position), asc(t.id));
+    const where = and(...w);
+    const [items, [{ total }]] = await Promise.all([
+      this.base(db)
+        .where(where)
+        .orderBy(asc(t.position), asc(t.id))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(t)
+        .where(where),
+    ]);
+    return { items, total };
   }
 
   async findDetail(runId: string, resultId: string, db: Executor = this.db) {
@@ -336,6 +368,144 @@ export class ResultsRepository {
       .from(t)
       .where(and(eq(t.runId, runId), sql`${t.testCaseId} is not null`));
     return rows.map((x) => x.id!);
+  }
+
+  /** Next 0-based position for appending results to a run. */
+  async nextPosition(runId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        next: sql<number>`coalesce(max(${t.position}) + 1, 0)::int`,
+      })
+      .from(t)
+      .where(eq(t.runId, runId));
+    return row?.next ?? 0;
+  }
+
+  /** Distinct non-null browsers recorded on a run's results. */
+  async browsersOfRun(runId: string, db: Executor = this.db) {
+    const rows = await db
+      .selectDistinct({ browser: t.browser })
+      .from(t)
+      .where(and(eq(t.runId, runId), sql`${t.browser} is not null`));
+    return rows.map((x) => x.browser!);
+  }
+
+  /** Resolve test_cases by project key-number code (e.g. 'PAY-12' → id) or explicit UUIDs. */
+  async resolveCases(
+    projectId: string,
+    codes: string[],
+    ids: string[],
+    db: Executor = this.db,
+  ) {
+    const byCode = new Map<
+      string,
+      { id: string; code: string; priority: ResultRow['priority'] }
+    >();
+    const byId = new Map<
+      string,
+      { id: string; code: string; priority: ResultRow['priority'] }
+    >();
+    if (!codes.length && !ids.length) return { byCode, byId };
+
+    const upperCodes = [...new Set(codes.map((c) => c.toUpperCase()))];
+    const conds: SQL[] = [];
+    if (upperCodes.length) {
+      conds.push(
+        sql`upper(${projects.key} || '-' || ${testCases.number}) in (${sql.join(
+          upperCodes.map((c) => sql`${c}`),
+          sql`, `,
+        )})`,
+      );
+    }
+    if (ids.length) {
+      conds.push(inArray(testCases.id, [...new Set(ids)]));
+    }
+
+    const rows = await db
+      .select({
+        id: testCases.id,
+        code: sql<string>`${projects.key} || '-' || ${testCases.number}`,
+        priority: testCases.priority,
+      })
+      .from(testCases)
+      .innerJoin(projects, eq(projects.id, testCases.projectId))
+      .where(
+        and(
+          eq(testCases.projectId, projectId),
+          isNull(testCases.deletedAt),
+          or(...conds),
+        ),
+      );
+
+    for (const r of rows) {
+      byCode.set(r.code.toUpperCase(), r);
+      byId.set(r.id, r);
+    }
+    return { byCode, byId };
+  }
+
+  async findRetryTarget(
+    runId: string,
+    title: string,
+    browser: string | null,
+    retries: number,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select({ id: t.id, testCaseId: t.testCaseId })
+      .from(t)
+      .where(
+        and(
+          eq(t.runId, runId),
+          eq(t.title, title),
+          browser ? eq(t.browser, browser) : isNull(t.browser),
+          lt(t.retries, retries),
+        ),
+      )
+      .orderBy(desc(t.retries))
+      .limit(1);
+    return row;
+  }
+
+  async replaceRetryResult(
+    resultId: string,
+    patch: {
+      status: ResultStatus;
+      retries: number;
+      durationMs: number;
+      errorMessage: string | null;
+      stackTrace: string | null;
+      stdout: string | null;
+      executedAt: string | null;
+    },
+    steps: Array<{
+      position: number;
+      action: string;
+      status: ResultStatus;
+      actual: string;
+    }>,
+    db: Executor = this.db,
+  ) {
+    const [updated] = await db
+      .update(t)
+      .set(patch)
+      .where(eq(t.id, resultId))
+      .returning({ id: t.id, testCaseId: t.testCaseId });
+    await db.delete(resultSteps).where(eq(resultSteps.resultId, resultId));
+    if (steps.length > 0) {
+      await db.insert(resultSteps).values(
+        steps.map((s) => ({
+          resultId,
+          position: s.position,
+          action: s.action,
+          data: null,
+          expected: '',
+          status: s.status,
+          actual: s.actual,
+        })),
+      );
+    }
+    return updated;
   }
 
   /** Everything a run report shows, in four queries: tests, their steps, comments and file names. */

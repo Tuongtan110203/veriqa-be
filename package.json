@@ -26,6 +26,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
     "@aws-sdk/client-s3": "3.1172.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.1",
@@ -41,6 +42,9 @@
     "nodemailer": "^10.6.1",
     "pdf-parse": "2.4.5",
     "pg": "^8.23.1",
+    "pixelmatch": "^5.3.0",
+    "playwright-core": "^1.65.2",
+    "pngjs": "^7.0.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "zod": "4.6.7"
@@ -58,6 +62,8 @@
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "@types/pixelmatch": "^5.2.6",
+    "@types/pngjs": "^6.0.5",
     "@types/supertest": "^7.0.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.18.0",

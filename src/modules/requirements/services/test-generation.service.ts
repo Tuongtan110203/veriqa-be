@@ -79,8 +79,16 @@ export class TestGenerationService {
 
     const options = {
       requirementId,
-      kinds: dto.kinds ?? [...SCENARIO_KINDS],
-      maxCases: dto.maxCases ?? 12,
+      kinds:
+        dto.kinds ??
+        ([
+          'positive',
+          'negative',
+          'boundary',
+          'security',
+        ] as (typeof SCENARIO_KINDS)[number][]),
+      depth: dto.depth ?? ('standard' as const),
+      maxCases: dto.maxCases ?? null,
       instructions: dto.instructions || null,
     };
     const { job, target } = await this.ai.begin({
@@ -113,12 +121,16 @@ export class TestGenerationService {
               user: planPrompt({
                 ...context,
                 kinds: options.kinds,
+                depth: options.depth,
                 maxCases: options.maxCases,
               }),
               schema: PLAN_SCHEMA,
               effort: 'medium',
-              // ~30 tokens per title plus scenario text; 100 cases ≈ 9K
-              maxTokens: Math.min(16_000, 3_000 + options.maxCases * 60),
+              // ~30 tokens per title plus scenario text; uncapped runs get full 16K budget
+              maxTokens:
+                options.maxCases !== null
+                  ? Math.min(16_000, 3_000 + options.maxCases * 60)
+                  : 16_000,
             },
             PlanResult,
           );
@@ -296,8 +308,16 @@ export class TestGenerationService {
     };
   }
 
-  /** The model may overshoot the requested number of cases; drop the extra ones and empty scenarios. */
-  private trim(result: GenerationResult, maxCases: number): GenerationResult {
+  /** Keep all generated cases when uncapped; otherwise enforce explicit maxCases. */
+  private trim(
+    result: GenerationResult,
+    maxCases: number | null,
+  ): GenerationResult {
+    if (maxCases === null) {
+      return {
+        scenarios: result.scenarios.filter((s) => s.cases.length > 0),
+      };
+    }
     let left = maxCases;
     return {
       scenarios: result.scenarios

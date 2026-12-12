@@ -1,0 +1,223 @@
+import { Injectable } from '@nestjs/common';
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  type Database,
+  type Executor,
+  InjectDb,
+} from '../../../db/database.module';
+import { projects, testCases, testRuns } from '../../../db/schema';
+
+@Injectable()
+export class AnalyticsRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  async caseStats(
+    workspaceId: string,
+    projectId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      isNull(testCases.deletedAt),
+    ];
+    if (projectId) filters.push(eq(testCases.projectId, projectId));
+
+    const [row] = await db
+      .select({
+        totalCases: sql<number>`count(*)::int`,
+        automatedCases: sql<number>`count(*) filter (where ${testCases.automated})::int`,
+      })
+      .from(testCases)
+      .innerJoin(projects, eq(projects.id, testCases.projectId))
+      .where(and(...filters));
+
+    return row ?? { totalCases: 0, automatedCases: 0 };
+  }
+
+  async runSummary(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      gte(testRuns.createdAt, sinceIso),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+
+    const [row] = await db
+      .select({
+        totalRuns: sql<number>`count(*)::int`,
+        passedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'passed')::int`,
+        failedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'failed')::int`,
+        activeRuns: sql<number>`count(*) filter (where ${testRuns.status} in ('queued', 'running'))::int`,
+        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        retest: sql<number>`coalesce(sum(${testRuns.retest}), 0)::int`,
+        untested: sql<number>`coalesce(sum(${testRuns.untested}), 0)::int`,
+        avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters));
+
+    return row;
+  }
+
+  liveRuns(
+    workspaceId: string,
+    projectId?: string,
+    limit = 5,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      inArray(testRuns.status, ['queued', 'running']),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+
+    return db
+      .select({
+        id: testRuns.id,
+        projectId: testRuns.projectId,
+        projectKey: projects.key,
+        projectName: projects.name,
+        number: testRuns.number,
+        kind: testRuns.kind,
+        name: testRuns.name,
+        status: testRuns.status,
+        environment: testRuns.environment,
+        branch: testRuns.branch,
+        commitSha: testRuns.commitSha,
+        total: testRuns.total,
+        passed: testRuns.passed,
+        failed: testRuns.failed,
+        progress: testRuns.progress,
+        startedAt: testRuns.startedAt,
+        createdAt: testRuns.createdAt,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters))
+      .orderBy(desc(testRuns.createdAt))
+      .limit(limit);
+  }
+
+  recentRuns(
+    workspaceId: string,
+    projectId?: string,
+    limit = 10,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+
+    return db
+      .select({
+        id: testRuns.id,
+        projectId: testRuns.projectId,
+        projectKey: projects.key,
+        projectName: projects.name,
+        number: testRuns.number,
+        kind: testRuns.kind,
+        name: testRuns.name,
+        status: testRuns.status,
+        trigger: testRuns.trigger,
+        environment: testRuns.environment,
+        branch: testRuns.branch,
+        commitSha: testRuns.commitSha,
+        browsers: testRuns.browsers,
+        total: testRuns.total,
+        passed: testRuns.passed,
+        failed: testRuns.failed,
+        skipped: testRuns.skipped,
+        flaky: testRuns.flaky,
+        blocked: testRuns.blocked,
+        retest: testRuns.retest,
+        untested: testRuns.untested,
+        progress: testRuns.progress,
+        durationMs: testRuns.durationMs,
+        startedAt: testRuns.startedAt,
+        finishedAt: testRuns.finishedAt,
+        createdAt: testRuns.createdAt,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters))
+      .orderBy(desc(testRuns.createdAt))
+      .limit(limit);
+  }
+
+  dailyTrends(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      gte(testRuns.createdAt, sinceIso),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+
+    const dayExpr = sql<string>`to_char(${testRuns.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+
+    return db
+      .select({
+        date: dayExpr,
+        runs: sql<number>`count(*)::int`,
+        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
+        avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters))
+      .groupBy(dayExpr)
+      .orderBy(dayExpr);
+  }
+
+  projectBreakdown(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+    ];
+    if (projectId) filters.push(eq(projects.id, projectId));
+
+    return db
+      .select({
+        id: projects.id,
+        key: projects.key,
+        name: projects.name,
+        color: projects.color,
+        testCases: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = "projects"."id" and c.deleted_at is null)`,
+        automated: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = "projects"."id" and c.deleted_at is null and c.automated)`,
+        runs: sql<number>`(select count(*)::int from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso})`,
+        passed: sql<number>`coalesce((select sum(r.passed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        failed: sql<number>`coalesce((select sum(r.failed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        flaky: sql<number>`coalesce((select sum(r.flaky) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        avgDurationMs: sql<number>`coalesce((select round(avg(r.duration_ms)) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+      })
+      .from(projects)
+      .where(and(...filters))
+      .orderBy(projects.name);
+  }
+}

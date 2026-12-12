@@ -52,8 +52,8 @@ CREATE TABLE visual_diff_regions (
   snapshot_id uuid NOT NULL REFERENCES visual_snapshots(id) ON DELETE CASCADE,
   code        text NOT NULL,                    -- 'R1'
   x real NOT NULL, y real NOT NULL, w real NOT NULL, h real NOT NULL,   -- % of the frame
-  kind        region_kind NOT NULL,
-  title       text NOT NULL,
+  kind        region_kind,                      -- null until the AI (or a person) classifies it
+  title       text NOT NULL DEFAULT '',
   evidence    jsonb NOT NULL DEFAULT '[]',      -- measured DOM / pixel facts
   reasoning   text,                             -- AI hypothesis
   confidence  real CHECK (confidence BETWEEN 0 AND 1),

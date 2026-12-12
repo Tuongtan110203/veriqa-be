@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -10,9 +11,15 @@ import {
   Post,
   Put,
   Query,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBody,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
   ApiParam,
@@ -30,7 +37,11 @@ import {
   ListProjectsQuery,
   UpdateProjectDto,
 } from '../dto/projects.dto';
-import { ProjectsService } from '../services/projects.service';
+import {
+  MAX_PROJECT_AVATAR_BYTES,
+  ProjectsService,
+  type UploadedAvatarFile,
+} from '../services/projects.service';
 import { ProjectAccessGuard } from '../guards/project-access.guard';
 
 /** List / create — scoped by workspace. */
@@ -152,5 +163,49 @@ export class ProjectsController {
     @Param('projectId') projectId: string,
   ) {
     return this.projects.star(membership, projectId, false);
+  }
+
+  @Post('avatar')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_PROJECT_AVATAR_BYTES } }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOperation({ summary: 'Upload project image/logo (member+, max 5 MB)' })
+  uploadAvatar(
+    @CurrentMembership() membership: Membership,
+    @Param('projectId') projectId: string,
+    @UploadedFile() file: UploadedAvatarFile | undefined,
+  ) {
+    return this.projects.uploadAvatar(membership, projectId, file);
+  }
+
+  @Get('avatar')
+  @Header('Cache-Control', 'private, max-age=3600')
+  @ApiOperation({ summary: 'Stream project image/logo (any member)' })
+  async getAvatar(@Param('projectId') projectId: string) {
+    const f = await this.projects.getAvatar(projectId);
+    return new StreamableFile(f.stream, {
+      type: f.type,
+      length: f.length,
+    });
+  }
+
+  @Delete('avatar')
+  @RequireRole('member')
+  @ApiOperation({ summary: 'Remove project image/logo (member+)' })
+  removeAvatar(
+    @CurrentMembership() membership: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.projects.removeAvatar(membership, projectId);
   }
 }

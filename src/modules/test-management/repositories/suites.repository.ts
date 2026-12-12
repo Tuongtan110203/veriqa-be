@@ -10,7 +10,7 @@ import { suites, testCases } from '../../../db/schema';
 export type Suite = typeof suites.$inferSelect;
 export type SuiteFields = Pick<
   typeof suites.$inferInsert,
-  'name' | 'description' | 'parentId' | 'position'
+  'name' | 'description' | 'parentId' | 'position' | 'kind'
 >;
 
 const s = suites;
@@ -26,6 +26,7 @@ export class SuitesRepository {
       .select({
         id: s.id,
         parentId: s.parentId,
+        kind: s.kind,
         name: s.name,
         description: s.description,
         position: s.position,

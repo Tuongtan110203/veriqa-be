@@ -10,13 +10,19 @@ CREATE TYPE notification_channel AS ENUM ('in_app', 'email', 'slack');
 
 -- Requirements synced from Notion (keep-in-sync, "changed in Notion" alert)
 ALTER TABLE requirements
-  ADD COLUMN notion_page_id    text,
-  ADD COLUMN notion_url        text,
-  ADD COLUMN notion_path       text,
-  ADD COLUMN last_synced_at    timestamptz,
-  ADD COLUMN source_changed_at timestamptz,
-  ADD CONSTRAINT requirements_notion_source_chk CHECK (source <> 'notion' OR notion_page_id IS NOT NULL);
-CREATE UNIQUE INDEX requirements_notion_uq ON requirements(project_id, notion_page_id)
+  ADD COLUMN IF NOT EXISTS notion_page_id    text,
+  ADD COLUMN IF NOT EXISTS notion_url        text,
+  ADD COLUMN IF NOT EXISTS notion_path       text,
+  ADD COLUMN IF NOT EXISTS last_synced_at    timestamptz,
+  ADD COLUMN IF NOT EXISTS source_changed_at timestamptz;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'requirements_notion_source_chk') THEN
+    ALTER TABLE requirements
+      ADD CONSTRAINT requirements_notion_source_chk CHECK (source <> 'notion' OR notion_page_id IS NOT NULL);
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS requirements_notion_uq ON requirements(project_id, notion_page_id)
   WHERE notion_page_id IS NOT NULL;
 
 -- Test cases imported from Testomat / Xray / Zephyr (duplicate detection by key)
@@ -34,7 +40,7 @@ CREATE TABLE integrations (
   status                integration_status NOT NULL DEFAULT 'connected',
   external_account      text,                   -- GitHub org, Jira site, Slack team…
   config                jsonb NOT NULL DEFAULT '{}',   -- field mappings, default channel…
-  credentials_encrypted bytea,
+  credentials_encrypted text,                    -- AES-256-GCM (TokenService.encrypt)
   connected_by          uuid REFERENCES users(id) ON DELETE SET NULL,
   connected_at          timestamptz NOT NULL DEFAULT now(),
   last_error            text,

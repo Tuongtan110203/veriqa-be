@@ -6,6 +6,7 @@ import { AiJobsService } from '../../ai/services/ai-jobs.service';
 import { TestCasesService } from '../../test-management/services/test-cases.service';
 import type { Membership } from '../../workspaces/roles';
 import type {
+  AddCriteriaDto,
   LinkTestCaseDto,
   UpdateRequirementDto,
   UploadRequirementDto,
@@ -15,10 +16,23 @@ import {
   ANALYSIS_SYSTEM,
   AnalysisResult,
   analysisPrompt,
+  SYNC_DIFF_SCHEMA,
+  SYNC_DIFF_SYSTEM,
+  SyncDiffResult,
+  syncDiffPrompt,
 } from '../prompts';
+import type {
+  ApplyNotionSyncDto,
+  ImportNotionDto,
+  PreviewNotionSyncDto,
+  SyncNotionDto,
+} from '../dto/notion.dto';
+import { NotionClient, normalizeNotionId } from '../notion-client';
+import { computeLineDiff } from '../notion-diff';
 import { RequirementsRepository } from '../repositories/requirements.repository';
 import { RequirementErrors } from '../requirements.errors';
 import { DocumentTextService } from './document-text.service';
+import { NotionConnectionService } from './notion-connection.service';
 
 export type UploadedFile = {
   originalname: string;
@@ -44,6 +58,8 @@ export class RequirementsService {
     private readonly ai: AiJobsService,
     private readonly cases: TestCasesService,
     private readonly uow: UnitOfWork,
+    private readonly notion: NotionClient,
+    private readonly notionConnection: NotionConnectionService,
   ) {}
 
   list(projectId: string) {
@@ -108,6 +124,284 @@ export class RequirementsService {
         await this.requirements.update(id, { error: e.message });
       }
     }
+    return this.get(projectId, id);
+  }
+
+  async importFromNotion(
+    m: Membership,
+    projectId: string,
+    dto: ImportNotionDto,
+  ) {
+    const token = await this.notionConnection.resolveToken(m.workspaceId);
+    const normalizedIds = dto.pageIds.map((raw) => {
+      const id = normalizeNotionId(raw);
+      if (!id) throw RequirementErrors.notionPageNotFound();
+      return id;
+    });
+    const uniqueIds = Array.from(new Set(normalizedIds));
+
+    const existing = await this.requirements.findByNotionPageIds(
+      projectId,
+      uniqueIds,
+    );
+    if (existing.length > 0) {
+      throw RequirementErrors.notionPageAlreadyImported(existing[0].code);
+    }
+
+    const pages = await Promise.all(
+      uniqueIds.map((pageId) => this.notion.getPageWithMarkdown(token, pageId)),
+    );
+    for (const p of pages) {
+      if (p.markdown.trim().length < 20) {
+        throw RequirementErrors.notionEmptyPage();
+      }
+    }
+
+    // Re-check canonical page IDs returned by Notion (in case URL/alias resolved to same ID)
+    const canonicalIds = pages.map((p) => p.id);
+    const existingCanonical = await this.requirements.findByNotionPageIds(
+      projectId,
+      canonicalIds,
+    );
+    if (existingCanonical.length > 0) {
+      throw RequirementErrors.notionPageAlreadyImported(
+        existingCanonical[0].code,
+      );
+    }
+
+    const syncedAt = new Date().toISOString();
+    const createdIds = await this.uow.run(async (tx) => {
+      const ids: string[] = [];
+      for (const page of pages) {
+        const { id } = await this.requirements.create(
+          projectId,
+          {
+            title: page.title.slice(0, 200) || 'Untitled Notion page',
+            source: 'notion',
+            format: 'notion',
+            fileName: null,
+            fileSizeBytes: Buffer.byteLength(page.markdown, 'utf8'),
+            contentText: page.markdown,
+            uploadedBy: m.userId,
+            notionPageId: page.id,
+            notionUrl: page.url,
+            notionPath: page.path,
+            lastSyncedAt: syncedAt,
+            sourceChangedAt: page.lastEditedTime,
+          },
+          tx,
+        );
+        ids.push(id);
+      }
+      return ids;
+    });
+
+    if (dto.autoAnalyze !== false) {
+      for (const id of createdIds) {
+        try {
+          await this.startAnalysis(m, projectId, id, false);
+        } catch (e) {
+          if (!(e instanceof AppException)) throw e;
+          await this.requirements.update(id, { error: e.message });
+        }
+      }
+    }
+
+    return Promise.all(createdIds.map((id) => this.get(projectId, id)));
+  }
+
+  async syncFromNotion(
+    m: Membership,
+    projectId: string,
+    id: string,
+    dto: SyncNotionDto,
+  ) {
+    await this.require(projectId, id);
+    const raw = await this.requirements.findRaw(id);
+    if (!raw || raw.source !== 'notion' || !raw.notionPageId) {
+      throw RequirementErrors.notFromNotion();
+    }
+
+    const token = await this.notionConnection.resolveToken(m.workspaceId);
+    const page = await this.notion.getPageWithMarkdown(token, raw.notionPageId);
+    if (page.markdown.trim().length < 20) {
+      throw RequirementErrors.notionEmptyPage();
+    }
+
+    await this.requirements.update(id, {
+      title: page.title.slice(0, 200) || raw.title,
+      notionUrl: page.url,
+      notionPath: page.path,
+      contentText: page.markdown,
+      lastSyncedAt: new Date().toISOString(),
+      sourceChangedAt: page.lastEditedTime,
+    });
+
+    if (dto.reanalyze && raw.status !== 'analyzing') {
+      try {
+        await this.startAnalysis(m, projectId, id, false);
+      } catch (e) {
+        if (!(e instanceof AppException)) throw e;
+        await this.requirements.update(id, { error: e.message });
+      }
+    }
+
+    return this.get(projectId, id);
+  }
+
+  async previewSyncFromNotion(
+    m: Membership,
+    projectId: string,
+    id: string,
+    dto: PreviewNotionSyncDto,
+  ) {
+    await this.require(projectId, id);
+    const raw = await this.requirements.findRaw(id);
+    if (!raw || raw.source !== 'notion' || !raw.notionPageId) {
+      throw RequirementErrors.notFromNotion();
+    }
+
+    const token = await this.notionConnection.resolveToken(m.workspaceId);
+    const page = await this.notion.getPageWithMarkdown(token, raw.notionPageId);
+    if (page.markdown.trim().length < 20) {
+      throw RequirementErrors.notionEmptyPage();
+    }
+
+    const oldContentText = raw.contentText ?? '';
+    const newContentText = page.markdown;
+    const newTitle = page.title.slice(0, 200) || raw.title;
+    const titleChanged = raw.title.trim() !== newTitle.trim();
+    const diff = computeLineDiff(oldContentText, newContentText);
+    const hasChanges = diff.hasChanges || titleChanged;
+
+    let suggestedCriteria: string[] = [];
+    let updatedSummary: string | null = null;
+    let newRisks: string[] = [];
+    let aiError: string | null = null;
+
+    if (hasChanges && dto.suggestWithAi !== false) {
+      const existingCriteria = await this.requirements.criteria(id);
+      const addedLines = diff.lines
+        .filter((l) => l.kind === 'add')
+        .map((l) => l.text);
+      const removedLines = diff.lines
+        .filter((l) => l.kind === 'remove')
+        .map((l) => l.text);
+
+      try {
+        const { job, target } = await this.ai.begin({
+          workspaceId: m.workspaceId,
+          projectId,
+          userId: m.userId,
+          kind: 'requirement_analysis',
+          tier: 'default',
+          input: { requirementId: id, mode: 'notion_sync_diff' },
+        });
+        const aiResult = await this.ai.execute(job.id, target, (call) =>
+          call(
+            {
+              system: SYNC_DIFF_SYSTEM,
+              user: syncDiffPrompt({
+                title: newTitle,
+                existingCriteria,
+                addedLines,
+                removedLines,
+                updatedText: newContentText,
+              }),
+              schema: SYNC_DIFF_SCHEMA,
+              effort: 'medium',
+              maxTokens: 8_000,
+            },
+            SyncDiffResult,
+          ),
+        );
+        const existingSet = new Set(
+          existingCriteria.map((c) => c.text.trim().toLowerCase()),
+        );
+        suggestedCriteria = aiResult.suggestedCriteria.filter(
+          (c) => !existingSet.has(c.trim().toLowerCase()),
+        );
+        updatedSummary = aiResult.updatedSummary;
+        const existingRisks = new Set(
+          (raw.risks ?? []).map((r) => r.trim().toLowerCase()),
+        );
+        newRisks = aiResult.newRisks.filter(
+          (r) => !existingRisks.has(r.trim().toLowerCase()),
+        );
+      } catch (e) {
+        aiError =
+          e instanceof AppException || e instanceof LlmError
+            ? e.message
+            : 'Could not generate AI suggestions for this diff.';
+      }
+    }
+
+    return {
+      hasChanges,
+      titleChanged,
+      oldTitle: raw.title,
+      newTitle,
+      notionUrl: page.url,
+      notionPath: page.path,
+      sourceChangedAt: page.lastEditedTime,
+      oldContentText,
+      newContentText,
+      diff,
+      suggestedCriteria,
+      updatedSummary,
+      newRisks,
+      aiError,
+    };
+  }
+
+  async applySyncFromNotion(
+    projectId: string,
+    id: string,
+    dto: ApplyNotionSyncDto,
+  ) {
+    await this.require(projectId, id);
+    const raw = await this.requirements.findRaw(id);
+    if (!raw || raw.source !== 'notion' || !raw.notionPageId) {
+      throw RequirementErrors.notFromNotion();
+    }
+
+    await this.uow.run(async (tx) => {
+      const mergedRisks = dto.addRisks?.length
+        ? Array.from(new Set([...(raw.risks ?? []), ...dto.addRisks])).slice(
+            0,
+            12,
+          )
+        : undefined;
+
+      await this.requirements.update(
+        id,
+        {
+          title: dto.title.slice(0, 200),
+          contentText: dto.contentText,
+          fileSizeBytes: Buffer.byteLength(dto.contentText, 'utf8'),
+          notionUrl: dto.notionUrl,
+          notionPath: dto.notionPath,
+          lastSyncedAt: new Date().toISOString(),
+          sourceChangedAt: dto.sourceChangedAt,
+          ...(dto.summary ? { summary: dto.summary } : {}),
+          ...(mergedRisks ? { risks: mergedRisks } : {}),
+        },
+        tx,
+      );
+
+      if (dto.approvedCriteria?.length) {
+        await this.requirements.appendCriteria(id, dto.approvedCriteria, tx);
+      }
+    });
+
+    return this.get(projectId, id);
+  }
+
+  async addCriteria(projectId: string, id: string, dto: AddCriteriaDto) {
+    await this.require(projectId, id);
+    await this.uow.run((tx) =>
+      this.requirements.appendCriteria(id, dto.texts, tx),
+    );
     return this.get(projectId, id);
   }
 

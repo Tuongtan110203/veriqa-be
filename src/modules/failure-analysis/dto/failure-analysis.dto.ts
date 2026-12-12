@@ -1,0 +1,154 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
+export const FAILURE_CLASSES = [
+  'product_bug',
+  'test_script_issue',
+  'environment',
+  'flaky_timing',
+  'test_data',
+] as const;
+
+export type FailureClass = (typeof FAILURE_CLASSES)[number];
+
+export const FAILURE_STATUSES = [
+  'new',
+  'investigating',
+  'resolved',
+  'ignored',
+] as const;
+
+export type FailureStatus = (typeof FAILURE_STATUSES)[number];
+
+export class ListFailuresQuery {
+  @ApiPropertyOptional({ example: 'timeout' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(trim)
+  q?: string;
+
+  @ApiPropertyOptional({ enum: FAILURE_CLASSES })
+  @IsOptional()
+  @IsIn(FAILURE_CLASSES)
+  classification?: FailureClass;
+
+  @ApiPropertyOptional({ enum: FAILURE_STATUSES })
+  @IsOptional()
+  @IsIn(FAILURE_STATUSES)
+  status?: FailureStatus;
+
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page = 1;
+
+  @ApiPropertyOptional({ example: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize = 20;
+}
+
+export class UpdateFailureClusterDto {
+  @ApiPropertyOptional({ enum: FAILURE_STATUSES })
+  @IsOptional()
+  @IsIn(FAILURE_STATUSES)
+  status?: FailureStatus;
+
+  @ApiPropertyOptional({ enum: FAILURE_CLASSES })
+  @IsOptional()
+  @IsIn(FAILURE_CLASSES)
+  classification?: FailureClass;
+
+  @ApiPropertyOptional({ nullable: true, format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  assigneeId?: string | null;
+}
+
+export class AnalyzeRunDto {
+  @ApiPropertyOptional({
+    description: 'Re-analyze clusters that already have AI analysis.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  reanalyze?: boolean;
+}
+
+export class ListFlakyTestsQuery {
+  @ApiPropertyOptional({ example: 0.1 })
+  @IsOptional()
+  @Type(() => Number)
+  @Min(0)
+  @Max(1)
+  minScore?: number;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  quarantinedOnly?: boolean;
+
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page = 1;
+
+  @ApiPropertyOptional({ example: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize = 20;
+}
+
+export class QuarantineCaseDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  quarantined!: boolean;
+}
+
+export class AssistantChatDto {
+  @ApiProperty({ example: 'Why did the latest run fail?' })
+  @IsString()
+  @Transform(trim)
+  @MinLength(1)
+  @MaxLength(4000)
+  message!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  conversationId?: string;
+
+  @ApiPropertyOptional({ example: '/failure-analysis' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(trim)
+  pathname?: string;
+}

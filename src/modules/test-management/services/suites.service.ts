@@ -23,6 +23,7 @@ export class SuitesService {
       name: dto.name,
       description: dto.description ?? '',
       parentId,
+      kind: dto.kind ?? 'suite',
       position: await this.suites.nextPosition(projectId, parentId),
     });
     return this.view(projectId, created.id);
@@ -45,6 +46,7 @@ export class SuitesService {
         {
           name: dto.name,
           description: dto.description,
+          kind: dto.kind,
           parentId: moving ? parentId : undefined,
           // Moved without an explicit position → append to the new parent.
           position:

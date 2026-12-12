@@ -3,6 +3,7 @@
  *
  *   npm run db:migrate -- --phase 0     apply every pending migration up to phase 0
  *   npm run db:migrate -- --phase 1     …then add phase 1 when you start it
+ *   npm run db:migrate -- --only 0009   apply just that file (a later phase built before an earlier one)
  *   npm run db:status                   show applied / pending migrations
  *
  * Files live in db/migrations as NNNN_name.sql, where NNNN is the roadmap phase; a later change in
@@ -25,9 +26,13 @@ const dir = join(__dirname, '..', 'db', 'migrations');
 const args = process.argv.slice(2);
 const statusOnly = args.includes('--status');
 const phaseArg = args[args.indexOf('--phase') + 1];
+const only = args.includes('--only')
+  ? args[args.indexOf('--only') + 1]
+  : undefined;
 
 if (
   !statusOnly &&
+  !only &&
   (!args.includes('--phase') || !/^\d+$/.test(phaseArg ?? ''))
 ) {
   console.error(
@@ -83,10 +88,14 @@ async function main() {
     }
 
     const pending = files.filter(
-      (m) => !applied.has(m.version) && m.phase <= maxPhase,
+      (m) =>
+        !applied.has(m.version) &&
+        (only ? m.version === only : m.phase <= maxPhase),
     );
     if (pending.length === 0) {
-      console.log(`Nothing to apply: phases 0–${maxPhase} are up to date.`);
+      console.log(only
+          ? `Nothing to apply: ${only} is applied or does not exist.`
+          : `Nothing to apply: phases 0–${maxPhase} are up to date.`);
       return;
     }
 

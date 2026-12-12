@@ -18,10 +18,20 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { SCENARIO_KINDS } from '../prompts';
+import {
+  COVERAGE_DEPTHS,
+  type CoverageDepth,
+  SCENARIO_KINDS,
+} from '../prompts';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+const trimArray = ({ value }: { value: unknown }): unknown =>
+  Array.isArray(value)
+    ? (value as unknown[]).map((v): unknown =>
+        typeof v === 'string' ? v.trim() : v,
+      )
+    : value;
 /** multipart fields arrive as strings */
 const bool = ({ value }: { value: unknown }) =>
   value === 'true' || value === true
@@ -100,7 +110,22 @@ export class GenerateTestsDto {
   @IsIn(SCENARIO_KINDS, { each: true })
   kinds?: (typeof SCENARIO_KINDS)[number][];
 
-  @ApiPropertyOptional({ default: 12, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({
+    enum: COVERAGE_DEPTHS,
+    default: 'standard',
+    description:
+      'Controls how thorough the AI plan should be without artificially cutting generated cases.',
+  })
+  @IsOptional()
+  @IsIn(COVERAGE_DEPTHS)
+  depth?: CoverageDepth;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 100,
+    description:
+      'Optional hard cap on generated cases. Omit to display every test case the AI produces.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -169,4 +194,20 @@ export class ReviewGeneratedDto {
   @IsOptional()
   @IsIn(['draft', 'active'])
   status?: 'draft' | 'active';
+}
+
+export class AddCriteriaDto {
+  @ApiProperty({
+    type: [String],
+    example: ['Verify account locks for 15 minutes after 5 failed attempts.'],
+    description:
+      '1–10 acceptance criteria texts to append (e.g. promoted from risks).',
+  })
+  @Transform(trimArray)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @Length(3, 1000, { each: true })
+  texts!: string[];
 }

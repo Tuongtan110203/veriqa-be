@@ -1,0 +1,216 @@
+import { Injectable } from '@nestjs/common';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  type Database,
+  type Executor,
+  InjectDb,
+} from '../../../db/database.module';
+import {
+  assistantConversations,
+  assistantMessages,
+  failureClusters,
+  projects,
+  requirements,
+  requirementTestCases,
+  testCases,
+  testRuns,
+} from '../../../db/schema';
+
+@Injectable()
+export class AssistantRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  async listConversations(
+    workspaceId: string,
+    userId: string,
+    db: Executor = this.db,
+  ) {
+    return db
+      .select({
+        id: assistantConversations.id,
+        title: assistantConversations.title,
+        createdAt: assistantConversations.createdAt,
+        updatedAt: assistantConversations.updatedAt,
+      })
+      .from(assistantConversations)
+      .where(
+        and(
+          eq(assistantConversations.workspaceId, workspaceId),
+          eq(assistantConversations.userId, userId),
+        ),
+      )
+      .orderBy(desc(assistantConversations.updatedAt))
+      .limit(30);
+  }
+
+  async findConversation(
+    workspaceId: string,
+    userId: string,
+    conversationId: string,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select()
+      .from(assistantConversations)
+      .where(
+        and(
+          eq(assistantConversations.id, conversationId),
+          eq(assistantConversations.workspaceId, workspaceId),
+          eq(assistantConversations.userId, userId),
+        ),
+      )
+      .limit(1);
+    return row;
+  }
+
+  async createConversation(
+    workspaceId: string,
+    userId: string,
+    title: string,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .insert(assistantConversations)
+      .values({ workspaceId, userId, title })
+      .returning();
+    return row;
+  }
+
+  async listMessages(conversationId: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: assistantMessages.id,
+        role: assistantMessages.role,
+        content: assistantMessages.content,
+        createdAt: assistantMessages.createdAt,
+      })
+      .from(assistantMessages)
+      .where(eq(assistantMessages.conversationId, conversationId))
+      .orderBy(asc(assistantMessages.createdAt));
+  }
+
+  async addMessage(
+    conversationId: string,
+    role: 'user' | 'assistant',
+    content: string,
+    aiJobId?: string,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .insert(assistantMessages)
+      .values({
+        conversationId,
+        role,
+        content,
+        aiJobId: aiJobId ?? null,
+      })
+      .returning({
+        id: assistantMessages.id,
+        role: assistantMessages.role,
+        content: assistantMessages.content,
+        createdAt: assistantMessages.createdAt,
+      });
+    await db
+      .update(assistantConversations)
+      .set({ updatedAt: sql`now()` })
+      .where(eq(assistantConversations.id, conversationId));
+    return row;
+  }
+
+  /** Gathers live workspace metrics so the AI Assistant answers from real DB data. */
+  async getWorkspaceContext(workspaceId: string, db: Executor = this.db) {
+    const projectRows = await db
+      .select({
+        id: projects.id,
+        key: projects.key,
+        name: projects.name,
+      })
+      .from(projects)
+      .where(
+        and(eq(projects.workspaceId, workspaceId), isNull(projects.archivedAt)),
+      )
+      .limit(20);
+
+    const projectIds = projectRows.map((p) => p.id);
+    if (projectIds.length === 0) {
+      return {
+        projects: [],
+        recentRuns: [],
+        recentFailures: [],
+        flakyTests: [],
+        coverage: { totalRequirements: 0, coveredRequirements: 0 },
+      };
+    }
+
+    const [recentRuns, recentFailures, flakyTests, reqStats] =
+      await Promise.all([
+        db
+          .select({
+            number: testRuns.number,
+            name: testRuns.name,
+            status: testRuns.status,
+            environment: testRuns.environment,
+            passed: testRuns.passed,
+            failed: testRuns.failed,
+            total: testRuns.total,
+            createdAt: testRuns.createdAt,
+          })
+          .from(testRuns)
+          .where(inArray(testRuns.projectId, projectIds))
+          .orderBy(desc(testRuns.createdAt))
+          .limit(10),
+        db
+          .select({
+            number: failureClusters.number,
+            title: failureClusters.title,
+            classification: failureClusters.classification,
+            status: failureClusters.status,
+            occurrences: failureClusters.occurrences,
+            errorMessage: failureClusters.errorMessage,
+          })
+          .from(failureClusters)
+          .where(inArray(failureClusters.projectId, projectIds))
+          .orderBy(desc(failureClusters.lastSeenAt))
+          .limit(10),
+        db
+          .select({
+            number: testCases.number,
+            title: testCases.title,
+            flakyScore: testCases.flakyScore,
+            quarantinedAt: testCases.quarantinedAt,
+          })
+          .from(testCases)
+          .where(
+            and(
+              inArray(testCases.projectId, projectIds),
+              isNull(testCases.deletedAt),
+              sql`${testCases.flakyScore} > 0`,
+            ),
+          )
+          .orderBy(desc(testCases.flakyScore))
+          .limit(10),
+        db
+          .select({
+            totalRequirements: sql<number>`count(distinct ${requirements.id})::int`,
+            coveredRequirements: sql<number>`count(distinct ${requirementTestCases.requirementId})::int`,
+          })
+          .from(requirements)
+          .leftJoin(
+            requirementTestCases,
+            eq(requirements.id, requirementTestCases.requirementId),
+          )
+          .where(inArray(requirements.projectId, projectIds)),
+      ]);
+
+    return {
+      projects: projectRows,
+      recentRuns,
+      recentFailures,
+      flakyTests,
+      coverage: reqStats[0] ?? {
+        totalRequirements: 0,
+        coveredRequirements: 0,
+      },
+    };
+  }
+}

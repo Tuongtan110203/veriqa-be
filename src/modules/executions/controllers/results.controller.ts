@@ -81,7 +81,7 @@ export class ResultsController {
   @Get()
   @ApiOperation({
     summary:
-      'Tests of the run in order, filtered by status / assignee ("me", "none", id) / text (any member)',
+      'Tests of the run in order, filtered by status / assignee ("me", "none", id) / text, paginated (meta: page, pageSize, total)',
   })
   list(
     @CurrentMembership() m: Membership,

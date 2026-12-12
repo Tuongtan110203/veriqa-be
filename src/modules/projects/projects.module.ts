@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { StorageModule } from '../storage/storage.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { ProjectAccessGuard } from './guards/project-access.guard';
 import {
@@ -9,7 +10,7 @@ import { ProjectsRepository } from './repositories/projects.repository';
 import { ProjectsService } from './services/projects.service';
 
 @Module({
-  imports: [WorkspacesModule],
+  imports: [WorkspacesModule, StorageModule],
   controllers: [WorkspaceProjectsController, ProjectsController],
   providers: [ProjectsRepository, ProjectsService, ProjectAccessGuard],
   // Feature modules under /projects/:projectId/… (test management, …) reuse the guard and project lookup.

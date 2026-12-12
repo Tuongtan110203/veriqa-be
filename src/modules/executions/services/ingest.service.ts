@@ -1,0 +1,312 @@
+import { uploadedName } from '../../storage/file-types';
+import {
+  VISUAL_FILE,
+  VisualCaptureService,
+} from '../../visual/services/visual-capture.service';
+import { SlackService } from '../../integrations/services/slack.service';
+import { Injectable } from '@nestjs/common';
+import { UnitOfWork } from '../../../db/database.module';
+import type { resultAttachments } from '../../../db/schema';
+import type { AuthenticatedApiToken } from '../../api-tokens/services/api-tokens.service';
+import { FlakyService } from '../../failure-analysis/services/flaky.service';
+import { ProjectErrors } from '../../projects/projects.errors';
+import { ProjectsService } from '../../projects/services/projects.service';
+import type {
+  FinishIngestRunDto,
+  IngestResultsBatchDto,
+  StartIngestRunDto,
+} from '../dto/ingest.dto';
+import { ExecutionErrors } from '../executions.errors';
+import { ResultsRepository } from '../repositories/results.repository';
+import { RunsRepository } from '../repositories/runs.repository';
+import { EvidenceService, type UploadedFile } from './evidence.service';
+
+type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
+
+/** CI/Reporter ingest use cases for automated Playwright runs. */
+@Injectable()
+export class IngestService {
+  constructor(
+    private readonly uow: UnitOfWork,
+    private readonly runs: RunsRepository,
+    private readonly results: ResultsRepository,
+    private readonly evidence: EvidenceService,
+    private readonly projects: ProjectsService,
+    private readonly flaky: FlakyService,
+    private readonly slack: SlackService,
+    private readonly visual: VisualCaptureService,
+  ) {}
+
+  async startRun(
+    token: AuthenticatedApiToken,
+    projectId: string,
+    dto: StartIngestRunDto,
+  ) {
+    const project = await this.projects.findById(projectId);
+    if (!project || project.workspaceId !== token.workspaceId) {
+      throw ProjectErrors.notFound();
+    }
+
+    const startedAt = dto.startedAt ?? new Date().toISOString();
+    const environment = dto.environment ?? project.defaultEnvironment;
+    const claimedId = await this.runs.claimQueuedCiRun(
+      projectId,
+      dto.branch ?? null,
+      {
+        name: dto.name,
+        description: dto.description ?? '',
+        environment,
+        build: dto.build ?? null,
+        branch: dto.branch ?? null,
+        commitSha: dto.commitSha ?? null,
+        ciProvider: dto.ciProvider ?? null,
+        ciUrl: dto.ciUrl ?? null,
+        browsers: dto.browsers ?? [],
+        apiTokenId: token.id,
+        startedAt,
+      },
+    );
+
+    const id =
+      claimedId ??
+      (await this.runs.create({
+        projectId,
+        kind: 'automated',
+        name: dto.name,
+        description: dto.description ?? '',
+        status: 'running',
+        trigger: dto.trigger ?? 'ci',
+        environment,
+        build: dto.build ?? null,
+        branch: dto.branch ?? null,
+        commitSha: dto.commitSha ?? null,
+        ciProvider: dto.ciProvider ?? null,
+        ciUrl: dto.ciUrl ?? null,
+        browsers: dto.browsers ?? [],
+        apiTokenId: token.id,
+        triggeredBy: null,
+        rerunOfId: null,
+        startedAt,
+      }));
+
+    return await this.runs.find(projectId, id);
+  }
+
+  async ingestResults(
+    projectId: string,
+    runId: string,
+    dto: IngestResultsBatchDto,
+  ) {
+    return this.uow.run(async (tx) => {
+      const run = await this.runs.lock(projectId, runId, tx);
+      if (!run) throw ExecutionErrors.runNotFound();
+      if (run.kind !== 'automated') throw ExecutionErrors.notAutomated();
+      if (run.status !== 'running' && run.status !== 'queued') {
+        throw ExecutionErrors.runClosed();
+      }
+
+      const codes = dto.results
+        .map((r) => r.caseCode)
+        .filter((c): c is string => Boolean(c));
+      const explicitIds = dto.results
+        .map((r) => r.testCaseId)
+        .filter((id): id is string => Boolean(id));
+      const { byCode, byId } = await this.results.resolveCases(
+        projectId,
+        codes,
+        explicitIds,
+        tx,
+      );
+
+      let pos = await this.results.nextPosition(runId, tx);
+      const now = new Date().toISOString();
+
+      const rows = dto.results.map((item) => {
+        const matched =
+          (item.testCaseId ? byId.get(item.testCaseId) : undefined) ??
+          (item.caseCode ? byCode.get(item.caseCode.toUpperCase()) : undefined);
+
+        return {
+          runId,
+          projectId,
+          testCaseId: matched?.id ?? null,
+          position: pos++,
+          title: item.title,
+          caseCode: matched?.code ?? item.caseCode ?? null,
+          suiteName: item.suiteName ?? null,
+          priority: matched?.priority ?? null,
+          preconditions: '',
+          format: null,
+          body: null,
+          filePath: item.filePath ?? null,
+          line: item.line ?? null,
+          browser: item.browser ?? null,
+          status: item.status,
+          durationMs: item.durationMs ?? 0,
+          retries: item.retries ?? 0,
+          errorMessage: item.errorMessage ?? null,
+          stackTrace: item.stackTrace ?? null,
+          stdout: item.stdout ?? null,
+          startedAt: item.startedAt ?? null,
+          executedAt:
+            item.executedAt ?? (item.status !== 'not_run' ? now : null),
+          assigneeId: null,
+        };
+      });
+
+      const inserted: Array<{ id: string; testCaseId: string | null }> = [];
+      const toInsertRows: typeof rows = [];
+      const toInsertIndexes: number[] = [];
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const dtoItem = dto.results[i];
+        if (row.retries > 0) {
+          const prev = await this.results.findRetryTarget(
+            runId,
+            row.title,
+            row.browser,
+            row.retries,
+            tx,
+          );
+          if (prev) {
+            const updated = await this.results.replaceRetryResult(
+              prev.id,
+              {
+                status: row.status,
+                retries: row.retries,
+                durationMs: row.durationMs,
+                errorMessage: row.errorMessage,
+                stackTrace: row.stackTrace,
+                stdout: row.stdout,
+                executedAt: row.executedAt,
+              },
+              (dtoItem.steps ?? []).map((s, sIdx) => ({
+                position: sIdx + 1,
+                action: s.action,
+                status: s.status,
+                actual: s.actual ?? '',
+              })),
+              tx,
+            );
+            inserted.push(updated);
+            continue;
+          }
+        }
+        toInsertRows.push(row);
+        toInsertIndexes.push(i);
+      }
+
+      if (toInsertRows.length > 0) {
+        const created = await this.results.insertMany(toInsertRows, tx);
+        inserted.push(...created);
+        const stepRows = created.flatMap((ins, idx) =>
+          (dto.results[toInsertIndexes[idx]].steps ?? []).map((s, sIdx) => ({
+            resultId: ins.id,
+            position: sIdx + 1,
+            action: s.action,
+            data: null,
+            expected: '',
+            status: s.status,
+            actual: s.actual ?? '',
+          })),
+        );
+        if (stepRows.length) {
+          await this.results.insertSteps(stepRows, tx);
+        }
+      }
+
+      await this.runs.recount(runId, tx);
+      const browsersFromResults = await this.results.browsersOfRun(runId, tx);
+      const mergedBrowsers = [
+        ...new Set([...(run.browsers ?? []), ...browsersFromResults]),
+      ];
+      if (mergedBrowsers.length !== (run.browsers?.length ?? 0)) {
+        await this.runs.update(runId, { browsers: mergedBrowsers }, tx);
+      }
+
+      const linkedCaseIds = [
+        ...new Set(
+          inserted
+            .map((r) => r.testCaseId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      await this.results.refreshCaseLastResult(linkedCaseIds, tx);
+
+      const updatedRun = await this.runs.find(projectId, runId, tx);
+      return { inserted, run: updatedRun };
+    });
+  }
+
+  async uploadAttachment(
+    projectId: string,
+    runId: string,
+    resultId: string,
+    file: UploadedFile | undefined,
+    kind?: AttachmentKind,
+  ) {
+    const run = await this.runs.find(projectId, runId);
+    if (!run) throw ExecutionErrors.runNotFound();
+    if (run.kind !== 'automated') throw ExecutionErrors.notAutomated();
+    if (run.status !== 'running' && run.status !== 'queued') {
+      throw ExecutionErrors.runClosed();
+    }
+    const result = await this.results.findRow(runId, resultId);
+    if (!result) throw ExecutionErrors.resultNotFound();
+
+    const stored = await this.evidence.uploadFromCi(
+      projectId,
+      runId,
+      resultId,
+      file,
+      kind,
+    );
+    // `<name>.visual.png` is also checked against the approved screenshot
+    const name = file ? uploadedName(file.originalname) : '';
+    if (file && VISUAL_FILE.test(name))
+      await this.visual.capture(projectId, runId, resultId, name, file.buffer);
+    return stored;
+  }
+
+  async finishRun(projectId: string, runId: string, dto: FinishIngestRunDto) {
+    const finished = await this.uow.run(async (tx) => {
+      const run = await this.runs.lock(projectId, runId, tx);
+      if (!run) throw ExecutionErrors.runNotFound();
+      if (run.kind !== 'automated') throw ExecutionErrors.notAutomated();
+      if (run.status !== 'running' && run.status !== 'queued') {
+        throw ExecutionErrors.runClosed();
+      }
+
+      await this.runs.recount(runId, tx);
+      const current = await this.runs.find(projectId, runId, tx);
+
+      const finishedAt = dto.finishedAt ?? new Date().toISOString();
+      const status = dto.status ?? (current.failed > 0 ? 'failed' : 'passed');
+
+      let durationMs = dto.durationMs;
+      if (durationMs === undefined && current.startedAt) {
+        durationMs = Math.max(
+          0,
+          new Date(finishedAt).getTime() -
+            new Date(current.startedAt).getTime(),
+        );
+      }
+
+      await this.runs.update(
+        runId,
+        {
+          status,
+          finishedAt,
+          durationMs: durationMs ?? current.durationMs ?? 0,
+        },
+        tx,
+      );
+
+      return await this.runs.find(projectId, runId, tx);
+    });
+    await this.flaky.recompute(projectId);
+    await this.slack.notifyRunFinished(projectId, finished);
+    return finished;
+  }
+}

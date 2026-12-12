@@ -1,32 +1,72 @@
 import { Module } from '@nestjs/common';
+import { ApiTokensModule } from '../api-tokens/api-tokens.module';
+import { FailureAnalysisModule } from '../failure-analysis/failure-analysis.module';
+import { IntegrationsModule } from '../integrations/integrations.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { SecurityModule } from '../security/security.module';
 import { StorageModule } from '../storage/storage.module';
+import { VisualModule } from '../visual/visual.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
+import { CiConnectionsController } from './controllers/ci-connections.controller';
+import {
+  GithubConnectionController,
+  GithubOAuthController,
+} from './controllers/github-connection.controller';
+import { IngestController } from './controllers/ingest.controller';
 import { ResultsController } from './controllers/results.controller';
 import { RunsController } from './controllers/runs.controller';
+import { FetchGithubCiClient, GithubCiClient } from './github-ci-client';
 import { AttachmentsRepository } from './repositories/attachments.repository';
+import { CiConnectionsRepository } from './repositories/ci-connections.repository';
 import { CommentsRepository } from './repositories/comments.repository';
 import { ResultsRepository } from './repositories/results.repository';
 import { RunsRepository } from './repositories/runs.repository';
+import { WorkspaceGithubRepository } from './repositories/workspace-github.repository';
+import { CiConnectionsService } from './services/ci-connections.service';
 import { EvidenceService } from './services/evidence.service';
+import { GithubConnectionService } from './services/github-connection.service';
+import { IngestService } from './services/ingest.service';
 import { ReportService } from './services/report.service';
 import { ResultsService } from './services/results.service';
 import { RunsService } from './services/runs.service';
 
-/** Phase 3 — test runs under /projects/:projectId: manual execution (steps, evidence, comments). */
+/** Phase 3 — test runs under /projects/:projectId (manual 3a, GitHub CI & ingest 3b). */
 @Module({
-  // ProjectsModule → ProjectAccessGuard; WorkspacesModule → WorkspaceAccessService (assignee check).
-  imports: [ProjectsModule, WorkspacesModule, StorageModule],
-  controllers: [RunsController, ResultsController],
+  imports: [
+    ProjectsModule,
+    WorkspacesModule,
+    StorageModule,
+    ApiTokensModule,
+    SecurityModule,
+    FailureAnalysisModule,
+    IntegrationsModule,
+    VisualModule,
+  ],
+  controllers: [
+    RunsController,
+    ResultsController,
+    IngestController,
+    CiConnectionsController,
+    GithubConnectionController,
+    GithubOAuthController,
+  ],
   providers: [
     RunsRepository,
     ResultsRepository,
     AttachmentsRepository,
     CommentsRepository,
+    CiConnectionsRepository,
+    WorkspaceGithubRepository,
     RunsService,
     ResultsService,
     EvidenceService,
     ReportService,
+    IngestService,
+    CiConnectionsService,
+    GithubConnectionService,
+    { provide: GithubCiClient, useClass: FetchGithubCiClient },
   ],
+  // The MCP server (phase 5) reads runs/results and triggers CI.
+  exports: [RunsService, ResultsService, CiConnectionsService],
 })
 export class ExecutionsModule {}

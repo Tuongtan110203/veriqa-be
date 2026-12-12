@@ -37,12 +37,30 @@ export class ListResultsQuery {
   )
   assignee?: string;
 
-  @ApiPropertyOptional({ description: 'Matches title, case code, suite' })
+  @ApiPropertyOptional({
+    description: 'Matches title, case code, suite, file path, browser',
+  })
   @IsOptional()
   @Transform(trim)
   @IsString()
   @MaxLength(200)
   q?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  pageSize?: number;
 }
 
 export class UpdateResultDto {

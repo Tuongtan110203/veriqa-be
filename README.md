@@ -168,6 +168,35 @@ e2e thay `LlmClient` bằng `ScriptedLlm` nên không gọi mạng. Job đang ch
 - Login trả lỗi giống nhau và mất thời gian như nhau dù sai email hay sai mật khẩu.
 - Mật khẩu cần 8+ ký tự và ít nhất 2 trong 3: chữ hoa và thường, số, ký hiệu (khớp thanh độ mạnh trên FE).
 
+## API Phase 5 — MCP Server
+
+| Method | Route | Quyền | Ghi chú |
+|---|---|---|---|
+| POST | `/mcp` | API token có scope `mcp:read` / `mcp:run` / `mcp:write` | MCP Streamable HTTP (JSON-RPC, không bọc envelope). `GET`/`DELETE` → 405 |
+| GET | `/workspaces/:workspaceId/mcp` | member | bật/tắt, mức quyền, tool bị tắt, danh sách tool |
+| PATCH | `/workspaces/:workspaceId/mcp` | admin | `{ enabled?, permission?: read\|run\|write, disabledTools? }` |
+| GET | `/workspaces/:workspaceId/mcp/activity` | admin | lịch sử gọi tool (phân trang) |
+
+Quyền thực tế = mức thấp nhất của: cài đặt workspace, scope của token, role hiện tại của người tạo token (viewer chỉ đọc).
+Mặc định tắt. Kết nối từ Claude Code:
+
+```bash
+claude mcp add --transport http veriqa http://localhost:4000/mcp --header "Authorization: Bearer vq_live_..."
+```
+
+## API Phase 5 — Bug & Slack
+
+| Method | Route | Quyền | Ghi chú |
+|---|---|---|---|
+| GET | `/projects/:projectId/bugs` | member của workspace | lọc `q, status, severity, assignee, resultId, clusterId, testCaseId`, phân trang |
+| POST | `/projects/:projectId/bugs` | member+ | tạo bug; có `resultId`/`clusterId` thì tự điền tiêu đề, mô tả |
+| GET / PATCH / DELETE | `/projects/:projectId/bugs/:bugId` | xem: mọi member · sửa: member+ · xoá: người tạo hoặc admin | |
+| POST / DELETE | `/projects/:projectId/bugs/:bugId/comments[/:commentId]` | member+ (xoá: tác giả hoặc admin) | |
+| GET / PUT / DELETE | `/workspaces/:workspaceId/slack` | xem: member · đổi: admin | chỉ nhận `https://hooks.slack.com/services/…`, không trả lại URL |
+| POST | `/workspaces/:workspaceId/slack/test` | admin | gửi tin thử |
+
+Run kết thúc với trạng thái `failed` (thủ công hoặc CI) sẽ báo vào Slack. Slack lỗi không làm hỏng run.
+
 ## Kiến trúc
 
 Phụ thuộc đi một chiều: **Controller → Service → Repository → DB**.

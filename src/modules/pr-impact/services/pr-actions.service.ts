@@ -1,0 +1,136 @@
+import { Injectable } from '@nestjs/common';
+import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { GithubRepoClient } from '../../automation/github-repo-client';
+import { PrErrors } from '../pr-impact.errors';
+import { PrImpactRepository } from '../repositories/pr-impact.repository';
+import { PrImpactService } from './pr-impact.service';
+
+const escapeRegex = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** "@PAY-1" in a comment would notify a GitHub user of that name. */
+const quiet = (text: string) => text.replace(/@/g, '@​');
+const minutes = (ms: number | null) =>
+  ms === null
+    ? null
+    : ms < 60_000
+      ? `${Math.max(1, Math.round(ms / 1000))} s`
+      : `${Math.round(ms / 60_000)} min`;
+const BADGE = { low: '🟢 Low', medium: '🟡 Medium', high: '🔴 High' } as const;
+
+/** What a person does with an analysis: run the affected tests, or tell the pull request about it. */
+@Injectable()
+export class PrActionsService {
+  constructor(
+    private readonly repo: PrImpactRepository,
+    private readonly prs: PrImpactService,
+    private readonly connections: CiConnectionsService,
+    private readonly github: GithubRepoClient,
+  ) {}
+
+  /** Runs the scripts of the affected tests on the pull request's branch (one CI run). */
+  async run(projectId: string, id: string, userId: string) {
+    const pr = await this.prs.require(projectId, id);
+    const analysis = await this.repo.latestAnalysis(id);
+    if (!analysis) throw PrErrors.notAnalyzed();
+    // only the tests that are likely affected; the same-module ones are left to a full run
+    const tests = (await this.repo.impacted(analysis.id)).filter(
+      (t) => t.kind === 'direct',
+    );
+    const scripts = await this.repo.scriptPathsOf(
+      projectId,
+      tests.map((t) => t.testCaseId),
+    );
+    const paths = [...new Set(scripts.map((s) => s.path))];
+    if (!paths.length) throw PrErrors.noScripts();
+    await this.prs.access(projectId);
+    // Playwright reads each argument as a pattern for the file path: one argument can name several files
+    const started = await this.prs.onGithub(() =>
+      this.connections.trigger(projectId, { branch: pr.branch }, userId, {
+        spec: paths.map(escapeRegex).join('|'),
+      }),
+    );
+    const covered = new Set(scripts.map((s) => s.caseId));
+    return {
+      triggered: true,
+      scripts: paths.length,
+      testsWithoutScript: tests.filter((t) => !covered.has(t.testCaseId))
+        .length,
+      runId: started.runId,
+      actionsUrl: started.actionsUrl,
+    };
+  }
+
+  /** One comment per pull request: posting again edits it. */
+  async comment(projectId: string, id: string) {
+    const pr = await this.prs.require(projectId, id);
+    const detail = await this.prs.get(projectId, id);
+    const analysis = await this.repo.latestAnalysis(id);
+    if (!detail.analysis || !analysis) throw PrErrors.notAnalyzed();
+    const a = detail.analysis;
+    const access = await this.prs.access(projectId);
+
+    const smart = minutes(a.smartDurationMs);
+    const full = minutes(a.fullDurationMs);
+    const likely = a.tests.filter((t) => t.kind === 'direct');
+    const gaps = a.files.filter((f) => !f.covered).slice(0, 5);
+    const body = [
+      '### Veriqa impact analysis',
+      `**Risk: ${BADGE[a.riskLevel]} (${a.riskScore}/100)**`,
+      a.summary ? `\n${quiet(a.summary)}` : '',
+      ...(a.changes.length
+        ? [
+            '\n**What changed**',
+            ...a.changes.map((c) => {
+              const tests = c.covered
+                .map((x) => `\`${quiet(x.code)}\``)
+                .join(', ');
+              return `- ${quiet(c.title)} — ${tests ? `checked by ${tests}` : '**no test yet**'}`;
+            }),
+          ]
+        : []),
+      '\n**Why**',
+      ...a.factors
+        .filter((f) => f.weight > 0)
+        .map((f) => `- ${quiet(f.label)} (+${f.weight})`),
+      `\n**Run ${a.selectedTests} of ${a.totalTests} tests**${smart && full ? ` — about ${smart} instead of ${full}` : ''}`,
+      ...a.tests
+        .filter((t) => t.kind === 'direct')
+        .slice(0, 15)
+        .map(
+          (t) =>
+            `- \`${quiet(t.code)}\` ${quiet(t.title)} — ${quiet(t.reason)}`,
+        ),
+      likely.length > 15 ? `- … and ${likely.length - 15} more` : '',
+      a.tests.length > likely.length
+        ? `\n${a.tests.length - likely.length} more tests are in the same modules but the change does not mention them.`
+        : '',
+      a.proposed.filter((p) => p.status !== 'rejected').length
+        ? `\n**${a.proposed.filter((p) => p.status !== 'rejected').length} new tests proposed for what no test covers**`
+        : '',
+      ...a.proposed
+        .filter((p) => p.status !== 'rejected')
+        .slice(0, 8)
+        .map(
+          (p) =>
+            `- ${quiet(p.title)}${p.status === 'accepted' ? ' ✅ added' : ''}`,
+        ),
+      gaps.length && !a.changes.length ? '\n**No matching test for**' : '',
+      ...(a.changes.length ? [] : gaps.map((f) => `- \`${f.path}\``)),
+      '\n<sub>Matched by names, not by code coverage — a hint, not a guarantee.</sub>',
+    ]
+      .filter((l) => l !== '')
+      .join('\n');
+
+    const existing = analysis.botCommentId;
+    const posted = await this.prs.onGithub(async () => {
+      if (existing) {
+        await this.github.updateComment(access, existing, body);
+        return existing;
+      }
+      return this.github.addComment(access, pr.number, body);
+    });
+    if (posted !== existing)
+      await this.repo.updateAnalysis(analysis.id, { botCommentId: posted });
+    return this.prs.get(projectId, id);
+  }
+}

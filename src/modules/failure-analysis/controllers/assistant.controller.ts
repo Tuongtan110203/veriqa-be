@@ -1,0 +1,73 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { WorkspaceRoleGuard } from '../../workspaces/guards/workspace-role.guard';
+import {
+  CurrentMembership,
+  type Membership,
+  RequireRole,
+} from '../../workspaces/roles';
+import { AssistantChatDto } from '../dto/failure-analysis.dto';
+import { FailureAnalysisErrors } from '../failure-analysis.errors';
+import { AssistantService } from '../services/assistant.service';
+
+const conversationIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => FailureAnalysisErrors.conversationNotFound(),
+});
+
+@ApiTags('assistant')
+@ApiCookieAuth()
+@ApiParam({ name: 'workspaceId', format: 'uuid' })
+@ApiResponse({
+  status: 404,
+  description: 'WORKSPACE_NOT_FOUND (also when not a member)',
+})
+@UseGuards(WorkspaceRoleGuard)
+@Controller('workspaces/:workspaceId/assistant')
+export class AssistantController {
+  constructor(private readonly assistant: AssistantService) {}
+
+  @Get('conversations')
+  @RequireRole('viewer')
+  @ApiOperation({ summary: 'List AI assistant conversations (viewer+)' })
+  listConversations(@CurrentMembership() m: Membership) {
+    return this.assistant.listConversations(m);
+  }
+
+  @Get('conversations/:conversationId')
+  @RequireRole('viewer')
+  @ApiParam({ name: 'conversationId', format: 'uuid' })
+  @ApiOperation({ summary: 'Get an AI assistant conversation (viewer+)' })
+  @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
+  getConversation(
+    @CurrentMembership() m: Membership,
+    @Param('conversationId', conversationIdPipe) conversationId: string,
+  ) {
+    return this.assistant.getConversation(m, conversationId);
+  }
+
+  @Post('chat')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('viewer')
+  @ApiOperation({
+    summary: 'Send a message to the workspace AI assistant (viewer+)',
+  })
+  chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {
+    return this.assistant.chat(m, dto);
+  }
+}

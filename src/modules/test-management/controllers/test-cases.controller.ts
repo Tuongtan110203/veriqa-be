@@ -28,9 +28,11 @@ import {
 import {
   BulkUpdateDto,
   CaseIdsDto,
+  CreateTagDto,
   CreateTestCaseDto,
   ImportTestCasesDto,
   ListTestCasesQuery,
+  UpdateTagDto,
   UpdateTestCaseDto,
 } from '../dto/test-cases.dto';
 import { TestCasesService } from '../services/test-cases.service';
@@ -39,6 +41,10 @@ import { TestManagementErrors } from '../test-management.errors';
 /** A case id that isn't a UUID can't exist → same 404 as an unknown one. */
 const caseIdPipe = new ParseUUIDPipe({
   exceptionFactory: () => TestManagementErrors.caseNotFound(),
+});
+
+const tagIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => TestManagementErrors.tagNotFound(),
 });
 
 @ApiTags('test-cases')
@@ -211,5 +217,36 @@ export class TestCasesController {
   })
   tags(@Param('projectId') projectId: string) {
     return this.cases.tagList(projectId);
+  }
+
+  @Post('tags')
+  @RequireRole('member')
+  @ApiOperation({ summary: 'Create a project tag (member+)' })
+  createTag(@Param('projectId') projectId: string, @Body() dto: CreateTagDto) {
+    return this.cases.createTag(projectId, dto);
+  }
+
+  @Patch('tags/:tagId')
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Update or enable/disable a project tag (member+)',
+  })
+  updateTag(
+    @Param('projectId') projectId: string,
+    @Param('tagId', tagIdPipe) tagId: string,
+    @Body() dto: UpdateTagDto,
+  ) {
+    return this.cases.updateTag(projectId, tagId, dto);
+  }
+
+  @Delete('tags/:tagId')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a project tag (member+)' })
+  async deleteTag(
+    @Param('projectId') projectId: string,
+    @Param('tagId', tagIdPipe) tagId: string,
+  ) {
+    await this.cases.deleteTag(projectId, tagId);
   }
 }

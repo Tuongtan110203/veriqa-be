@@ -1,0 +1,617 @@
+import { Injectable } from '@nestjs/common';
+import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  type Database,
+  type Executor,
+  InjectDb,
+} from '../../../db/database.module';
+import {
+  failureClusters,
+  failureOccurrences,
+  testResults,
+  testRuns,
+  users,
+  workspaceMembers,
+} from '../../../db/schema';
+import type { FailureClass, FailureStatus } from '../dto/failure-analysis.dto';
+
+export interface EvidenceItem {
+  label: string;
+  detail: string;
+  source: string;
+}
+
+export interface HypothesisItem {
+  title: string;
+  detail: string;
+  confidence: number;
+}
+
+export interface FixItem {
+  title: string;
+  detail: string;
+  code?: string;
+  target: string;
+}
+
+@Injectable()
+export class FailureClustersRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  async runExists(
+    projectId: string,
+    runId: string,
+    db: Executor = this.db,
+  ): Promise<boolean> {
+    const [row] = await db
+      .select({ id: testRuns.id })
+      .from(testRuns)
+      .where(and(eq(testRuns.id, runId), eq(testRuns.projectId, projectId)))
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async isWorkspaceMember(
+    workspaceId: string,
+    userId: string,
+    db: Executor = this.db,
+  ): Promise<boolean> {
+    const [row] = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+        ),
+      )
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async listFailedResultsForRun(
+    projectId: string,
+    runId: string,
+    db: Executor = this.db,
+  ) {
+    return db
+      .select({
+        id: testResults.id,
+        testCaseId: testResults.testCaseId,
+        title: testResults.title,
+        caseCode: testResults.caseCode,
+        errorMessage: testResults.errorMessage,
+        stackTrace: testResults.stackTrace,
+        stdout: testResults.stdout,
+        status: testResults.status,
+      })
+      .from(testResults)
+      .where(
+        and(
+          eq(testResults.projectId, projectId),
+          eq(testResults.runId, runId),
+          inArray(testResults.status, ['failed', 'blocked']),
+        ),
+      );
+  }
+
+  async findIdByNumber(
+    projectId: string,
+    number: number,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select({ id: failureClusters.id })
+      .from(failureClusters)
+      .where(
+        and(
+          eq(failureClusters.projectId, projectId),
+          eq(failureClusters.number, number),
+        ),
+      )
+      .limit(1);
+    return row?.id;
+  }
+
+  async findByFingerprint(
+    projectId: string,
+    fingerprint: string,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select()
+      .from(failureClusters)
+      .where(
+        and(
+          eq(failureClusters.projectId, projectId),
+          eq(failureClusters.fingerprint, fingerprint),
+        ),
+      )
+      .limit(1);
+    return row;
+  }
+
+  async upsertCluster(
+    input: {
+      projectId: string;
+      fingerprint: string;
+      title: string;
+      errorMessage: string;
+      stackTrace: string | null;
+      resultIds: string[];
+    },
+    db: Executor = this.db,
+  ) {
+    let cluster = await this.findByFingerprint(
+      input.projectId,
+      input.fingerprint,
+      db,
+    );
+    if (!cluster) {
+      const [created] = await db
+        .insert(failureClusters)
+        .values({
+          projectId: input.projectId,
+          number: sql`next_project_number(${input.projectId}::uuid, 'failure_cluster')`,
+          fingerprint: input.fingerprint,
+          title: input.title,
+          errorMessage: input.errorMessage,
+          stackTrace: input.stackTrace,
+          occurrences: 0,
+        })
+        .returning();
+      cluster = created;
+    }
+
+    if (input.resultIds.length > 0) {
+      const inserted = await db
+        .insert(failureOccurrences)
+        .values(
+          input.resultIds.map((resultId) => ({
+            clusterId: cluster.id,
+            resultId,
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({ resultId: failureOccurrences.resultId });
+
+      if (inserted.length > 0) {
+        const [updated] = await db
+          .update(failureClusters)
+          .set({
+            occurrences: sql`${failureClusters.occurrences} + ${inserted.length}`,
+            lastSeenAt: sql`now()`,
+          })
+          .where(eq(failureClusters.id, cluster.id))
+          .returning();
+        cluster = updated;
+      }
+    }
+
+    return cluster;
+  }
+
+  async list(
+    projectId: string,
+    filters: {
+      q?: string;
+      classification?: FailureClass;
+      status?: FailureStatus;
+    },
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const conds: (SQL | undefined)[] = [
+      eq(failureClusters.projectId, projectId),
+    ];
+    if (filters.classification)
+      conds.push(eq(failureClusters.classification, filters.classification));
+    if (filters.status) conds.push(eq(failureClusters.status, filters.status));
+    if (filters.q) {
+      const like = `%${filters.q}%`;
+      conds.push(
+        or(
+          ilike(failureClusters.title, like),
+          ilike(failureClusters.errorMessage, like),
+          sql`'FA-' || ${failureClusters.number}::text ilike ${like}`,
+        ),
+      );
+    }
+    const where = and(...conds);
+
+    const [rows, [{ total }]] = await Promise.all([
+      db
+        .select({
+          id: failureClusters.id,
+          projectId: failureClusters.projectId,
+          number: failureClusters.number,
+          title: failureClusters.title,
+          errorMessage: failureClusters.errorMessage,
+          stackTrace: failureClusters.stackTrace,
+          classification: failureClusters.classification,
+          classifiedBy: failureClusters.classifiedBy,
+          confidence: failureClusters.confidence,
+          status: failureClusters.status,
+          evidence: failureClusters.evidence,
+          hypotheses: failureClusters.hypotheses,
+          investigationSteps: failureClusters.investigationSteps,
+          fixes: failureClusters.fixes,
+          aiJobId: failureClusters.aiJobId,
+          occurrences: failureClusters.occurrences,
+          firstSeenAt: failureClusters.firstSeenAt,
+          lastSeenAt: failureClusters.lastSeenAt,
+          assigneeId: failureClusters.assigneeId,
+          assigneeName: users.name,
+          assigneeEmail: users.email,
+          resolvedBy: failureClusters.resolvedBy,
+          resolvedAt: failureClusters.resolvedAt,
+          updatedAt: failureClusters.updatedAt,
+        })
+        .from(failureClusters)
+        .leftJoin(users, eq(failureClusters.assigneeId, users.id))
+        .where(where)
+        .orderBy(desc(failureClusters.lastSeenAt), desc(failureClusters.number))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(failureClusters)
+        .where(where),
+    ]);
+
+    const clusterIds = rows.map((r) => r.id);
+    const metaByCluster = await this.occurrenceSummary(clusterIds, db);
+
+    const items = rows.map((r) => {
+      const meta = metaByCluster.get(r.id);
+      return {
+        ...this.formatCluster(r),
+        affectedTests: meta?.affectedTests ?? 0,
+        testCaseId: meta?.testCaseId ?? null,
+        caseCode: meta?.caseCode ?? null,
+        testTitle: meta?.testTitle ?? null,
+      };
+    });
+
+    return { items, total };
+  }
+
+  async findById(projectId: string, clusterId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        id: failureClusters.id,
+        projectId: failureClusters.projectId,
+        number: failureClusters.number,
+        title: failureClusters.title,
+        errorMessage: failureClusters.errorMessage,
+        stackTrace: failureClusters.stackTrace,
+        classification: failureClusters.classification,
+        classifiedBy: failureClusters.classifiedBy,
+        confidence: failureClusters.confidence,
+        status: failureClusters.status,
+        evidence: failureClusters.evidence,
+        hypotheses: failureClusters.hypotheses,
+        investigationSteps: failureClusters.investigationSteps,
+        fixes: failureClusters.fixes,
+        aiJobId: failureClusters.aiJobId,
+        occurrences: failureClusters.occurrences,
+        firstSeenAt: failureClusters.firstSeenAt,
+        lastSeenAt: failureClusters.lastSeenAt,
+        assigneeId: failureClusters.assigneeId,
+        assigneeName: users.name,
+        assigneeEmail: users.email,
+        resolvedBy: failureClusters.resolvedBy,
+        resolvedAt: failureClusters.resolvedAt,
+        updatedAt: failureClusters.updatedAt,
+      })
+      .from(failureClusters)
+      .leftJoin(users, eq(failureClusters.assigneeId, users.id))
+      .where(
+        and(
+          eq(failureClusters.projectId, projectId),
+          eq(failureClusters.id, clusterId),
+        ),
+      )
+      .limit(1);
+
+    if (!row) return undefined;
+
+    const meta = (await this.occurrenceSummary([row.id], db)).get(row.id);
+    const relatedRuns = await this.relatedRunsForCluster(
+      projectId,
+      row.id,
+      meta?.testCaseId ?? null,
+      db,
+    );
+
+    return {
+      ...this.formatCluster(row),
+      affectedTests: meta?.affectedTests ?? 0,
+      testCaseId: meta?.testCaseId ?? null,
+      caseCode: meta?.caseCode ?? null,
+      testTitle: meta?.testTitle ?? null,
+      relatedRuns,
+    };
+  }
+
+  async updateAnalysis(
+    projectId: string,
+    clusterId: string,
+    patch: {
+      title?: string;
+      classification: FailureClass;
+      confidence: number;
+      evidence: EvidenceItem[];
+      hypotheses: HypothesisItem[];
+      investigationSteps: string[];
+      fixes: FixItem[];
+      aiJobId: string;
+    },
+    db: Executor = this.db,
+  ) {
+    await db
+      .update(failureClusters)
+      .set({
+        ...(patch.title ? { title: patch.title } : {}),
+        classification: patch.classification,
+        classifiedBy: 'ai',
+        confidence: patch.confidence,
+        evidence: patch.evidence,
+        hypotheses: patch.hypotheses,
+        investigationSteps: patch.investigationSteps,
+        fixes: patch.fixes,
+        aiJobId: patch.aiJobId,
+      })
+      .where(
+        and(
+          eq(failureClusters.projectId, projectId),
+          eq(failureClusters.id, clusterId),
+        ),
+      );
+  }
+
+  async updateCluster(
+    projectId: string,
+    clusterId: string,
+    userId: string,
+    patch: {
+      status?: FailureStatus;
+      classification?: FailureClass;
+      assigneeId?: string | null;
+    },
+    db: Executor = this.db,
+  ) {
+    const updates: Record<string, unknown> = {};
+    if (patch.status !== undefined) {
+      updates.status = patch.status;
+      if (patch.status === 'resolved') {
+        updates.resolvedBy = userId;
+        updates.resolvedAt = sql`now()`;
+      } else {
+        updates.resolvedBy = null;
+        updates.resolvedAt = null;
+      }
+    }
+    if (patch.classification !== undefined) {
+      updates.classification = patch.classification;
+      updates.classifiedBy = 'user';
+    }
+    if (patch.assigneeId !== undefined) {
+      updates.assigneeId = patch.assigneeId;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await db
+        .update(failureClusters)
+        .set(updates)
+        .where(
+          and(
+            eq(failureClusters.projectId, projectId),
+            eq(failureClusters.id, clusterId),
+          ),
+        );
+    }
+    return this.findById(projectId, clusterId, db);
+  }
+
+  async contextForAi(
+    projectId: string,
+    clusterId: string,
+    db: Executor = this.db,
+  ) {
+    const occRows = await db
+      .select({
+        resultId: testResults.id,
+        title: testResults.title,
+        caseCode: testResults.caseCode,
+        errorMessage: testResults.errorMessage,
+        stackTrace: testResults.stackTrace,
+        stdout: testResults.stdout,
+        runId: testRuns.id,
+        runNumber: testRuns.number,
+        environment: testRuns.environment,
+        branch: testRuns.branch,
+      })
+      .from(failureOccurrences)
+      .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
+      .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+      .where(
+        and(
+          eq(failureOccurrences.clusterId, clusterId),
+          eq(testResults.projectId, projectId),
+        ),
+      )
+      .orderBy(desc(testRuns.createdAt))
+      .limit(5);
+    return occRows;
+  }
+
+  private async occurrenceSummary(clusterIds: string[], db: Executor) {
+    const map = new Map<
+      string,
+      {
+        affectedTests: number;
+        testCaseId: string | null;
+        caseCode: string | null;
+        testTitle: string | null;
+      }
+    >();
+    if (clusterIds.length === 0) return map;
+
+    const rows = await db
+      .select({
+        clusterId: failureOccurrences.clusterId,
+        testCaseId: testResults.testCaseId,
+        caseCode: testResults.caseCode,
+        title: testResults.title,
+      })
+      .from(failureOccurrences)
+      .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
+      .where(inArray(failureOccurrences.clusterId, clusterIds));
+
+    const sets = new Map<string, Set<string>>();
+    for (const r of rows) {
+      let s = sets.get(r.clusterId);
+      if (!s) {
+        s = new Set<string>();
+        sets.set(r.clusterId, s);
+      }
+      s.add(r.testCaseId ?? r.title);
+      if (!map.has(r.clusterId)) {
+        map.set(r.clusterId, {
+          affectedTests: 1,
+          testCaseId: r.testCaseId,
+          caseCode: r.caseCode,
+          testTitle: r.title,
+        });
+      }
+    }
+    for (const [cid, s] of sets) {
+      const entry = map.get(cid);
+      if (entry) entry.affectedTests = s.size;
+    }
+    return map;
+  }
+
+  private async relatedRunsForCluster(
+    projectId: string,
+    clusterId: string,
+    primaryCaseId: string | null,
+    db: Executor,
+  ) {
+    // Runs where this cluster occurred + recent runs of the primary test case (to show pass→fail boundary).
+    const occRuns = await db
+      .select({
+        runId: testRuns.id,
+        number: testRuns.number,
+        name: testRuns.name,
+        status: testResults.status,
+        environment: testRuns.environment,
+        branch: testRuns.branch,
+        createdAt: testRuns.createdAt,
+      })
+      .from(failureOccurrences)
+      .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
+      .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+      .where(eq(failureOccurrences.clusterId, clusterId))
+      .orderBy(desc(testRuns.createdAt))
+      .limit(10);
+
+    const byRun = new Map(occRuns.map((r) => [r.runId, r]));
+
+    if (primaryCaseId) {
+      const caseRuns = await db
+        .select({
+          runId: testRuns.id,
+          number: testRuns.number,
+          name: testRuns.name,
+          status: testResults.status,
+          environment: testRuns.environment,
+          branch: testRuns.branch,
+          createdAt: testRuns.createdAt,
+        })
+        .from(testResults)
+        .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+        .where(
+          and(
+            eq(testResults.projectId, projectId),
+            eq(testResults.testCaseId, primaryCaseId),
+          ),
+        )
+        .orderBy(desc(testRuns.createdAt))
+        .limit(10);
+
+      for (const r of caseRuns) {
+        if (!byRun.has(r.runId)) byRun.set(r.runId, r);
+      }
+    }
+
+    return [...byRun.values()]
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .slice(0, 10)
+      .map((r) => ({
+        ...r,
+        code: `RUN-${r.number}`,
+      }));
+  }
+
+  private formatCluster(row: {
+    id: string;
+    projectId: string;
+    number: number;
+    title: string;
+    errorMessage: string;
+    stackTrace: string | null;
+    classification: FailureClass | null;
+    classifiedBy: 'ai' | 'user' | null;
+    confidence: number | null;
+    status: FailureStatus;
+    evidence: unknown;
+    hypotheses: unknown;
+    investigationSteps: unknown;
+    fixes: unknown;
+    aiJobId: string | null;
+    occurrences: number;
+    firstSeenAt: string;
+    lastSeenAt: string;
+    assigneeId: string | null;
+    assigneeName: string | null;
+    assigneeEmail: string | null;
+    resolvedBy: string | null;
+    resolvedAt: string | null;
+    updatedAt: string;
+  }) {
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      number: row.number,
+      code: `FA-${row.number}`,
+      title: row.title,
+      errorMessage: row.errorMessage,
+      stackTrace: row.stackTrace ?? '',
+      classification: row.classification,
+      classifiedBy: row.classifiedBy,
+      confidence:
+        row.confidence !== null ? Math.round(row.confidence * 100) : null,
+      status: row.status,
+      evidence: (row.evidence ?? []) as EvidenceItem[],
+      hypotheses: (row.hypotheses ?? []) as HypothesisItem[],
+      investigationSteps: (row.investigationSteps ?? []) as string[],
+      fixes: (row.fixes ?? []) as FixItem[],
+      aiJobId: row.aiJobId,
+      occurrences: row.occurrences,
+      firstSeenAt: row.firstSeenAt,
+      lastSeenAt: row.lastSeenAt,
+      assignee: row.assigneeId
+        ? {
+            id: row.assigneeId,
+            name: row.assigneeName ?? '',
+            email: row.assigneeEmail ?? '',
+          }
+        : null,
+      resolvedBy: row.resolvedBy,
+      resolvedAt: row.resolvedAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+}

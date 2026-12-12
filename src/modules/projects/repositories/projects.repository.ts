@@ -52,6 +52,9 @@ export class ProjectsRepository {
       appUrl: p.appUrl,
       stack: p.stack,
       color: p.color,
+      avatarUrl: sql<
+        string | null
+      >`case when ${p.avatarKey} is not null then '/projects/' || ${p.id} || '/avatar?v=' || extract(epoch from ${p.updatedAt})::bigint::text else null end`,
       owner: { id: users.id, name: users.name, color: users.color },
       starred: sql<boolean>`exists (select 1 from ${projectStars} s where s.project_id = ${p.id} and s.user_id = ${userId})`,
       testCaseCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null)`,
@@ -177,5 +180,32 @@ export class ProjectsRepository {
           eq(projectStars.userId, userId),
         ),
       );
+  }
+
+  async findAvatar(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        avatarKey: p.avatarKey,
+        avatarType: p.avatarType,
+      })
+      .from(p)
+      .where(eq(p.id, projectId));
+    return row ?? null;
+  }
+
+  async setAvatar(
+    projectId: string,
+    avatarKey: string | null,
+    avatarType: string | null,
+    db: Executor = this.db,
+  ) {
+    await db
+      .update(p)
+      .set({
+        avatarKey,
+        avatarType,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(p.id, projectId));
   }
 }

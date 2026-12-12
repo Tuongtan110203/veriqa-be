@@ -31,7 +31,27 @@ export async function callAnthropic(req: LlmRequest): Promise<LlmResult> {
         format: { type: 'json_schema', schema: req.schema },
       },
       system: req.system,
-      messages: [{ role: 'user', content: req.user }],
+      messages: [
+        {
+          role: 'user',
+          content: req.images?.length
+            ? [
+                ...req.images.flatMap((i) => [
+                  { type: 'text' as const, text: i.label },
+                  {
+                    type: 'image' as const,
+                    source: {
+                      type: 'base64' as const,
+                      media_type: 'image/png' as const,
+                      data: i.data,
+                    },
+                  },
+                ]),
+                { type: 'text' as const, text: req.user },
+              ]
+            : req.user,
+        },
+      ],
       // On a policy decline the API re-runs the request on a suitable model inside the same call.
       ...(hasServerFallback(req.model)
         ? {

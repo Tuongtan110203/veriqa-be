@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { WithMeta } from '../../../common/http/api-response';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
 import type { Membership } from '../../workspaces/roles';
 import type {
@@ -52,16 +53,23 @@ export class ResultsService {
     q: ListResultsQuery,
   ) {
     await this.runService.get(projectId, runId);
-    return this.results.list(runId, {
-      status: q.status,
-      assigneeId:
-        q.assignee === 'me'
-          ? m.userId
-          : q.assignee === 'none'
-            ? null
-            : q.assignee,
-      q: q.q,
-    });
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 100;
+    const { items, total } = await this.results.list(
+      runId,
+      {
+        status: q.status,
+        assigneeId:
+          q.assignee === 'me'
+            ? m.userId
+            : q.assignee === 'none'
+              ? null
+              : q.assignee,
+        q: q.q,
+      },
+      { page, pageSize },
+    );
+    return new WithMeta(items, { page, pageSize, total });
   }
 
   /** One test of the run: case snapshot, steps, evidence and discussion. */

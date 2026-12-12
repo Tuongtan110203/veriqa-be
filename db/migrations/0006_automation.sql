@@ -1,24 +1,14 @@
--- Phase 6 — Repositories, Playwright scripts, pull requests opened by Veriqa
+-- Phase 6 — Playwright scripts and the pull requests Veriqa opens for them
 -- Screens: Automation
+-- The repository and its token come from the project's GitHub CI connection (project_ci_connections).
 
 CREATE TYPE script_status AS ENUM ('ai_generated', 'draft', 'in_review', 'approved');
 CREATE TYPE pr_state      AS ENUM ('open', 'closed', 'merged');
 
-CREATE TABLE repositories (
-  id             uuid PRIMARY KEY DEFAULT uuidv7(),
-  project_id     uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  integration_id uuid REFERENCES integrations(id) ON DELETE SET NULL,
-  provider       integration_provider NOT NULL CHECK (provider IN ('github', 'gitlab')),
-  full_name      text NOT NULL,                 -- 'aurora/vinapay-web'
-  default_branch text NOT NULL DEFAULT 'main',
-  tests_path     text NOT NULL DEFAULT 'tests',
-  created_at     timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (project_id, provider, full_name)
-);
-
 CREATE TABLE pull_requests (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
-  repository_id    uuid NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+  project_id       uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  repo             text NOT NULL,                 -- 'aurora/vinapay-web'
   number           integer NOT NULL,
   title            text NOT NULL,
   branch           text NOT NULL,
@@ -32,16 +22,16 @@ CREATE TABLE pull_requests (
   opened_by_veriqa boolean NOT NULL DEFAULT false,  -- PRs Veriqa opened (new scripts, heals)
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (repository_id, number)
+  UNIQUE (project_id, repo, number)
 );
 
 CREATE TABLE scripts (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
   project_id      uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  repository_id   uuid REFERENCES repositories(id) ON DELETE SET NULL,
   path            text NOT NULL,                -- 'tests/payments/qr-pay.spec.ts'
   status          script_status NOT NULL DEFAULT 'draft',
   content         text NOT NULL,
+  notes           text[] NOT NULL DEFAULT '{}', -- what the AI assumed and a person has to check
   line_count      integer GENERATED ALWAYS AS (array_length(string_to_array(content, E'\n'), 1)) STORED,
   last_result     test_result NOT NULL DEFAULT 'not_run',
   author_id       uuid REFERENCES users(id) ON DELETE SET NULL,

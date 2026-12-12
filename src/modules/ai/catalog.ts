@@ -48,6 +48,8 @@ export const STATIC_MODELS: CatalogModel[] = [
   m('openai', 'gpt-6.2-astra', 'GPT-6.2 Astra', 8, 40, 'best'),
   m('openai', 'gpt-6.2-sol', 'GPT-6.2 Sol', 2, 10, 'balanced'),
   m('gemini', 'gemini-4-argon', 'Gemini 4 Argon', 4, 20, 'best'),
+  m('gemini', 'gemini-3.8-flash', 'Gemini 3.8 Flash', 0.75, 3.75, 'balanced'),
+  m('gemini', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', 0.5, 3, 'fast'),
   m(
     'gemini',
     'gemini-3-flash-preview',
@@ -57,6 +59,13 @@ export const STATIC_MODELS: CatalogModel[] = [
     'fast',
   ),
 ];
+
+/** Ordered Gemini free-tier models to fall back across when one hits its daily quota. */
+export const GEMINI_QUOTA_FALLBACKS = [
+  'gemini-3-flash-preview',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+] as const;
 
 export const DEFAULT_MODEL = 'anthropic:claude-opus-5-5';
 export const DEFAULT_LIGHT_MODEL = 'anthropic:claude-haiku-5-5';
