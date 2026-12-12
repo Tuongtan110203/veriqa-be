@@ -1,0 +1,122 @@
+import { INestApplication } from '@nestjs/common';
+import { App } from 'supertest/types';
+import { createTestApp, ErrorBody } from './test-app';
+
+describe('Analytics Overview (e2e)', () => {
+  let app: INestApplication<App>;
+  let http: ReturnType<Awaited<ReturnType<typeof createTestApp>>['http']>;
+  let reset: () => Promise<void>;
+  let signUp: Awaited<ReturnType<typeof createTestApp>>['signUp'];
+
+  beforeAll(async () => {
+    const ctx = await createTestApp();
+    app = ctx.app;
+    http = ctx.http();
+    reset = ctx.reset;
+    signUp = ctx.signUp;
+  });
+
+  beforeEach(async () => {
+    await reset();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('computes real workspace overview metrics, live runs, and project breakdown', async () => {
+    const owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
+    const projRes = await http
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'PAY', name: 'Payments', defaultEnvironment: 'staging' })
+      .expect(201);
+    const projectId = projRes.body.data.id as string;
+
+    await http
+      .post(`/projects/${projectId}/test-cases`)
+      .set('Cookie', owner.cookie)
+      .send({ title: 'Case 1', automated: true })
+      .expect(201);
+    await http
+      .post(`/projects/${projectId}/test-cases`)
+      .set('Cookie', owner.cookie)
+      .send({ title: 'Case 2', automated: false })
+      .expect(201);
+
+    const tokRes = await http
+      .post(`/workspaces/${owner.workspaceId}/api-tokens`)
+      .set('Cookie', owner.cookie)
+      .send({ name: 'CI' })
+      .expect(201);
+    const bearer = `Bearer ${tokRes.body.data.token as string}`;
+
+    const runRes = await http
+      .post(`/ingest/projects/${projectId}/runs`)
+      .set('Authorization', bearer)
+      .send({ name: 'Nightly' })
+      .expect(201);
+    const runId = runRes.body.data.id as string;
+
+    await http
+      .post(`/ingest/projects/${projectId}/runs/${runId}/results`)
+      .set('Authorization', bearer)
+      .send({
+        results: [
+          { title: 'A', status: 'passed', durationMs: 100 },
+          { title: 'B', status: 'passed', durationMs: 200 },
+          { title: 'C', status: 'failed', durationMs: 300 },
+        ],
+      })
+      .expect(201);
+
+    // While running, liveRuns should include it
+    const liveOverview = await http
+      .get(`/workspaces/${owner.workspaceId}/analytics/overview?days=7`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+
+    expect(liveOverview.body.data.summary.totalCases).toBe(2);
+    expect(liveOverview.body.data.summary.automatedCases).toBe(1);
+    expect(liveOverview.body.data.summary.automationRate).toBe(50);
+    expect(liveOverview.body.data.summary.activeRuns).toBe(1);
+    expect(liveOverview.body.data.liveRuns).toHaveLength(1);
+    expect(liveOverview.body.data.projects).toHaveLength(1);
+    expect(liveOverview.body.data.trends.length).toBeGreaterThanOrEqual(1);
+
+    // Finish run -> liveRuns becomes empty
+    await http
+      .patch(`/ingest/projects/${projectId}/runs/${runId}/finish`)
+      .set('Authorization', bearer)
+      .send({ durationMs: 600 })
+      .expect(200);
+
+    const afterOverview = await http
+      .get(
+        `/workspaces/${owner.workspaceId}/analytics/overview?projectId=${projectId}&days=30`,
+      )
+      .set('Cookie', owner.cookie)
+      .expect(200);
+
+    expect(afterOverview.body.data.liveRuns).toHaveLength(0);
+    expect(afterOverview.body.data.summary.failedRuns).toBe(1);
+    expect(afterOverview.body.data.summary.passRate).toBe(66.7);
+    expect(afterOverview.body.data.distribution.passed).toBe(2);
+    expect(afterOverview.body.data.distribution.failed).toBe(1);
+
+    // Cross-workspace projectId -> 404
+    const outsider = await signUp('Outsider', 'outsider@veriqa.test', 'Other');
+    const otherProj = await http
+      .post(`/workspaces/${outsider.workspaceId}/projects`)
+      .set('Cookie', outsider.cookie)
+      .send({ key: 'OTH', name: 'Other', defaultEnvironment: 'development' })
+      .expect(201);
+    const bad = await http
+      .get(
+        `/workspaces/${owner.workspaceId}/analytics/overview?projectId=${otherProj.body.data.id}`,
+      )
+      .set('Cookie', owner.cookie)
+      .expect(404);
+    expect((bad.body as ErrorBody).error.code).toBe('PROJECT_NOT_FOUND');
+  });
+});

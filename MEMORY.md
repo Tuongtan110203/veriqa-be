@@ -5,6 +5,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Current state (2026-12-12)
 
+- **Small leftovers, 2026-12-13** (branch `feature/remaining`): invented landing metrics and testimonials removed;
+  `lib/mock-data.ts`, brand-demo and mock visual page deleted; `/health` signs in to the mail server (cached 5 min,
+  email `down` if it cannot); viewers can no longer chat with the assistant or rate answers (member+); remaining FE
+  strings translated (`t()` now wraps templates as `t("{0} …", {0: …})` — never compare against a translated label
+  without `t()`); `test/` is now tracked in git (the user asked, reversing the earlier "do not push").
 - **Four pretend buttons made real, 2026-12-12** (`0011b`, dev + test; branch `feature/remaining`): assistant
   helpful/not helpful stored (`assistant_messages.feedback`, no screen reads it yet), failure-analysis "Yes" records the
   class as confirmed by a person, investigation ticks are saved (cleared on re-analyze), and Documentation has 6 real
@@ -156,7 +161,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`, `0010`
-  (nothing pending). `test/` is git-ignored (kept on disk only).
+  (nothing pending). `test/` is tracked since 2026-12-13.
 - e2e: 170 tests across 28 suites (account added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
   requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;

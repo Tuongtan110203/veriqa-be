@@ -17,11 +17,14 @@ export type HealthReport = {
 
 const DB_TIMEOUT_MS = 3000;
 const DB_SLOW_MS = 500;
+/** Signing in to the mail server is remembered this long: /health is public and may be asked often. */
+const MAIL_CHECK_MS = 5 * 60_000;
 
 /** System status for the public /status page and uptime monitors. Reveals no hosts, keys or config. */
 @Injectable()
 export class HealthService {
   private readonly logger = new Logger('Health');
+  private mail: { at: number; reachable: Promise<boolean> } | null = null;
 
   constructor(
     private readonly repo: HealthRepository,
@@ -30,20 +33,29 @@ export class HealthService {
 
   async report(): Promise<HealthReport> {
     const database = await this.database();
-    const email: HealthReport['checks']['email'] = this.mailer.delivers
-      ? { status: 'operational', delivery: 'smtp' }
-      : { status: 'degraded', delivery: 'log' };
-    const all = [database.status, email.status];
+    const email = await this.email();
     return {
-      status: all.includes('down')
-        ? 'down'
-        : all.includes('degraded')
-          ? 'degraded'
-          : 'operational',
+      // without mail people can still sign in and work: only the database takes the system down
+      status:
+        database.status === 'down'
+          ? 'down'
+          : [database.status, email.status].some((s) => s !== 'operational')
+            ? 'degraded'
+            : 'operational',
       checkedAt: new Date().toISOString(),
       uptimeS: Math.round(process.uptime()),
       version: process.env.npm_package_version ?? 'dev',
       checks: { api: { status: 'operational' }, database, email },
+    };
+  }
+
+  private async email(): Promise<HealthReport['checks']['email']> {
+    if (!this.mailer.delivers) return { status: 'degraded', delivery: 'log' };
+    if (!this.mail || Date.now() - this.mail.at > MAIL_CHECK_MS)
+      this.mail = { at: Date.now(), reachable: this.mailer.reachable() };
+    return {
+      status: (await this.mail.reachable) ? 'operational' : 'down',
+      delivery: 'smtp',
     };
   }
 

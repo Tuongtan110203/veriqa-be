@@ -16,6 +16,10 @@ export abstract class Mailer {
   /** True when messages reach real inboxes (SMTP); false when they are only logged/captured. */
   readonly delivers: boolean = false;
   abstract send(message: MailMessage): Promise<void>;
+  /** Can the mail server be reached and signed in to right now? Sends nothing. */
+  reachable(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
 }
 
 /** Dev adapter: no email provider in phase 0, so messages (codes, links) go to the server log. */

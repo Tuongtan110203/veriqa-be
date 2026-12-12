@@ -1,6 +1,6 @@
 # Veriqa — Backend
 
-API cho Veriqa. Frontend (Next.js) nằm riêng ở `D:\Veriqa-FE`.
+API cho Veriqa. Frontend (Next.js) nằm riêng ở `D:\Veriqa\Veriqa-FE`. Việc còn lại: `HANDOVER.md`; triển khai: `DEPLOY.md`.
 
 **Stack:** NestJS 11 · PostgreSQL 18+ · Drizzle ORM (database-first) · TypeScript · Swagger
 
@@ -9,7 +9,7 @@ API cho Veriqa. Frontend (Next.js) nằm riêng ở `D:\Veriqa-FE`.
 ```powershell
 npm install
 Copy-Item .env.example .env      # điền mật khẩu Postgres + AUTH_SECRET
-npm run db:migrate -- --phase 0  # tạo bảng của phase đang làm
+npm run db:migrate -- --phase 9999  # tạo mọi bảng
 npm run db:seed                  # (tuỳ chọn) nạp dữ liệu mẫu giống prototype FE
 npm run start:dev                # API http://localhost:4000 · Swagger http://localhost:4000/swagger
 ```
@@ -22,17 +22,19 @@ npm run start:dev                # API http://localhost:4000 · Swagger http://l
 ## Test
 
 ```powershell
-npm run test:e2e   # 52 test: auth, profile (kể cả avatar), workspaces/members/invitations (kể cả đăng ký từ lời mời), projects, test management (phase 1)
+npm run test:e2e   # toàn bộ e2e: mỗi module một file trong test/, có test quét quyền của mọi route
 ```
 
 Test chạy trên **DB riêng `veriqa_test`** (`.env.test`), xoá dữ liệu trước mỗi test, không đụng DB dev. Lần đầu tạo DB test:
 
 ```powershell
 psql -U postgres -c "CREATE DATABASE veriqa_test"
-$env:DATABASE_URL="postgres://postgres:<pass>@localhost:5432/veriqa_test"; npm run db:migrate -- --phase 1
+$env:DATABASE_URL="postgres://postgres:<pass>@localhost:5432/veriqa_test"; npm run db:migrate -- --phase 9999
 ```
 
-## API Phase 0
+## Quy ước chung và API Phase 0
+
+Danh sách đầy đủ, luôn đúng với code: Swagger `/swagger`.
 
 Mọi route cần đăng nhập (cookie) trừ những route ghi **public**. Mọi response đều theo một chuẩn:
 
@@ -157,7 +159,7 @@ e2e thay `LlmClient` bằng `ScriptedLlm` nên không gọi mạng. Job đang ch
 
 ### Health
 `GET /health` (public, luôn trả 200 — đọc `status`): `operational | degraded | down` tổng và từng phần `api`, `database`
-(`latencyMs`), `email` (`delivery: smtp | log`). Không lộ host, key hay config. FE trang `/status` gọi mỗi 30 giây.
+(`latencyMs`), `email` (`delivery: smtp | log`; có SMTP thì đăng nhập thử máy chủ, không gửi thư, nhớ kết quả 5 phút — `down` nếu không được). Không lộ host, key hay config. FE trang `/status` gọi mỗi 30 giây.
 
 ### Bảo mật
 - Mật khẩu hash bằng scrypt.
@@ -196,6 +198,22 @@ claude mcp add --transport http veriqa http://localhost:4000/mcp --header "Autho
 | POST | `/workspaces/:workspaceId/slack/test` | admin | gửi tin thử |
 
 Run kết thúc với trạng thái `failed` (thủ công hoặc CI) sẽ báo vào Slack. Slack lỗi không làm hỏng run.
+
+## Các API còn lại
+
+| Nhóm | Đường dẫn | Ghi chú |
+|---|---|---|
+| Test run, kết quả, báo cáo | `/projects/:id/runs` | chạy tay và từ CI; file bằng chứng lưu R2 hoặc thư mục local |
+| Nhận kết quả CI | `/ingest/projects/:id/runs` | API token, dùng bởi `@veriqa-digiex/playwright-reporter` |
+| Kết nối CI / GitHub / Notion | `/projects/:id/ci-connection`, `/workspaces/:id/github`, `/notion` | cấu hình cần admin |
+| Phân tích lỗi, flaky, trợ lý AI | `/projects/:id/failures`, `/flaky-tests`, `/workspaces/:id/assistant` | hỏi trợ lý cần member (tốn ngân sách AI) |
+| Automation scripts | `/projects/:id/scripts` | sinh script, mở pull request |
+| PR impact | `/projects/:id/pull-requests`, `POST /webhooks/github/:projectId` | webhook xác thực bằng chữ ký HMAC |
+| Self-healing | `/projects/:id/healing` | |
+| Visual regression | `/projects/:id/visual` | có lịch kiểm tra website |
+| AI Explorer | `/projects/:id/explorer` | |
+| Thông báo | `/workspaces/:id/inbox` | chuông, số ở menu, tuỳ chọn nhận trong app / email |
+| Dữ liệu cá nhân | `GET /me/export`, `DELETE /me` | |
 
 ## Kiến trúc
 

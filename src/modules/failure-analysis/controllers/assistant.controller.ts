@@ -67,18 +67,19 @@ export class AssistantController {
 
   @Post('chat')
   @HttpCode(HttpStatus.OK)
-  @RequireRole('viewer')
+  @RequireRole('member')
   @ApiOperation({
-    summary: 'Send a message to the workspace AI assistant (viewer+)',
+    summary:
+      'Send a message to the workspace AI assistant (member+: it spends AI budget)',
   })
   chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {
     return this.assistant.chat(m, dto);
   }
 
   @Put('messages/:messageId/feedback')
-  @RequireRole('viewer')
+  @RequireRole('member')
   @ApiParam({ name: 'messageId', format: 'uuid' })
-  @ApiOperation({ summary: 'Was this answer helpful (viewer+, own only)' })
+  @ApiOperation({ summary: 'Was this answer helpful (member+, own only)' })
   @ApiResponse({ status: 404, description: 'ASSISTANT_MESSAGE_NOT_FOUND' })
   feedback(
     @CurrentMembership() m: Membership,

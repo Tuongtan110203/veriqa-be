@@ -29,6 +29,8 @@ export function smtpConfigFromEnv(): SmtpConfig | null {
   };
 }
 
+const VERIFY_MS = 5_000;
+
 /** Real delivery over SMTP (Gmail, Mailtrap, SES SMTP, Resend SMTP, …). */
 @Injectable()
 export class SmtpMailer extends Mailer {
@@ -37,6 +39,25 @@ export class SmtpMailer extends Mailer {
 
   constructor(private readonly cfg: SmtpConfig) {
     super();
+  }
+
+  override async reachable(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const transport = await this.transport();
+      await Promise.race([
+        transport.verify(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), VERIFY_MS);
+        }),
+      ]);
+      return true;
+    } catch (e) {
+      this.logger.warn(`Mail server not reachable: ${(e as Error).message}`);
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

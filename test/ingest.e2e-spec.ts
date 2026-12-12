@@ -1,0 +1,261 @@
+import { INestApplication } from '@nestjs/common';
+import { App } from 'supertest/types';
+import { createTestApp, ErrorBody } from './test-app';
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+describe('CI Ingest (e2e)', () => {
+  let app: INestApplication<App>;
+  let http: ReturnType<Awaited<ReturnType<typeof createTestApp>>['http']>;
+  let reset: () => Promise<void>;
+  let signUp: Awaited<ReturnType<typeof createTestApp>>['signUp'];
+
+  beforeAll(async () => {
+    const ctx = await createTestApp();
+    app = ctx.app;
+    http = ctx.http();
+    reset = ctx.reset;
+    signUp = ctx.signUp;
+  });
+
+  beforeEach(async () => {
+    await reset();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('ingests an automated Playwright run end-to-end and links test cases', async () => {
+    const owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
+    const projRes = await http
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'PAY', name: 'Payments', defaultEnvironment: 'staging' })
+      .expect(201);
+    const projectId = projRes.body.data.id as string;
+
+    const proj2Res = await http
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'WEB', name: 'Web', defaultEnvironment: 'development' })
+      .expect(201);
+    const otherProjectId = proj2Res.body.data.id as string;
+
+    // Create a test case PAY-1
+    const tcRes = await http
+      .post(`/projects/${projectId}/test-cases`)
+      .set('Cookie', owner.cookie)
+      .send({
+        title: 'User pays with QR',
+        format: 'steps',
+        steps: [{ action: 'Scan QR', expected: 'Payment succeeds' }],
+      })
+      .expect(201);
+    const tcId = tcRes.body.data.id as string;
+
+    // Create a project-scoped API token for PAY
+    const tokRes = await http
+      .post(`/workspaces/${owner.workspaceId}/api-tokens`)
+      .set('Cookie', owner.cookie)
+      .send({
+        name: 'PAY CI',
+        projectId,
+        scopes: ['results:write'],
+      })
+      .expect(201);
+    const bearer = `Bearer ${tokRes.body.data.token as string}`;
+
+    // Missing/invalid token -> 401
+    await http
+      .post(`/ingest/projects/${projectId}/runs`)
+      .send({ name: 'No auth' })
+      .expect(401);
+    await http
+      .post(`/ingest/projects/${projectId}/runs`)
+      .set('Authorization', 'Bearer vq_live_invalid')
+      .send({ name: 'Bad auth' })
+      .expect(401);
+
+    // Project-scoped token on another project -> 404
+    await http
+      .post(`/ingest/projects/${otherProjectId}/runs`)
+      .set('Authorization', bearer)
+      .send({ name: 'Wrong project' })
+      .expect(404);
+
+    // Token without results:write -> 403
+    const readOnlyTok = await http
+      .post(`/workspaces/${owner.workspaceId}/api-tokens`)
+      .set('Cookie', owner.cookie)
+      .send({ name: 'Readonly', scopes: ['cases:read'] })
+      .expect(201);
+    const roRes = await http
+      .post(`/ingest/projects/${projectId}/runs`)
+      .set('Authorization', `Bearer ${readOnlyTok.body.data.token as string}`)
+      .send({ name: 'Forbidden' })
+      .expect(403);
+    expect((roRes.body as ErrorBody).error.code).toBe(
+      'INSUFFICIENT_TOKEN_SCOPE',
+    );
+
+    // 1. Start automated run
+    const startRes = await http
+      .post(`/ingest/projects/${projectId}/runs`)
+      .set('Authorization', bearer)
+      .send({
+        name: 'Playwright E2E #482',
+        branch: 'main',
+        commitSha: 'abc1234',
+        ciProvider: 'github_actions',
+        ciUrl: 'https://github.com/org/repo/actions/runs/482',
+        browsers: ['chromium'],
+      })
+      .expect(201);
+    const runId = startRes.body.data.id as string;
+    expect(startRes.body.data.kind).toBe('automated');
+    expect(startRes.body.data.status).toBe('running');
+    expect(startRes.body.data.environment).toBe('staging');
+
+    // 2. Ingest batch of results (one linked via PAY-1, one failed, one flaky)
+    const batchRes = await http
+      .post(`/ingest/projects/${projectId}/runs/${runId}/results`)
+      .set('Authorization', bearer)
+      .send({
+        results: [
+          {
+            title: 'User pays with QR @PAY-1',
+            caseCode: 'PAY-1',
+            status: 'passed',
+            browser: 'chromium',
+            filePath: 'tests/pay.spec.ts',
+            line: 12,
+            durationMs: 1200,
+            stdout: 'QR scanned OK',
+          },
+          {
+            title: 'Handles expired QR',
+            status: 'failed',
+            browser: 'firefox',
+            filePath: 'tests/pay.spec.ts',
+            line: 30,
+            durationMs: 3400,
+            retries: 1,
+            errorMessage: 'Expected 400, got 500',
+            stackTrace:
+              'Error: Expected 400, got 500\n  at tests/pay.spec.ts:35',
+            steps: [
+              { action: 'Open QR modal (100ms)', status: 'passed' },
+              {
+                action: 'Verify status 400 (300ms)',
+                status: 'failed',
+                actual: 'Expected 400, got 500',
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(batchRes.body.data.inserted).toHaveLength(2);
+    expect(batchRes.body.data.inserted[0].testCaseId).toBe(tcId);
+    expect(batchRes.body.data.run.total).toBe(2);
+    expect(batchRes.body.data.run.passed).toBe(1);
+    expect(batchRes.body.data.run.failed).toBe(1);
+    expect(batchRes.body.data.run.browsers).toEqual(
+      expect.arrayContaining(['chromium', 'firefox']),
+    );
+
+    const failedResultId = batchRes.body.data.inserted[1].id as string;
+
+    // 3. Upload screenshot attachment for failed result
+    const attRes = await http
+      .post(
+        `/ingest/projects/${projectId}/runs/${runId}/results/${failedResultId}/attachments`,
+      )
+      .set('Authorization', bearer)
+      .field('kind', 'screenshot')
+      .attach('file', TINY_PNG, 'failure.png')
+      .expect(201);
+    const attId = attRes.body.data.id as string;
+    expect(attRes.body.data.kind).toBe('screenshot');
+
+    // Verify paginated results endpoint
+    const p1 = await http
+      .get(`/projects/${projectId}/runs/${runId}/results?page=1&pageSize=1`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(p1.body.data).toHaveLength(1);
+    expect(p1.body.meta).toEqual({ page: 1, pageSize: 1, total: 2 });
+
+    const p2 = await http
+      .get(`/projects/${projectId}/runs/${runId}/results?page=2&pageSize=1`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(p2.body.data).toHaveLength(1);
+    expect(p2.body.data[0].id).toBe(failedResultId);
+    expect(p2.body.meta).toEqual({ page: 2, pageSize: 1, total: 2 });
+
+    // Verify attachment is downloadable via standard authenticated route
+    await http
+      .get(
+        `/projects/${projectId}/runs/${runId}/results/${failedResultId}/attachments/${attId}`,
+      )
+      .set('Cookie', owner.cookie)
+      .expect(200);
+
+    // Verify steps were persisted on the automated result detail
+    const failedDetail = await http
+      .get(`/projects/${projectId}/runs/${runId}/results/${failedResultId}`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(failedDetail.body.data.steps).toHaveLength(2);
+    expect(failedDetail.body.data.steps[1].status).toBe('failed');
+    expect(failedDetail.body.data.steps[1].actual).toBe(
+      'Expected 400, got 500',
+    );
+
+    // 4. Finish run (status auto-computed to 'failed' because failed > 0)
+    const finishRes = await http
+      .patch(`/ingest/projects/${projectId}/runs/${runId}/finish`)
+      .set('Authorization', bearer)
+      .send({ durationMs: 5000 })
+      .expect(200);
+    expect(finishRes.body.data.status).toBe('failed');
+    expect(finishRes.body.data.durationMs).toBe(5000);
+    expect(finishRes.body.data.finishedAt).toBeTruthy();
+
+    // 5. Cannot ingest into a closed run -> 409 RUN_CLOSED
+    const closedRes = await http
+      .post(`/ingest/projects/${projectId}/runs/${runId}/results`)
+      .set('Authorization', bearer)
+      .send({ results: [{ title: 'Late', status: 'passed' }] })
+      .expect(409);
+    expect((closedRes.body as ErrorBody).error.code).toBe('RUN_CLOSED');
+
+    // 6. Test case lastResult was updated to 'passed'
+    const tcAfter = await http
+      .get(`/projects/${projectId}/test-cases/${tcId}`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(tcAfter.body.data.lastResult).toBe('passed');
+
+    // 7. Manual run rejects CI ingest -> 409 RUN_NOT_AUTOMATED
+    const manualRunRes = await http
+      .post(`/projects/${projectId}/runs`)
+      .set('Cookie', owner.cookie)
+      .send({ name: 'Manual check', environment: 'staging', all: true })
+      .expect(201);
+    const notAutoRes = await http
+      .post(
+        `/ingest/projects/${projectId}/runs/${manualRunRes.body.data.id}/results`,
+      )
+      .set('Authorization', bearer)
+      .send({ results: [{ title: 'X', status: 'passed' }] })
+      .expect(409);
+    expect((notAutoRes.body as ErrorBody).error.code).toBe('RUN_NOT_AUTOMATED');
+  });
+});

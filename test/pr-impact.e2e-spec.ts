@@ -1,0 +1,909 @@
+import { sql } from 'drizzle-orm';
+import { signature } from '../src/modules/pr-impact/services/pr-webhook.service';
+import {
+  GithubRepoClient,
+  GithubRepoError,
+  type Pull,
+  type PullFile,
+  type RepoRef,
+} from '../src/modules/automation/github-repo-client';
+import { GithubCiClient } from '../src/modules/executions/github-ci-client';
+import {
+  analyze,
+  areaOf,
+  diffWords,
+  words,
+} from '../src/modules/pr-impact/impact';
+import { TokenService } from '../src/modules/security/token.service';
+import {
+  createTestApp,
+  type ErrorBody,
+  sessionCookie,
+  TEST_PASSWORD,
+} from './test-app';
+
+jest.setTimeout(60_000);
+
+type FakePull = Pull & { files: PullFile[] };
+const file = (
+  path: string,
+  additions = 10,
+  deletions = 2,
+  patch = '@@ -1 +1 @@\n-old\n+new',
+): PullFile => ({ path, status: 'modified', additions, deletions, patch });
+
+/** A GitHub with a few pull requests; it remembers the comments written on them. */
+class FakeGithub extends GithubRepoClient {
+  pulls = new Map<number, FakePull>();
+  comments: { id: string; number: number; body: string }[] = [];
+  fail: string | null = null;
+
+  private ok() {
+    if (this.fail) throw new GithubRepoError(this.fail, 401);
+  }
+  listOpenPulls() {
+    this.ok();
+    return Promise.resolve(
+      [...this.pulls.values()].filter((p) => p.state === 'open'),
+    );
+  }
+  getPull(_: RepoRef, number: number) {
+    this.ok();
+    return Promise.resolve(this.pulls.get(number)!);
+  }
+  pullFiles(_: RepoRef, number: number) {
+    return Promise.resolve(this.pulls.get(number)!.files);
+  }
+  addComment(_: RepoRef, number: number, body: string) {
+    const id = String(100 + this.comments.length);
+    this.comments.push({ id, number, body });
+    return Promise.resolve(id);
+  }
+  updateComment(_: RepoRef, id: string, body: string) {
+    this.comments.find((c) => c.id === id)!.body = body;
+    return Promise.resolve();
+  }
+  // not used here
+  listFiles = () => Promise.resolve([]);
+  readFile = () => Promise.resolve(null);
+  branchSha = () => Promise.resolve('x');
+  createBranch = () => Promise.resolve();
+  commitFile = () => Promise.resolve('x');
+  openPull = () => Promise.reject(new Error('not used'));
+}
+
+const github = new FakeGithub();
+const dispatched: { ref: string; inputs?: Record<string, string> }[] = [];
+const ci = {
+  dispatchWorkflow: (o: { ref: string; inputs?: Record<string, string> }) => {
+    dispatched.push({ ref: o.ref, inputs: o.inputs });
+    return Promise.resolve();
+  },
+};
+
+const pull = (
+  number: number,
+  title: string,
+  files: PullFile[],
+  extra: Partial<Pull> = {},
+): FakePull => ({
+  number,
+  title,
+  url: `https://github.com/acme/web/pull/${number}`,
+  state: 'open',
+  headSha: `sha-${number}`,
+  author: 'dev',
+  branch: `feature/${number}`,
+  base: 'main',
+  files,
+  ...extra,
+});
+
+describe('Pull request impact (e2e)', () => {
+  let t: Awaited<ReturnType<typeof createTestApp>>;
+
+  beforeAll(async () => {
+    t = await createTestApp((b) =>
+      b
+        .overrideProvider(GithubRepoClient)
+        .useValue(github)
+        .overrideProvider(GithubCiClient)
+        .useValue(ci),
+    );
+  });
+  afterAll(async () => {
+    await t.app.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+    dispatched.length = 0;
+    github.comments.length = 0;
+    github.fail = null;
+    github.pulls = new Map([
+      [
+        7,
+        pull(7, 'Fix QR payment rounding', [
+          file(
+            'src/payments/qr-payment.service.ts',
+            40,
+            10,
+            '@@ -9 +9 @@\n-  return Math.floor(amount);\n+  return chargeQrPayment(amount);',
+          ),
+          file(
+            'src/payments/fee.ts',
+            10,
+            2,
+            '+export const SERVICE_FEE = 0.011;',
+          ),
+        ]),
+      ],
+      [8, pull(8, 'Update README', [file('README.md', 3, 1)])],
+      [
+        9,
+        pull(9, 'Rework login session', [
+          file(
+            'src/auth/session.service.ts',
+            120,
+            80,
+            '+export function verifyLoginPassword(password: string) {}',
+          ),
+          file('tests/auth/login.spec.ts', 12, 2),
+          file('package.json', 2, 1),
+        ]),
+      ],
+    ]);
+  });
+
+  async function setup(connect = true, email = 'owner@veriqa.test') {
+    const owner = await t.signUp('Owner', email);
+    const project = await t
+      .http()
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'PAY', name: 'Pay' })
+      .expect(201);
+    const projectId = project.body.data.id as string;
+    const ids: Record<string, string> = {};
+    const add = async (key: string, body: object) => {
+      const res = await t
+        .http()
+        .post(`/projects/${projectId}/test-cases`)
+        .set('Cookie', owner.cookie)
+        .send({ steps: [{ action: 'Go', expected: 'Ok' }], ...body })
+        .expect(201);
+      ids[key] = res.body.data.id as string;
+    };
+    await add('qr', {
+      title: 'Pay merchant with QR payment code',
+      module: 'payments',
+      tags: ['@smoke'],
+    });
+    await add('login', { title: 'Login with valid password', module: 'auth' });
+    await add('profile', { title: 'Update profile name', module: 'profile' });
+    await add('wallet', { title: 'Top up wallet' });
+    // same module as the QR test, but nothing in a payment PR mentions it
+    await add('statement', {
+      title: 'Download monthly statement',
+      module: 'payments',
+    });
+    if (connect) {
+      const token = t.app.get(TokenService).encrypt('ghp_token');
+      await t.db.execute(
+        sql`insert into project_ci_connections (project_id, repo_owner, repo_name, default_branch, token_encrypted, token_last4) values (${projectId}, 'acme', 'web', 'main', ${token}, 'oken')`,
+      );
+    }
+    return {
+      owner,
+      projectId,
+      ids,
+      url: `/projects/${projectId}/pull-requests`,
+    };
+  }
+  type Ctx = Awaited<ReturnType<typeof setup>>;
+
+  const call = (
+    c: Ctx,
+    method: 'get' | 'post',
+    path: string,
+    cookie = c.owner.cookie,
+  ) => t.http()[method](`${c.url}${path}`).set('Cookie', cookie);
+  type Detail = {
+    id: string;
+    state: string;
+    analysis: null | {
+      riskScore: number;
+      riskLevel: string;
+      factors: { label: string; weight: number }[];
+      areas: { id: string }[];
+      selectedTests: number;
+      totalTests: number;
+      summary: string | null;
+      commentPosted: boolean;
+      outdated: boolean;
+      files: { path: string; covered: boolean; kind: string }[];
+      aiStatus: string | null;
+      aiNote: string | null;
+      changes: { id: string; covered: { code: string }[] }[];
+      proposed: {
+        id: string;
+        title: string;
+        status: string;
+        changeTitle: string;
+        priority: string;
+        testCaseId: string | null;
+      }[];
+      tests: { code: string; kind: string; reason: string }[];
+    };
+  };
+  type Item = {
+    id: string;
+    number: number;
+    state: string;
+    analysis: null | { outdated: boolean };
+  };
+  const items = (res: { body: unknown }) =>
+    (res.body as { data: { items: Item[] } }).data.items;
+  async function pullId(c: Ctx, number: number) {
+    return items(await call(c, 'get', '').expect(200)).find(
+      (p) => p.number === number,
+    )!.id;
+  }
+  async function analyzed(c: Ctx, number: number) {
+    const id = await pullId(c, number);
+    const res = await call(c, 'post', `/${id}/analyze`).expect(200);
+    return { id, d: res.body.data as Detail };
+  }
+
+  it('lists the open pull requests of the connected repository', async () => {
+    const none = await setup(false, 'unconnected@veriqa.test');
+    expect((await call(none, 'get', '').expect(200)).body.data).toEqual({
+      connected: false,
+      items: [],
+    });
+    const refused = await call(none, 'post', '/sync').expect(409);
+    expect((refused.body as ErrorBody).error.code).toBe(
+      'PR_REPO_NOT_CONNECTED',
+    );
+
+    const c = await setup();
+    expect(items(await call(c, 'get', ''))).toEqual([]);
+    const synced = await call(c, 'post', '/sync').expect(200);
+    expect(synced.body.data).toMatchObject({
+      connected: true,
+      repo: 'acme/web',
+    });
+    expect(
+      items(synced)
+        .map((p) => p.number)
+        .sort(),
+    ).toEqual([7, 8, 9]);
+    expect(items(synced)[0]).toMatchObject({
+      state: 'open',
+      analysis: null,
+    });
+
+    // a pull request that left the open list is looked up: merged
+    github.pulls.get(8)!.state = 'merged';
+    const again = await call(c, 'post', '/sync').expect(200);
+    expect(
+      items(again)
+        .map((p) => p.number)
+        .sort(),
+    ).toEqual([7, 9]);
+    const all = await call(c, 'get', '?state=all').expect(200);
+    expect(items(all).find((p) => p.number === 8)!.state).toBe('merged');
+
+    github.fail = 'Bad credentials';
+    const down = await call(c, 'post', '/sync').expect(502);
+    expect((down.body as ErrorBody).error.code).toBe('PR_GITHUB_FAILED');
+  });
+
+  it('finds the affected tests and explains the risk', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const { d } = await analyzed(c, 7);
+    const a = d.analysis!;
+    // only the test the change talks about; the module's other tests are left out
+    expect(a.tests.map((x) => `${x.code}:${x.kind}`)).toEqual(['PAY-1:direct']);
+    expect(a.tests[0].reason).toContain(
+      'qr-payment.service.ts mentions "payment"',
+    );
+    expect(a.areas.map((x) => x.id)).toEqual(['payments']);
+    expect(a.files.map((f) => f.kind)).toEqual(['source', 'source']);
+    expect(a.selectedTests).toBe(1);
+    expect(a.totalTests).toBe(5);
+    // the QR test mentions the payment change; nothing mentions the fee constant
+    expect(Object.fromEntries(a.files.map((f) => [f.path, f.covered]))).toEqual(
+      {
+        'src/payments/fee.ts': false,
+        'src/payments/qr-payment.service.ts': true,
+      },
+    );
+    expect(a.riskScore).toBeGreaterThan(0);
+    expect(a.factors.some((f) => /Sensitive code/.test(f.label))).toBe(true);
+
+    // docs only: nothing to run, no risk
+    const readme = (await analyzed(c, 8)).d.analysis!;
+    expect(readme).toMatchObject({
+      riskScore: 0,
+      riskLevel: 'low',
+      selectedTests: 0,
+    });
+    expect(readme.factors).toEqual([
+      { label: 'Small, low-risk change', weight: 0 },
+    ]);
+
+    // a script that changed brings its tests; the sensitive and config changes show in the score
+    const login = (await analyzed(c, 9)).d.analysis!;
+    expect(login.tests.map((x) => x.code)).toContain('PAY-2');
+    expect(login.files.map((f) => `${f.path}:${f.kind}`).sort()).toEqual([
+      'package.json:config',
+      'src/auth/session.service.ts:source',
+      'tests/auth/login.spec.ts:test',
+    ]);
+    expect(login.areas.map((x) => x.id).sort()).toEqual(['auth']);
+    expect(login.factors.map((f) => f.label).join()).toMatch(
+      /Sensitive code[\s\S]*Configuration/,
+    );
+    expect(login.riskScore).toBeGreaterThan(readme.riskScore);
+    expect(login.riskLevel).toBe('medium');
+
+    // analyzing again replaces, it does not pile up
+    const id = await pullId(c, 7);
+    await call(c, 'post', `/${id}/analyze`).expect(200);
+    const rows = await t.db.execute(
+      sql`select count(*)::int as n from pr_impact_analyses`,
+    );
+    expect(rows.rows[0]).toEqual({ n: 3 });
+  });
+
+  it('says when an analysis is out of date, and never trusts a stranger', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const { id } = await analyzed(c, 7);
+    github.pulls.get(7)!.headSha = 'sha-new';
+    await call(c, 'post', '/sync');
+    const stale = await call(c, 'get', '').expect(200);
+    expect(items(stale).find((p) => p.number === 7)!.analysis!.outdated).toBe(
+      true,
+    );
+    const fresh = await call(c, 'post', `/${id}/analyze`).expect(200);
+    expect((fresh.body.data as Detail).analysis!.outdated).toBe(false);
+
+    const eve = await t.signUp('Eve', 'eve@veriqa.test');
+    await call(c, 'get', `/${id}`, eve.cookie).expect(404);
+    await call(c, 'get', '/not-a-uuid').expect(404);
+    const other = await t
+      .http()
+      .post(`/workspaces/${eve.workspaceId}/projects`)
+      .set('Cookie', eve.cookie)
+      .send({ key: 'EVL', name: 'Evil' })
+      .expect(201);
+    await t
+      .http()
+      .get(`/projects/${other.body.data.id as string}/pull-requests/${id}`)
+      .set('Cookie', eve.cookie)
+      .expect(404);
+  });
+
+  it('reads the change with AI: what changed, which tests check it, which are missing', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+
+    // no AI reply scripted: the rough match stands, and says so
+    const rough = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(rough.analysis).toMatchObject({
+      aiStatus: 'failed',
+      changes: [],
+      proposed: [],
+    });
+    expect(rough.analysis!.aiNote).toContain('No scripted reply');
+
+    const missing = (title: string, changeId = 'C1') => ({
+      changeId,
+      title,
+      preconditions: 'A merchant QR code',
+      priority: 'high',
+      type: 'functional',
+      steps: [
+        { action: 'Scan the QR code', expected: 'The amount shows' },
+        { action: 'Confirm', expected: 'The fee is added to the total' },
+      ],
+    });
+    t.llm.queue.push({
+      json: {
+        summary: 'QR payments now add a service fee.',
+        changes: [
+          {
+            id: 'C1',
+            title: 'A 1.1% service fee is added to QR payments',
+            kind: 'behavior_change',
+            description: 'The total includes the fee.',
+            files: [
+              'src/payments/qr-payment.service.ts',
+              'src/payments/fee.ts',
+            ],
+          },
+        ],
+        covered: [
+          {
+            changeId: 'C1',
+            code: 'PAY-1',
+            reason: 'it pays by QR and checks the total',
+          },
+          {
+            changeId: 'C1',
+            code: 'PAY-99',
+            reason: 'a test that does not exist',
+          },
+        ],
+        missing: [
+          missing('QR payment shows the service fee before confirming'),
+          missing('QR payment rounds the fee to whole currency units'),
+          missing('Pay merchant with QR payment code'), // already exists
+          missing('Ghost', 'C9'), // a change that does not exist
+        ],
+      },
+      model: 'claude-opus-5-5',
+      inputTokens: 10,
+      outputTokens: 10,
+    });
+    const d = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    const a = d.analysis!;
+    expect(a.aiStatus).toBe('done');
+    expect(a.summary).toBe('QR payments now add a service fee.');
+    expect(a.changes).toHaveLength(1);
+    expect(a.changes[0].covered.map((x) => x.code)).toEqual(['PAY-1']);
+    // the tests to run are the ones the AI named, with its reason
+    expect(a.tests.map((x) => x.code)).toEqual(['PAY-1']);
+    expect(a.tests[0].reason).toMatch(/^AI: A 1\.1% service fee/);
+    expect(a.selectedTests).toBe(1);
+    expect(a.files.every((f) => f.covered)).toBe(true);
+    expect(a.factors.some((f) => /no matching test/.test(f.label))).toBe(false);
+    expect(a.proposed.map((p) => p.title)).toEqual([
+      'QR payment shows the service fee before confirming',
+      'QR payment rounds the fee to whole currency units',
+    ]);
+    expect(a.proposed[0]).toMatchObject({
+      status: 'proposed',
+      changeTitle: 'A 1.1% service fee is added to QR payments',
+      priority: 'high',
+      testCaseId: null,
+    });
+    // what the AI was shown: the diff and the existing tests, nothing else of the project
+    const prompt = t.llm.calls.at(-1)!.user;
+    expect(prompt).toContain('chargeQrPayment');
+    expect(prompt).toContain(
+      'PAY-1 | Pay merchant with QR payment code | payments',
+    );
+
+    // accept one: a real draft test case tagged "new"
+    const first = a.proposed[0].id;
+    const accepted = (
+      await call(c, 'post', `/${id}/proposed/${first}/accept`).expect(200)
+    ).body.data as Detail;
+    const done = accepted.analysis!.proposed.find((p) => p.id === first)!;
+    expect(done.status).toBe('accepted');
+    const made = await t
+      .http()
+      .get(`/projects/${c.projectId}/test-cases/${done.testCaseId!}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    expect(made.body.data).toMatchObject({
+      title: 'QR payment shows the service fee before confirming',
+      status: 'draft',
+      priority: 'high',
+      automated: false,
+    });
+    expect((made.body.data.tags as string[]).slice().sort()).toEqual([
+      'new',
+      'pr-7',
+    ]);
+    expect(made.body.data.steps).toHaveLength(2);
+    // accepting twice makes no second test case
+    await call(c, 'post', `/${id}/proposed/${first}/accept`).expect(200);
+    const count = await t.db.execute(
+      sql`select count(*)::int as n from test_cases where title = 'QR payment shows the service fee before confirming'`,
+    );
+    expect(count.rows[0]).toEqual({ n: 1 });
+
+    // reject the other: it disappears from the list
+    const second = a.proposed[1].id;
+    const rejected = (
+      await call(c, 'post', `/${id}/proposed/${second}/reject`).expect(200)
+    ).body.data as Detail;
+    expect(rejected.analysis!.proposed.map((p) => p.id)).toEqual([first]);
+
+    // analyzing again keeps what was accepted and does not propose it twice
+    t.llm.queue.push({
+      json: {
+        summary: 'Again.',
+        changes: [
+          {
+            id: 'C1',
+            title: 'Fee',
+            kind: 'behavior_change',
+            description: '',
+            files: ['src/payments/fee.ts'],
+          },
+        ],
+        covered: [],
+        missing: [
+          missing('QR payment shows the service fee before confirming'),
+          missing('Refund keeps the fee'),
+        ],
+      },
+      model: 'm',
+      inputTokens: 1,
+      outputTokens: 1,
+    });
+    const again = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(
+      again.analysis!.proposed.map((p) => `${p.title}:${p.status}`).sort(),
+    ).toEqual([
+      'QR payment shows the service fee before confirming:accepted',
+      'Refund keeps the fee:proposed',
+    ]);
+    // a change with no test at all is a gap
+    expect(
+      again.analysis!.files.find((f) => f.path === 'src/payments/fee.ts')!
+        .covered,
+    ).toBe(false);
+
+    // accept everything left; unknown ids and other pull requests' proposals are not found
+    const all = (
+      await call(c, 'post', `/${id}/proposed/accept-all`).expect(200)
+    ).body.data as Detail;
+    expect(all.analysis!.proposed.every((p) => p.status === 'accepted')).toBe(
+      true,
+    );
+    const other = await pullId(c, 9);
+    await call(c, 'post', `/${other}/proposed/${first}/accept`).expect(404);
+    await call(c, 'post', `/${id}/proposed/not-a-uuid/accept`).expect(404);
+
+    // a pull request the AI cannot reach falls back to the rough match
+    t.llm.queue.push(new Error('boom'));
+    const down = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(down.analysis!.aiStatus).toBe('failed');
+
+    // the comment tells what changed and what is missing
+    const post = await call(c, 'post', `/${id}/comment`).expect(200);
+    expect((post.body.data as Detail).analysis!.commentPosted).toBe(true);
+  });
+
+  it('runs the affected scripts on the pull request branch', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const qr = await pullId(c, 7);
+    expect(
+      ((await call(c, 'post', `/${qr}/run`).expect(409)).body as ErrorBody)
+        .error.code,
+    ).toBe('PR_NOT_ANALYZED');
+    await call(c, 'post', `/${qr}/analyze`);
+    expect(
+      ((await call(c, 'post', `/${qr}/run`).expect(409)).body as ErrorBody)
+        .error.code,
+    ).toBe('PR_NO_SCRIPTS');
+
+    // the login test has a script
+    await t.db.execute(sql`
+      with s as (insert into scripts (project_id, path, content) values (${c.projectId}, 'tests/auth/login.spec.ts', 'x') returning id)
+      insert into script_test_cases select s.id, ${c.ids.login} from s`);
+    const login = await pullId(c, 9);
+    await call(c, 'post', `/${login}/analyze`);
+    // the screen offers CI only for tests that have a script
+    const detail = await call(c, 'get', `/${login}`).expect(200);
+    const tests = (
+      detail.body as {
+        data: { analysis: { tests: { code: string; hasScript: boolean }[] } };
+      }
+    ).data.analysis.tests;
+    expect(tests.find((x) => x.code === 'PAY-2')?.hasScript).toBe(true);
+    const run = await call(c, 'post', `/${login}/run`).expect(200);
+    expect(run.body.data).toMatchObject({
+      triggered: true,
+      scripts: 1,
+      testsWithoutScript: 0,
+    });
+    expect(dispatched[0]).toEqual({
+      ref: 'feature/9',
+      inputs: { spec: 'tests/auth/login\\.spec\\.ts' },
+    });
+  });
+
+  it('writes one comment on the pull request and edits it afterwards', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    expect(
+      ((await call(c, 'post', `/${id}/comment`).expect(409)).body as ErrorBody)
+        .error.code,
+    ).toBe('PR_NOT_ANALYZED');
+    await call(c, 'post', `/${id}/analyze`);
+
+    const first = await call(c, 'post', `/${id}/comment`).expect(200);
+    expect((first.body.data as Detail).analysis!.commentPosted).toBe(true);
+    expect(github.comments).toHaveLength(1);
+    expect(github.comments[0]).toMatchObject({ number: 7 });
+    const body = github.comments[0].body;
+    expect(body).toContain('Veriqa impact analysis');
+    expect(body).toContain('`PAY-1`');
+    expect(body).toMatch(/Run 1 of 5 tests/);
+    expect(body).not.toContain('PAY-5');
+    expect(body).not.toContain('same modules');
+    // no mention can reach a real GitHub user
+    expect(body).not.toMatch(/@[a-z]/i);
+
+    await call(c, 'post', `/${id}/comment`).expect(200);
+    expect(github.comments).toHaveLength(1);
+  });
+
+  it('applies the role matrix', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    await t
+      .http()
+      .post(`/workspaces/${c.owner.workspaceId}/invitations`)
+      .set('Cookie', c.owner.cookie)
+      .send({ email: 'view@veriqa.test', role: 'viewer' })
+      .expect(201);
+    const joined = await t
+      .http()
+      .post('/auth/register')
+      .send({
+        name: 'Viewer',
+        email: 'view@veriqa.test',
+        password: TEST_PASSWORD,
+        invitationToken: t.mailer.lastLinkToken('view@veriqa.test'),
+      })
+      .expect(201);
+    const viewer = sessionCookie(joined);
+    await t.http().get(c.url).expect(401);
+    await call(c, 'get', '', viewer).expect(200);
+    await call(c, 'get', `/${id}`, viewer).expect(200);
+    for (const action of [
+      'sync',
+      `${id}/analyze`,
+      `${id}/proposed/accept-all`,
+      `${id}/run`,
+      `${id}/comment`,
+    ])
+      await call(c, 'post', `/${action}`, viewer).expect(403);
+  });
+
+  it('reasons about names, not about code', () => {
+    expect(words('PaymentsService')).toEqual(['payment']);
+    // a folder "auth" is the module "Authentication"; "pay" is too short to guess from
+    const auth = analyze(
+      [
+        {
+          path: 'src/auth/login.ts',
+          additions: 5,
+          deletions: 1,
+          status: 'modified',
+        },
+      ],
+      [
+        {
+          id: 'a',
+          code: 'X-1',
+          title: 'Verify login',
+          module: 'Authentication',
+          suite: 'Login',
+          tags: [],
+          automated: false,
+          lastResult: 'not_run',
+          quarantined: false,
+        },
+        {
+          id: 'b',
+          code: 'X-2',
+          title: 'Pay a bill',
+          module: 'Payments',
+          suite: null,
+          tags: [],
+          automated: false,
+          lastResult: 'not_run',
+          quarantined: false,
+        },
+      ],
+      [],
+    );
+    expect(auth.impacted.map((i) => i.caseId)).toEqual(['a']);
+
+    // a change to the lockout rule: the test about it is likely, the others of the module only share it
+    const lock = analyze(
+      [
+        {
+          path: 'src/auth/login.ts',
+          additions: 2,
+          deletions: 1,
+          status: 'modified',
+          patch:
+            '@@ -1 +1,2 @@\n-export const MAX_FAILED_ATTEMPTS = 3;\n+export const MAX_FAILED_ATTEMPTS = 5;',
+        },
+      ],
+      [
+        {
+          id: 'l',
+          code: 'X-1',
+          title: 'Account locked after five failed attempts',
+          module: 'Authentication',
+          suite: null,
+          tags: [],
+          automated: false,
+          lastResult: 'not_run',
+          quarantined: false,
+        },
+        {
+          id: 'v',
+          code: 'X-2',
+          title: 'Password visibility toggle',
+          module: 'Authentication',
+          suite: null,
+          tags: [],
+          automated: false,
+          lastResult: 'not_run',
+          quarantined: false,
+        },
+      ],
+      [],
+    );
+    expect(
+      Object.fromEntries(lock.impacted.map((i) => [i.caseId, i.kind])),
+    ).toEqual({ l: 'direct' });
+    expect(lock.impacted.find((i) => i.caseId === 'l')!.reason).toContain(
+      '"failed"',
+    );
+    expect(
+      diffWords('+++ b/x\n-const OLD_LIMIT = 1\n+let maxRetries = 2\n context'),
+    ).toEqual(new Set(['limit', 'max', 'retry']));
+    expect(words('src/utils/index.ts')).toEqual([]);
+    expect(areaOf('src/modules/billing/invoice.ts')).toBe('billing');
+    expect(areaOf('package.json')).toBe('package');
+    const cases = [
+      {
+        id: 'a',
+        code: 'X-1',
+        title: 'Create invoice',
+        module: null,
+        suite: 'Billing',
+        tags: [],
+        automated: true,
+        lastResult: 'failed',
+        quarantined: false,
+      },
+    ];
+    const r = analyze(
+      [
+        {
+          path: 'src/billing/invoice.ts',
+          additions: 700,
+          deletions: 5,
+          status: 'modified',
+        },
+        {
+          path: 'package.json',
+          additions: 1,
+          deletions: 1,
+          status: 'modified',
+        },
+      ],
+      cases,
+      [],
+    );
+    expect(r.impacted).toEqual([
+      expect.objectContaining({ caseId: 'a', kind: 'direct' }),
+    ]);
+    expect(r.level).toBe('high');
+    expect(r.score).toBeLessThanOrEqual(100);
+    expect(analyze([], cases, [])).toMatchObject({
+      score: 0,
+      level: 'low',
+      impacted: [],
+    });
+  });
+
+  it('accepts only calls GitHub signed, and analyzes the pull request by itself', async () => {
+    const c = await setup();
+    github.pulls.set(7, {
+      number: 7,
+      title: 'QR payment change',
+      url: 'https://github.com/acme/web/pull/7',
+      state: 'open',
+      author: 'dev',
+      headSha: 'abc',
+      headRef: 'feat/qr',
+      baseRef: 'main',
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      files: [
+        {
+          path: 'src/payments/qr.ts',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '+ const qr = payMerchant();',
+        },
+      ],
+    } as FakePull);
+    const made = await t
+      .http()
+      .post(`${c.url}/webhook`)
+      .set('Cookie', c.owner.cookie)
+      .expect(201);
+    const { secret, url } = made.body.data as { secret: string; url: string };
+    expect(url).toContain(`/webhooks/github/${c.projectId}`);
+    const shown = await t
+      .http()
+      .get(`${c.url}/webhook`)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    expect(shown.body.data).toMatchObject({ enabled: true });
+    expect(JSON.stringify(shown.body)).not.toContain(secret);
+
+    const body = JSON.stringify({
+      action: 'opened',
+      pull_request: { number: 7 },
+      sender: { login: 'dev' },
+    });
+    const send = (sig: string, event = 'pull_request', text = body) =>
+      t
+        .http()
+        .post(`/webhooks/github/${c.projectId}`)
+        .set('Content-Type', 'application/json')
+        .set('X-GitHub-Event', event)
+        .set('X-Hub-Signature-256', sig)
+        .send(text);
+    const good = signature(secret, Buffer.from(body));
+
+    await send(signature('wrong-secret', Buffer.from(body))).expect(401);
+    await send(good, 'pull_request', body.replace('7', '8')).expect(401);
+    await send('sha256=short').expect(401);
+    await t
+      .http()
+      .post('/webhooks/github/00000000-0000-7000-8000-000000000000')
+      .set('X-Hub-Signature-256', good)
+      .send({})
+      .expect(401);
+
+    const ping = await send(good, 'ping').expect(202);
+    expect(ping.body.data).toEqual({ accepted: false });
+    const hit = await send(good).expect(202);
+    expect(hit.body.data).toEqual({ accepted: true });
+
+    let titles: string[] = [];
+    for (let i = 0; i < 100 && !titles.length; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const inbox = await t
+        .http()
+        .get(`/workspaces/${c.owner.workspaceId}/inbox`)
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      titles = (inbox.body.data.items as { title: string }[]).map(
+        (x) => x.title,
+      );
+    }
+    expect(titles).toContain('A pull request was analyzed');
+    const list = await t
+      .http()
+      .get(c.url)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    expect(JSON.stringify(list.body.data)).toContain('QR payment change');
+
+    await t
+      .http()
+      .delete(`${c.url}/webhook`)
+      .set('Cookie', c.owner.cookie)
+      .expect(204);
+    await send(good).expect(401);
+  });
+});
