@@ -3,7 +3,20 @@
 Durable context that is not obvious from the code. Newest first inside each section. Keep entries short;
 put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made or an open item closes.
 
-## Current state (2026-12-11)
+## Current state (2026-12-12)
+
+- **Phase 8 — Self-Healing locators, BE + FE done 2026-12-12** (`0008` + `0008a`, applied alone with `--only`; 0008a drops the
+  circular FK `heal_events.chosen_candidate_id` because it made the generated Drizzle types `any`). `src/modules/healing/`,
+  `/projects/:projectId/healing`: **Scan** reads the project's failed CI results (14 days) whose error names a missing locator
+  (`locator.ts`, pure: `brokenLocator`, `failingLine`, `safeLocator`, `checkAgainst`, `swapLocator`), the AI
+  (`locator_healing` job) gets the error, the lines around the failure (read from the connected repo) and the page snapshot
+  Playwright attaches on failure (`error-context.md` — no reporter change needed, Playwright 1.51+). Candidates are cleaned: only
+  single `getBy…/locator(…)` calls are kept (nothing else is ever written to a repo), checked against the snapshot (role/text
+  missing → confidence ×0.4), capped at 0.7 without a snapshot. Approve = new branch + one-locator commit + PR
+  (never merges), file path must match `SPEC_PATH`. Policy per project (`off|suggest|auto_apply`, min confidence, rerun,
+  open PR); auto_apply only opens the PR (and dispatches the workflow for that file when `require_rerun`). `verify` dispatches the
+  workflow with `spec` on the PR branch. Not built: scan on CI finish (manual "Scan CI failures" button), DOM snapshot box
+  highlight, linking the verification run's result back to the event, other-browser reruns.
 
 - **Phase 9 — Visual Regression, BE + FE done 2026-12-11** (built before 7 and 8 on the user's call; `0009` applied
   alone with the new `db:migrate -- --only 0009`, 0007/0008 still pending). `src/modules/visual/`: a CI attachment named
@@ -106,9 +119,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   bulk add/remove tags; ⌘K searches real cases across projects (`/test-cases?project=&open=`).
   Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
-- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0009`, `0009a`, `0009b`
-  (`0008`, `0010` pending). `test/` is git-ignored (kept on disk only).
-- e2e: 146 tests across 23 suites (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
+- DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`
+  (`0010` pending). `test/` is git-ignored (kept on disk only).
+- e2e: 151 tests across 24 suites (healing added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
   requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;
   other screens still use `lib/mock-data.ts` by design.
@@ -263,6 +276,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - FE `html, body` are locked to the viewport (`overflow: hidden`); a printable page must override it or prints only page 1.
 - react-pdf: FE `package.json` overrides `@react-pdf/font` to 4.1.2 — 4.2.0 pulls a second pdfkit (0.21) and every PDF fails
   with "Standard font Helvetica is not registered". Fonts need absolute URLs. `<Text render>` (page numbers) draws nothing.
+- `PNG.sync.write` with pngjs' default filter search is 50–200× slower inside Jest (18 s for 800×600) — write with `{ filterType: 0 }` (`visual/image.ts`, test helpers).
 - Two `nest start --watch` processes fight over `dist/` → "Cannot find module dist/main". Kill every Veriqa-BE node process before restarting.
 - Anthropic TS SDK: pass only ONE of `apiKey` / `authToken` (both → TypeError at construction).
 

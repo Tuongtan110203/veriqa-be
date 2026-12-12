@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, assistantConversations, assistantMessages, scripts, prProposedTests, testCaseRevisions, visualBaselines, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, visualSiteLogin, visualTargets, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
+import { users, workspaces, testCases, generatedCases, generatedScenarios, apiTokens, projects, testRuns, integrations, requirements, aiJobs, externalIssues, testResults, sessions, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, testSteps, acceptanceCriteria, auditLog, tags, bugComments, bugs, failureClusters, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, assistantConversations, assistantMessages, scripts, prProposedTests, healingPolicies, testCaseRevisions, healEvents, healCandidates, visualBaselines, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, visualSiteLogin, visualTargets, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles } from "./schema";
 
 export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	user: one(users, {
@@ -83,7 +83,9 @@ export const usersRelations = relations(users, ({many}) => ({
 	scripts_authorId: many(scripts, {
 		relationName: "scripts_authorId_users_id"
 	}),
+	healingPolicies: many(healingPolicies),
 	testCaseRevisions: many(testCaseRevisions),
+	healEvents: many(healEvents),
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
@@ -139,6 +141,7 @@ export const testCasesRelations = relations(testCases, ({one, many}) => ({
 	bugs: many(bugs),
 	prProposedTests: many(prProposedTests),
 	testCaseRevisions: many(testCaseRevisions),
+	healEvents: many(healEvents),
 	testCaseTags: many(testCaseTags),
 	requirementTestCases: many(requirementTestCases),
 	scriptTestCases: many(scriptTestCases),
@@ -198,6 +201,8 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 	failureClusters: many(failureClusters),
 	pullRequests: many(pullRequests),
 	scripts: many(scripts),
+	healingPolicies: many(healingPolicies),
+	healEvents: many(healEvents),
 	visualBaselines: many(visualBaselines),
 	visualMasks: many(visualMasks),
 	visualSnapshots: many(visualSnapshots),
@@ -232,6 +237,7 @@ export const testRunsRelations = relations(testRuns, ({one, many}) => ({
 	testResults: many(testResults),
 	bugs: many(bugs),
 	scripts: many(scripts),
+	healEvents: many(healEvents),
 	visualSnapshots: many(visualSnapshots),
 }));
 
@@ -278,6 +284,7 @@ export const aiJobsRelations = relations(aiJobs, ({one, many}) => ({
 	failureClusters: many(failureClusters),
 	assistantMessages: many(assistantMessages),
 	scripts: many(scripts),
+	healEvents: many(healEvents),
 	visualSnapshots: many(visualSnapshots),
 	generatedScenarios: many(generatedScenarios),
 }));
@@ -324,6 +331,7 @@ export const testResultsRelations = relations(testResults, ({one, many}) => ({
 	resultAttachments: many(resultAttachments),
 	resultComments: many(resultComments),
 	bugs: many(bugs),
+	healEvents: many(healEvents),
 	visualSnapshots: many(visualSnapshots),
 	failureOccurrences: many(failureOccurrences),
 }));
@@ -387,7 +395,7 @@ export const workspaceInvitationsRelations = relations(workspaceInvitations, ({o
 	}),
 }));
 
-export const resultAttachmentsRelations = relations(resultAttachments, ({one}) => ({
+export const resultAttachmentsRelations = relations(resultAttachments, ({one, many}) => ({
 	testResult: one(testResults, {
 		fields: [resultAttachments.resultId],
 		references: [testResults.id]
@@ -400,6 +408,7 @@ export const resultAttachmentsRelations = relations(resultAttachments, ({one}) =
 		fields: [resultAttachments.uploadedBy],
 		references: [users.id]
 	}),
+	healEvents: many(healEvents),
 }));
 
 export const suitesRelations = relations(suites, ({one, many}) => ({
@@ -588,6 +597,7 @@ export const pullRequestsRelations = relations(pullRequests, ({one, many}) => ({
 		references: [projects.id]
 	}),
 	scripts: many(scripts),
+	healEvents: many(healEvents),
 }));
 
 export const workspaceNotionConnectionsRelations = relations(workspaceNotionConnections, ({one}) => ({
@@ -662,6 +672,7 @@ export const scriptsRelations = relations(scripts, ({one, many}) => ({
 		fields: [scripts.pullRequestId],
 		references: [pullRequests.id]
 	}),
+	healEvents: many(healEvents),
 	scriptTestCases: many(scriptTestCases),
 }));
 
@@ -676,6 +687,17 @@ export const prProposedTestsRelations = relations(prProposedTests, ({one}) => ({
 	}),
 }));
 
+export const healingPoliciesRelations = relations(healingPolicies, ({one}) => ({
+	project: one(projects, {
+		fields: [healingPolicies.projectId],
+		references: [projects.id]
+	}),
+	user: one(users, {
+		fields: [healingPolicies.updatedBy],
+		references: [users.id]
+	}),
+}));
+
 export const testCaseRevisionsRelations = relations(testCaseRevisions, ({one}) => ({
 	user: one(users, {
 		fields: [testCaseRevisions.changedBy],
@@ -684,6 +706,53 @@ export const testCaseRevisionsRelations = relations(testCaseRevisions, ({one}) =
 	testCase: one(testCases, {
 		fields: [testCaseRevisions.testCaseId],
 		references: [testCases.id]
+	}),
+}));
+
+export const healEventsRelations = relations(healEvents, ({one, many}) => ({
+	aiJob: one(aiJobs, {
+		fields: [healEvents.aiJobId],
+		references: [aiJobs.id]
+	}),
+	resultAttachment: one(resultAttachments, {
+		fields: [healEvents.domSnapshotId],
+		references: [resultAttachments.id]
+	}),
+	project: one(projects, {
+		fields: [healEvents.projectId],
+		references: [projects.id]
+	}),
+	pullRequest: one(pullRequests, {
+		fields: [healEvents.pullRequestId],
+		references: [pullRequests.id]
+	}),
+	testResult: one(testResults, {
+		fields: [healEvents.resultId],
+		references: [testResults.id]
+	}),
+	user: one(users, {
+		fields: [healEvents.reviewedBy],
+		references: [users.id]
+	}),
+	script: one(scripts, {
+		fields: [healEvents.scriptId],
+		references: [scripts.id]
+	}),
+	testCase: one(testCases, {
+		fields: [healEvents.testCaseId],
+		references: [testCases.id]
+	}),
+	testRun: one(testRuns, {
+		fields: [healEvents.verifiedRunId],
+		references: [testRuns.id]
+	}),
+	healCandidates: many(healCandidates),
+}));
+
+export const healCandidatesRelations = relations(healCandidates, ({one}) => ({
+	healEvent: one(healEvents, {
+		fields: [healCandidates.healEventId],
+		references: [healEvents.id]
 	}),
 }));
 

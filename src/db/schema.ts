@@ -20,6 +20,8 @@ export const environment = pgEnum("environment", ['production', 'staging', 'uat'
 export const failureClass = pgEnum("failure_class", ['product_bug', 'test_script_issue', 'environment', 'flaky_timing', 'test_data'])
 export const failureStatus = pgEnum("failure_status", ['new', 'investigating', 'resolved', 'ignored'])
 export const genStatus = pgEnum("gen_status", ['new', 'accepted', 'rejected'])
+export const healMode = pgEnum("heal_mode", ['off', 'suggest', 'auto_apply'])
+export const healStatus = pgEnum("heal_status", ['pending_review', 'auto_applied', 'approved', 'rejected'])
 export const impactKind = pgEnum("impact_kind", ['direct', 'indirect'])
 export const integrationProvider = pgEnum("integration_provider", ['github', 'gitlab', 'jira', 'slack', 'notion', 'testomatio', 'xray', 'zephyr'])
 export const integrationStatus = pgEnum("integration_status", ['connected', 'error', 'disconnected'])
@@ -1236,6 +1238,28 @@ export const prProposedTests = pgTable("pr_proposed_tests", {
 		}).onDelete("set null"),
 ]);
 
+export const healingPolicies = pgTable("healing_policies", {
+	projectId: uuid("project_id").primaryKey().notNull(),
+	mode: healMode().default('suggest').notNull(),
+	autoApplyMinConfidence: real("auto_apply_min_confidence").default(0.95).notNull(),
+	requireRerun: boolean("require_rerun").default(true).notNull(),
+	openPullRequest: boolean("open_pull_request").default(true).notNull(),
+	updatedBy: uuid("updated_by"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "healing_policies_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "healing_policies_updated_by_fkey"
+		}).onDelete("set null"),
+	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
+]);
+
 export const testCaseRevisions = pgTable("test_case_revisions", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	testCaseId: uuid("test_case_id").notNull(),
@@ -1256,6 +1280,94 @@ export const testCaseRevisions = pgTable("test_case_revisions", {
 			name: "test_case_revisions_test_case_id_fkey"
 		}).onDelete("cascade"),
 	unique("test_case_revisions_test_case_id_version_key").on(table.testCaseId, table.version),
+]);
+
+export const healEvents = pgTable("heal_events", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	resultId: uuid("result_id").notNull(),
+	testCaseId: uuid("test_case_id"),
+	scriptId: uuid("script_id"),
+	filePath: text("file_path").notNull(),
+	line: integer(),
+	brokenLocator: text("broken_locator").notNull(),
+	cause: text(),
+	evidence: jsonb().default([]).notNull(),
+	elementBox: jsonb("element_box"),
+	domSnapshotId: uuid("dom_snapshot_id"),
+	status: healStatus().default('pending_review').notNull(),
+	chosenCandidateId: uuid("chosen_candidate_id"),
+	verifiedRunId: uuid("verified_run_id"),
+	pullRequestId: uuid("pull_request_id"),
+	aiJobId: uuid("ai_job_id"),
+	reviewedBy: uuid("reviewed_by"),
+	reviewedAt: timestamp("reviewed_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("heal_events_queue_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.status.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "heal_events_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.domSnapshotId],
+			foreignColumns: [resultAttachments.id],
+			name: "heal_events_dom_snapshot_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "heal_events_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.pullRequestId],
+			foreignColumns: [pullRequests.id],
+			name: "heal_events_pull_request_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.resultId],
+			foreignColumns: [testResults.id],
+			name: "heal_events_result_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.reviewedBy],
+			foreignColumns: [users.id],
+			name: "heal_events_reviewed_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.scriptId],
+			foreignColumns: [scripts.id],
+			name: "heal_events_script_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "heal_events_test_case_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.verifiedRunId],
+			foreignColumns: [testRuns.id],
+			name: "heal_events_verified_run_id_fkey"
+		}).onDelete("set null"),
+]);
+
+export const healCandidates = pgTable("heal_candidates", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	healEventId: uuid("heal_event_id").notNull(),
+	rank: smallint().notNull(),
+	locator: text().notNull(),
+	strategy: text().notNull(),
+	confidence: real().notNull(),
+	rationale: text().default('').notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.healEventId],
+			foreignColumns: [healEvents.id],
+			name: "heal_candidates_heal_event_id_fkey"
+		}).onDelete("cascade"),
+	unique("heal_candidates_heal_event_id_rank_key").on(table.healEventId, table.rank),
+	check("heal_candidates_confidence_check", sql`(confidence >= (0)::double precision) AND (confidence <= (1)::double precision)`),
 ]);
 
 export const visualBaselines = pgTable("visual_baselines", {

@@ -12,6 +12,7 @@ import { DatabaseModule } from './db/database.module';
 import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AutomationModule } from './modules/automation/automation.module';
+import { HealingModule } from './modules/healing/healing.module';
 import { PrImpactModule } from './modules/pr-impact/pr-impact.module';
 import { VisualModule } from './modules/visual/visual.module';
 import { BugsModule } from './modules/bugs/bugs.module';
@@ -65,6 +66,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     AutomationModule,
     VisualModule,
     PrImpactModule,
+    HealingModule,
     IntegrationsModule,
     HealthModule,
   ],
