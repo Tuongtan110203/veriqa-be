@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -22,7 +23,10 @@ import {
   type Membership,
   RequireRole,
 } from '../../workspaces/roles';
-import { AssistantChatDto } from '../dto/failure-analysis.dto';
+import {
+  AssistantChatDto,
+  MessageFeedbackDto,
+} from '../dto/failure-analysis.dto';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantService } from '../services/assistant.service';
 
@@ -69,5 +73,24 @@ export class AssistantController {
   })
   chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {
     return this.assistant.chat(m, dto);
+  }
+
+  @Put('messages/:messageId/feedback')
+  @RequireRole('viewer')
+  @ApiParam({ name: 'messageId', format: 'uuid' })
+  @ApiOperation({ summary: 'Was this answer helpful (viewer+, own only)' })
+  @ApiResponse({ status: 404, description: 'ASSISTANT_MESSAGE_NOT_FOUND' })
+  feedback(
+    @CurrentMembership() m: Membership,
+    @Param(
+      'messageId',
+      new ParseUUIDPipe({
+        exceptionFactory: () => FailureAnalysisErrors.messageNotFound(),
+      }),
+    )
+    messageId: string,
+    @Body() dto: MessageFeedbackDto,
+  ) {
+    return this.assistant.feedback(m, messageId, dto.rating);
   }
 }

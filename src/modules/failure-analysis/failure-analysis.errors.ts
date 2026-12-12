@@ -26,6 +26,12 @@ export const FailureAnalysisErrors = {
       'ASSIGNEE_NOT_FOUND',
       'Assignee is not a member of this workspace.',
     ),
+  messageNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'ASSISTANT_MESSAGE_NOT_FOUND',
+      'That answer is not one of yours.',
+    ),
   conversationNotFound: () =>
     new AppException(
       HttpStatus.NOT_FOUND,

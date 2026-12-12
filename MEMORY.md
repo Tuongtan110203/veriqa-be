@@ -5,6 +5,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Current state (2026-12-12)
 
+- **Four pretend buttons made real, 2026-12-12** (`0011b`, dev + test; branch `feature/remaining`): assistant
+  helpful/not helpful stored (`assistant_messages.feedback`, no screen reads it yet), failure-analysis "Yes" records the
+  class as confirmed by a person, investigation ticks are saved (cleared on re-analyze), and Documentation has 6 real
+  guides (`FE lib/docs/articles.ts`, EN+VI — update them when behaviour changes). Known gap: the assistant context has
+  no test-case count. Landing page metrics and testimonials are still invented (user not asked to remove them yet).
 - **"Everything left" pass, 2026-12-12** (branch `feature/remaining`, both repos; the explorer + bell + permissions are
   already in `main`). Migrations `0011` (healing `auto_scan`, `visual_schedules`) and `0011a` (`pr_webhooks`)
   applied dev + test. Added: real ⌘K runs/scripts and the RUN-xxxx mock deleted; notification preferences incl. email

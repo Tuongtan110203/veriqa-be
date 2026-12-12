@@ -1057,57 +1057,6 @@ export const visualSchedules = pgTable("visual_schedules", {
 	check("visual_schedules_every_hours_check", sql`every_hours = ANY (ARRAY[1, 24, 168])`),
 ]);
 
-export const failureClusters = pgTable("failure_clusters", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	number: integer().notNull(),
-	fingerprint: text().notNull(),
-	title: text().notNull(),
-	errorMessage: text("error_message").notNull(),
-	stackTrace: text("stack_trace"),
-	classification: failureClass(),
-	classifiedBy: classifiedBy("classified_by"),
-	confidence: real(),
-	status: failureStatus().default('new').notNull(),
-	evidence: jsonb().default([]).notNull(),
-	hypotheses: jsonb().default([]).notNull(),
-	investigationSteps: jsonb("investigation_steps").default([]).notNull(),
-	fixes: jsonb().default([]).notNull(),
-	aiJobId: uuid("ai_job_id"),
-	occurrences: integer().default(0).notNull(),
-	firstSeenAt: timestamp("first_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	lastSeenAt: timestamp("last_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	assigneeId: uuid("assignee_id"),
-	resolvedBy: uuid("resolved_by"),
-	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("failure_clusters_status_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.status.asc().nullsLast().op("timestamptz_ops"), table.lastSeenAt.desc().nullsFirst().op("timestamptz_ops")),
-	foreignKey({
-			columns: [table.aiJobId],
-			foreignColumns: [aiJobs.id],
-			name: "failure_clusters_ai_job_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.assigneeId],
-			foreignColumns: [users.id],
-			name: "failure_clusters_assignee_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "failure_clusters_project_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.resolvedBy],
-			foreignColumns: [users.id],
-			name: "failure_clusters_resolved_by_fkey"
-		}).onDelete("set null"),
-	unique("failure_clusters_project_id_fingerprint_key").on(table.fingerprint, table.projectId),
-	unique("failure_clusters_project_id_number_key").on(table.number, table.projectId),
-	check("failure_clusters_confidence_check", sql`(confidence >= (0)::double precision) AND (confidence <= (1)::double precision)`),
-]);
-
 export const assistantConversations = pgTable("assistant_conversations", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	workspaceId: uuid("workspace_id").notNull(),
@@ -1150,27 +1099,6 @@ export const healingPolicies = pgTable("healing_policies", {
 			name: "healing_policies_updated_by_fkey"
 		}).onDelete("set null"),
 	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
-]);
-
-export const assistantMessages = pgTable("assistant_messages", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	conversationId: uuid("conversation_id").notNull(),
-	role: chatRole().notNull(),
-	content: text().notNull(),
-	aiJobId: uuid("ai_job_id"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
-	foreignKey({
-			columns: [table.aiJobId],
-			foreignColumns: [aiJobs.id],
-			name: "assistant_messages_ai_job_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.conversationId],
-			foreignColumns: [assistantConversations.id],
-			name: "assistant_messages_conversation_id_fkey"
-		}).onDelete("cascade"),
 ]);
 
 export const pullRequests = pgTable("pull_requests", {
@@ -1281,6 +1209,81 @@ export const prProposedTests = pgTable("pr_proposed_tests", {
 			foreignColumns: [testCases.id],
 			name: "pr_proposed_tests_test_case_id_fkey"
 		}).onDelete("set null"),
+]);
+
+export const assistantMessages = pgTable("assistant_messages", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	conversationId: uuid("conversation_id").notNull(),
+	role: chatRole().notNull(),
+	content: text().notNull(),
+	aiJobId: uuid("ai_job_id"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	feedback: smallint(),
+}, (table) => [
+	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "assistant_messages_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [assistantConversations.id],
+			name: "assistant_messages_conversation_id_fkey"
+		}).onDelete("cascade"),
+	check("assistant_messages_feedback_check", sql`feedback = ANY (ARRAY['-1'::integer, 1])`),
+]);
+
+export const failureClusters = pgTable("failure_clusters", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	number: integer().notNull(),
+	fingerprint: text().notNull(),
+	title: text().notNull(),
+	errorMessage: text("error_message").notNull(),
+	stackTrace: text("stack_trace"),
+	classification: failureClass(),
+	classifiedBy: classifiedBy("classified_by"),
+	confidence: real(),
+	status: failureStatus().default('new').notNull(),
+	evidence: jsonb().default([]).notNull(),
+	hypotheses: jsonb().default([]).notNull(),
+	investigationSteps: jsonb("investigation_steps").default([]).notNull(),
+	fixes: jsonb().default([]).notNull(),
+	aiJobId: uuid("ai_job_id"),
+	occurrences: integer().default(0).notNull(),
+	firstSeenAt: timestamp("first_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	lastSeenAt: timestamp("last_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	assigneeId: uuid("assignee_id"),
+	resolvedBy: uuid("resolved_by"),
+	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	investigationDone: integer("investigation_done").array().default([]).notNull(),
+}, (table) => [
+	index("failure_clusters_status_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.status.asc().nullsLast().op("timestamptz_ops"), table.lastSeenAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "failure_clusters_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.assigneeId],
+			foreignColumns: [users.id],
+			name: "failure_clusters_assignee_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "failure_clusters_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.resolvedBy],
+			foreignColumns: [users.id],
+			name: "failure_clusters_resolved_by_fkey"
+		}).onDelete("set null"),
+	unique("failure_clusters_project_id_fingerprint_key").on(table.fingerprint, table.projectId),
+	unique("failure_clusters_project_id_number_key").on(table.number, table.projectId),
+	check("failure_clusters_confidence_check", sql`(confidence >= (0)::double precision) AND (confidence <= (1)::double precision)`),
 ]);
 
 export const testCaseRevisions = pgTable("test_case_revisions", {

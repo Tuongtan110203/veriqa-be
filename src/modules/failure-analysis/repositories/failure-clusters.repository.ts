@@ -292,6 +292,7 @@ export class FailureClustersRepository {
         evidence: failureClusters.evidence,
         hypotheses: failureClusters.hypotheses,
         investigationSteps: failureClusters.investigationSteps,
+        investigationDone: failureClusters.investigationDone,
         fixes: failureClusters.fixes,
         aiJobId: failureClusters.aiJobId,
         occurrences: failureClusters.occurrences,
@@ -359,6 +360,8 @@ export class FailureClustersRepository {
         evidence: patch.evidence,
         hypotheses: patch.hypotheses,
         investigationSteps: patch.investigationSteps,
+        // new steps: nothing of them has been checked yet
+        investigationDone: [],
         fixes: patch.fixes,
         aiJobId: patch.aiJobId,
       })
@@ -377,6 +380,7 @@ export class FailureClustersRepository {
     patch: {
       status?: FailureStatus;
       classification?: FailureClass;
+      investigationDone?: number[];
       assigneeId?: string | null;
     },
     db: Executor = this.db,
@@ -392,6 +396,8 @@ export class FailureClustersRepository {
         updates.resolvedAt = null;
       }
     }
+    if (patch.investigationDone !== undefined)
+      updates.investigationDone = patch.investigationDone;
     if (patch.classification !== undefined) {
       updates.classification = patch.classification;
       updates.classifiedBy = 'user';
@@ -569,6 +575,7 @@ export class FailureClustersRepository {
     evidence: unknown;
     hypotheses: unknown;
     investigationSteps: unknown;
+    investigationDone?: number[];
     fixes: unknown;
     aiJobId: string | null;
     occurrences: number;
@@ -597,6 +604,7 @@ export class FailureClustersRepository {
       evidence: (row.evidence ?? []) as EvidenceItem[],
       hypotheses: (row.hypotheses ?? []) as HypothesisItem[],
       investigationSteps: (row.investigationSteps ?? []) as string[],
+      investigationDone: row.investigationDone ?? [],
       fixes: (row.fixes ?? []) as FixItem[],
       aiJobId: row.aiJobId,
       occurrences: row.occurrences,

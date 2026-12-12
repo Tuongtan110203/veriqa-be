@@ -83,10 +83,33 @@ export class AssistantRepository {
         role: assistantMessages.role,
         content: assistantMessages.content,
         createdAt: assistantMessages.createdAt,
+        feedback: assistantMessages.feedback,
       })
       .from(assistantMessages)
       .where(eq(assistantMessages.conversationId, conversationId))
       .orderBy(asc(assistantMessages.createdAt));
+  }
+
+  /** Only an answer in one of the caller's own conversations; false when there is none. */
+  async setFeedback(
+    workspaceId: string,
+    userId: string,
+    messageId: string,
+    feedback: 1 | -1 | null,
+    db: Executor = this.db,
+  ) {
+    const rows = await db
+      .update(assistantMessages)
+      .set({ feedback })
+      .where(
+        and(
+          eq(assistantMessages.id, messageId),
+          eq(assistantMessages.role, 'assistant'),
+          sql`exists (select 1 from assistant_conversations c where c.id = "assistant_messages"."conversation_id" and c.workspace_id = ${workspaceId} and c.user_id = ${userId})`,
+        ),
+      )
+      .returning({ id: assistantMessages.id });
+    return rows.length > 0;
   }
 
   async addMessage(

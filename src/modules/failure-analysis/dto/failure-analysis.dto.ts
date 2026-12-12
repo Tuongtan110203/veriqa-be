@@ -11,6 +11,10 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  ValidateIf,
 } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) =>
@@ -84,6 +88,26 @@ export class UpdateFailureClusterDto {
   @IsOptional()
   @IsUUID()
   assigneeId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Positions (from 0) of the investigation steps already done',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(19, { each: true })
+  investigationDone?: number[];
+}
+
+export class MessageFeedbackDto {
+  @ApiProperty({ enum: ['up', 'down'], nullable: true })
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(['up', 'down'])
+  rating!: 'up' | 'down' | null;
 }
 
 export class AnalyzeRunDto {

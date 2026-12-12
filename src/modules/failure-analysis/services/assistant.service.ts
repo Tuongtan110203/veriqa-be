@@ -43,6 +43,21 @@ export class AssistantService {
     return { conversation: conv, messages };
   }
 
+  async feedback(
+    m: Membership,
+    messageId: string,
+    rating: 'up' | 'down' | null,
+  ) {
+    const found = await this.assistant.setFeedback(
+      m.workspaceId,
+      m.userId,
+      messageId,
+      rating === 'up' ? 1 : rating === 'down' ? -1 : null,
+    );
+    if (!found) throw FailureAnalysisErrors.messageNotFound();
+    return { id: messageId, rating };
+  }
+
   async chat(m: Membership, dto: AssistantChatDto) {
     let conversationId = dto.conversationId;
     if (conversationId) {
