@@ -13,6 +13,7 @@ import { VisualRepository } from './repositories/visual.repository';
 import { VisualAnalysisService } from './services/visual-analysis.service';
 import { VisualCaptureService } from './services/visual-capture.service';
 import { VisualCheckService } from './services/visual-check.service';
+import { VisualScheduleService } from './services/visual-schedule.service';
 import { VisualSiteService } from './services/visual-site.service';
 import { VisualService } from './services/visual.service';
 
@@ -38,6 +39,7 @@ import { VisualService } from './services/visual.service';
     VisualAnalysisService,
     VisualSiteService,
     VisualCheckService,
+    VisualScheduleService,
     // Port → adapter. e2e tests override PageCapturer with a fake browser.
     { provide: PageCapturer, useClass: PlaywrightPageCapturer },
   ],

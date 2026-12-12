@@ -28,8 +28,10 @@ import {
 import {
   CreateTargetDto,
   SaveLoginDto,
+  ScheduleDto,
   UpdateTargetDto,
 } from '../dto/site.dto';
+import { VisualScheduleService } from '../services/visual-schedule.service';
 import { VisualCheckService } from '../services/visual-check.service';
 import { VisualSiteService } from '../services/visual-site.service';
 import { VisualErrors } from '../visual.errors';
@@ -51,6 +53,7 @@ export class VisualSiteController {
   constructor(
     private readonly site: VisualSiteService,
     private readonly checks: VisualCheckService,
+    private readonly schedules: VisualScheduleService,
   ) {}
 
   @Get()
@@ -58,6 +61,20 @@ export class VisualSiteController {
     summary: 'Pages watched and the sign-in, without the password (any member)',
   })
   get(@Param('projectId') projectId: string) {
+    return this.site.get(projectId);
+  }
+
+  @Put('schedule')
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Check the website on a timer, or stop doing so (member+)',
+  })
+  async schedule(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: ScheduleDto,
+  ) {
+    await this.schedules.set(projectId, m.userId, dto.every);
     return this.site.get(projectId);
   }
 

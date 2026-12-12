@@ -25,10 +25,11 @@ export class VisualSiteService {
   ) {}
 
   async get(projectId: string) {
-    const [login, targets, checks] = await Promise.all([
+    const [login, targets, checks, schedule] = await Promise.all([
       this.repo.login(projectId),
       this.repo.targets(projectId),
       this.repo.latestChecks(projectId, 1),
+      this.repo.schedule(projectId),
     ]);
     return {
       login: login
@@ -52,6 +53,17 @@ export class VisualSiteService {
         waitMs: t.waitMs,
       })),
       lastCheckId: checks[0]?.id ?? null,
+      schedule: schedule
+        ? {
+            every:
+              schedule.everyHours === 1
+                ? 'hourly'
+                : schedule.everyHours === 24
+                  ? 'daily'
+                  : 'weekly',
+            nextRunAt: schedule.nextRunAt,
+          }
+        : null,
       allowsPrivateHosts: this.config.allowPrivateHosts,
     };
   }

@@ -20,6 +20,7 @@ import { ExecutionErrors } from '../executions.errors';
 import { ResultsRepository } from '../repositories/results.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { EvidenceService, type UploadedFile } from './evidence.service';
+import { RunEvents } from '../run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 
 type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
@@ -29,6 +30,7 @@ type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 export class IngestService {
   constructor(
     private readonly notifications: NotificationsService,
+    private readonly events: RunEvents,
     private readonly uow: UnitOfWork,
     private readonly runs: RunsRepository,
     private readonly results: ResultsRepository,
@@ -309,6 +311,7 @@ export class IngestService {
     });
     await this.flaky.recompute(projectId);
     await this.slack.notifyRunFinished(projectId, finished);
+    this.events.ciRunFinished({ projectId, runId, failed: finished.failed });
     if (finished && finished.status === 'failed')
       await this.notifications.send({
         projectId,

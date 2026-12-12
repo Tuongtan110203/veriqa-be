@@ -24,6 +24,8 @@ import {
   scripts,
   testResults,
   testRuns,
+  workspaceMembers,
+  projects,
 } from '../../../db/schema';
 
 const e = healEvents;
@@ -52,6 +54,46 @@ export class HealingRepository {
       .insert(healingPolicies)
       .values({ projectId, ...values })
       .onConflictDoUpdate({ target: healingPolicies.projectId, set: values });
+  }
+
+  /** Who an automatic scan acts for: the person who switched it on, with their role today. */
+  async autoScanOwner(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        workspaceId: workspaceMembers.workspaceId,
+        userId: workspaceMembers.userId,
+        role: workspaceMembers.role,
+      })
+      .from(healingPolicies)
+      .innerJoin(projects, eq(projects.id, healingPolicies.projectId))
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, projects.workspaceId),
+          eq(workspaceMembers.userId, healingPolicies.updatedBy),
+        ),
+      )
+      .where(
+        and(
+          eq(healingPolicies.projectId, projectId),
+          eq(healingPolicies.autoScan, true),
+        ),
+      );
+    return row;
+  }
+
+  /** The CI run that checks a proposed fix. */
+  async verification(runId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        runId: testRuns.id,
+        status: testRuns.status,
+        passed: testRuns.passed,
+        failed: testRuns.failed,
+      })
+      .from(testRuns)
+      .where(eq(testRuns.id, runId));
+    return row;
   }
 
   // ── events ──

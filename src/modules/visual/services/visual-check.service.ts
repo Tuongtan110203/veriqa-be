@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { TokenService } from '../../security/token.service';
 import type { Membership } from '../../workspaces/roles';
 import {
@@ -30,6 +31,7 @@ export class VisualCheckService implements OnApplicationBootstrap {
     private readonly capture: VisualCaptureService,
     private readonly visual: VisualService,
     private readonly tokens: TokenService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -161,6 +163,15 @@ export class VisualCheckService implements OnApplicationBootstrap {
         errors,
         finishedAt: new Date().toISOString(),
       });
+      const changed = await this.repo.changedOfCheck(id);
+      if (changed || errors.length)
+        await this.tell(
+          projectId,
+          changed
+            ? 'The website check found changes'
+            : 'The website check could not capture some pages',
+          changed ? `${changed} pages changed` : `${errors.length} pages`,
+        );
     } catch (e) {
       // what a person can act on is shown as written; anything else is only logged
       const message =
@@ -176,7 +187,20 @@ export class VisualCheckService implements OnApplicationBootstrap {
         error: message,
         finishedAt: new Date().toISOString(),
       });
+      await this.tell(projectId, 'The website check failed', message);
     }
+  }
+
+  private tell(projectId: string, title: string, body: string) {
+    return this.notifications.send({
+      projectId,
+      roles: ['owner', 'admin', 'member'],
+      kind: 'fail',
+      event: 'run_failed',
+      title,
+      body,
+      href: `/visual-regression?project=${projectId}`,
+    });
   }
 
   /** The reason a page has no result, or null. */

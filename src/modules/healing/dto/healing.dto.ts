@@ -31,6 +31,13 @@ export class UpdateHealingPolicyDto {
   @IsOptional()
   @IsBoolean()
   openPullRequest?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Scan by itself when a CI run fails (spends AI budget)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoScan?: boolean;
 }
 
 export class ApproveHealDto {

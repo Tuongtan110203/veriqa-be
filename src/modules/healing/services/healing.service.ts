@@ -38,6 +38,7 @@ export const POLICY_DEFAULTS: Required<PolicyPatch> = {
   autoApplyMinConfidence: 0.95,
   requireRerun: true,
   openPullRequest: true,
+  autoScan: false,
 };
 
 export type PolicyPatch = {
@@ -45,6 +46,7 @@ export type PolicyPatch = {
   autoApplyMinConfidence?: number;
   requireRerun?: boolean;
   openPullRequest?: boolean;
+  autoScan?: boolean;
 };
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -69,6 +71,7 @@ export class HealingService {
           autoApplyMinConfidence: row.autoApplyMinConfidence,
           requireRerun: row.requireRerun,
           openPullRequest: row.openPullRequest,
+          autoScan: row.autoScan,
         }
       : { ...POLICY_DEFAULTS };
   }
@@ -103,7 +106,11 @@ export class HealingService {
     if (!row) throw HealErrors.notFound();
     const candidates = await this.repo.candidates(id);
     const { event } = row;
+    const verification = event.verifiedRunId
+      ? await this.repo.verification(event.verifiedRunId)
+      : undefined;
     return {
+      verification: verification ?? null,
       id: event.id,
       status: event.status,
       testTitle: row.testTitle,

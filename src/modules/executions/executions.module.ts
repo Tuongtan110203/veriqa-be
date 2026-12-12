@@ -16,6 +16,7 @@ import { IngestController } from './controllers/ingest.controller';
 import { ResultsController } from './controllers/results.controller';
 import { RunsController } from './controllers/runs.controller';
 import { FetchGithubCiClient, GithubCiClient } from './github-ci-client';
+import { RunEvents } from './run-events';
 import { AttachmentsRepository } from './repositories/attachments.repository';
 import { CiConnectionsRepository } from './repositories/ci-connections.repository';
 import { CommentsRepository } from './repositories/comments.repository';
@@ -51,6 +52,7 @@ import { RunsService } from './services/runs.service';
     GithubOAuthController,
   ],
   providers: [
+    RunEvents,
     RunsRepository,
     ResultsRepository,
     AttachmentsRepository,
@@ -67,6 +69,6 @@ import { RunsService } from './services/runs.service';
     { provide: GithubCiClient, useClass: FetchGithubCiClient },
   ],
   // The MCP server (phase 5) reads runs/results and triggers CI.
-  exports: [RunsService, ResultsService, CiConnectionsService],
+  exports: [RunsService, ResultsService, CiConnectionsService, RunEvents],
 })
 export class ExecutionsModule {}

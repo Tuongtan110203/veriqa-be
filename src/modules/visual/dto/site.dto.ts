@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -154,4 +155,10 @@ export class UpdateTargetDto {
   @Min(0)
   @Max(15_000)
   waitMs?: number;
+}
+
+export class ScheduleDto {
+  @ApiProperty({ enum: ['off', 'hourly', 'daily', 'weekly'] })
+  @IsIn(['off', 'hourly', 'daily', 'weekly'])
+  every!: 'off' | 'hourly' | 'daily' | 'weekly';
 }

@@ -10,6 +10,9 @@ import {
   visualSiteLogin,
   visualSnapshots,
   visualTargets,
+  projects,
+  visualSchedules,
+  workspaceMembers,
 } from '../../../db/schema';
 
 const t = visualTargets;
@@ -200,5 +203,89 @@ export class VisualSiteRepository {
           eq(visualSnapshots.status, 'new'),
         ),
       );
+  }
+
+  /** Pages of a check that no longer look like their approved screenshot. */
+  async changedOfCheck(checkId: string, db: Executor = this.db) {
+    const rows = await db
+      .select({ id: visualSnapshots.id })
+      .from(visualSnapshots)
+      .where(
+        and(
+          eq(visualSnapshots.checkId, checkId),
+          eq(visualSnapshots.status, 'changed'),
+        ),
+      );
+    return rows.length;
+  }
+
+  // ── schedule ──
+  async schedule(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select()
+      .from(visualSchedules)
+      .where(eq(visualSchedules.projectId, projectId));
+    return row;
+  }
+
+  async saveSchedule(
+    projectId: string,
+    everyHours: number,
+    userId: string,
+    db: Executor = this.db,
+  ) {
+    const values = {
+      everyHours,
+      updatedBy: userId,
+      nextRunAt: new Date(Date.now() + everyHours * 3_600_000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await db
+      .insert(visualSchedules)
+      .values({ projectId, ...values })
+      .onConflictDoUpdate({ target: visualSchedules.projectId, set: values });
+  }
+
+  async deleteSchedule(projectId: string, db: Executor = this.db) {
+    await db
+      .delete(visualSchedules)
+      .where(eq(visualSchedules.projectId, projectId));
+  }
+
+  /** Takes what is due and moves each to its next time in one statement. */
+  async claimDueSchedules(db: Executor = this.db) {
+    return db
+      .update(visualSchedules)
+      .set({
+        nextRunAt: sql`now() + make_interval(hours => ${visualSchedules.everyHours})`,
+      })
+      .where(sql`${visualSchedules.nextRunAt} <= now()`)
+      .returning({
+        projectId: visualSchedules.projectId,
+        userId: visualSchedules.updatedBy,
+      });
+  }
+
+  async scheduleOwner(
+    projectId: string,
+    userId: string | null,
+    db: Executor = this.db,
+  ) {
+    if (!userId) return undefined;
+    const [row] = await db
+      .select({
+        workspaceId: workspaceMembers.workspaceId,
+        userId: workspaceMembers.userId,
+        role: workspaceMembers.role,
+      })
+      .from(projects)
+      .innerJoin(
+        workspaceMembers,
+        eq(workspaceMembers.workspaceId, projects.workspaceId),
+      )
+      .where(
+        sql`${projects.id} = ${projectId} and ${workspaceMembers.userId} = ${userId} and ${projects.archivedAt} is null`,
+      );
+    return row;
   }
 }

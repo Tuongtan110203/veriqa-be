@@ -8,6 +8,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { HealingController } from './controllers/healing.controller';
 import { HealingRepository } from './repositories/healing.repository';
 import { HealingAnalysisService } from './services/healing-analysis.service';
+import { HealingAutoScanService } from './services/healing-auto-scan.service';
 import { HealingService } from './services/healing.service';
 
 /** Phase 8 — self-healing locators under /projects/:projectId/healing. */
@@ -21,6 +22,11 @@ import { HealingService } from './services/healing.service';
     StorageModule,
   ],
   controllers: [HealingController],
-  providers: [HealingRepository, HealingService, HealingAnalysisService],
+  providers: [
+    HealingRepository,
+    HealingService,
+    HealingAnalysisService,
+    HealingAutoScanService,
+  ],
 })
 export class HealingModule {}

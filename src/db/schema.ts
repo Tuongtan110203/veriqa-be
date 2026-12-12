@@ -1036,6 +1036,27 @@ export const bugAttachments = pgTable("bug_attachments", {
 		}).onDelete("set null"),
 ]);
 
+export const visualSchedules = pgTable("visual_schedules", {
+	projectId: uuid("project_id").primaryKey().notNull(),
+	everyHours: integer("every_hours").notNull(),
+	nextRunAt: timestamp("next_run_at", { withTimezone: true, mode: 'string' }).notNull(),
+	updatedBy: uuid("updated_by"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("visual_schedules_due_idx").using("btree", table.nextRunAt.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "visual_schedules_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "visual_schedules_updated_by_fkey"
+		}).onDelete("set null"),
+	check("visual_schedules_every_hours_check", sql`every_hours = ANY (ARRAY[1, 24, 168])`),
+]);
+
 export const failureClusters = pgTable("failure_clusters", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -1106,6 +1127,29 @@ export const assistantConversations = pgTable("assistant_conversations", {
 			foreignColumns: [workspaces.id],
 			name: "assistant_conversations_workspace_id_fkey"
 		}).onDelete("cascade"),
+]);
+
+export const healingPolicies = pgTable("healing_policies", {
+	projectId: uuid("project_id").primaryKey().notNull(),
+	mode: healMode().default('suggest').notNull(),
+	autoApplyMinConfidence: real("auto_apply_min_confidence").default(0.95).notNull(),
+	requireRerun: boolean("require_rerun").default(true).notNull(),
+	openPullRequest: boolean("open_pull_request").default(true).notNull(),
+	updatedBy: uuid("updated_by"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	autoScan: boolean("auto_scan").default(false).notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "healing_policies_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "healing_policies_updated_by_fkey"
+		}).onDelete("set null"),
+	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
 ]);
 
 export const assistantMessages = pgTable("assistant_messages", {
@@ -1237,28 +1281,6 @@ export const prProposedTests = pgTable("pr_proposed_tests", {
 			foreignColumns: [testCases.id],
 			name: "pr_proposed_tests_test_case_id_fkey"
 		}).onDelete("set null"),
-]);
-
-export const healingPolicies = pgTable("healing_policies", {
-	projectId: uuid("project_id").primaryKey().notNull(),
-	mode: healMode().default('suggest').notNull(),
-	autoApplyMinConfidence: real("auto_apply_min_confidence").default(0.95).notNull(),
-	requireRerun: boolean("require_rerun").default(true).notNull(),
-	openPullRequest: boolean("open_pull_request").default(true).notNull(),
-	updatedBy: uuid("updated_by"),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "healing_policies_project_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.updatedBy],
-			foreignColumns: [users.id],
-			name: "healing_policies_updated_by_fkey"
-		}).onDelete("set null"),
-	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
 ]);
 
 export const testCaseRevisions = pgTable("test_case_revisions", {
