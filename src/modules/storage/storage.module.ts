@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import type { StorageConfig } from '../../config/storage.config';
 import { FileStorage, LocalFileStorage } from './file-storage';
 import { R2FileStorage } from './r2-file-storage';
+import { StoredFilesRepository } from './stored-files.repository';
 
 /** R2_* keys set → Cloudflare R2; otherwise a local folder (STORAGE_LOCAL_DIR, default ./storage). */
 @Module({
   providers: [
+    StoredFilesRepository,
     {
       provide: FileStorage,
       inject: [ConfigService],
@@ -20,6 +22,6 @@ import { R2FileStorage } from './r2-file-storage';
       },
     },
   ],
-  exports: [FileStorage],
+  exports: [FileStorage, StoredFilesRepository],
 })
 export class StorageModule {}

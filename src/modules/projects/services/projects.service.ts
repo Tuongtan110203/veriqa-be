@@ -1,3 +1,4 @@
+import { StoredFilesRepository } from '../../storage/stored-files.repository';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
@@ -33,6 +34,7 @@ export class ProjectsService {
     private readonly projects: ProjectsRepository,
     private readonly access: WorkspaceAccessService,
     private readonly storage: FileStorage,
+    private readonly files: StoredFilesRepository,
   ) {}
 
   list(membership: Membership, opts: { q?: string; archived?: boolean }) {
@@ -86,7 +88,9 @@ export class ProjectsService {
   }
 
   async delete(projectId: string) {
+    const keys = await this.files.ofProject(projectId);
     await this.projects.delete(projectId);
+    if (keys.length) await this.storage.delete(keys).catch(() => undefined);
   }
 
   async star(membership: Membership, projectId: string, starred: boolean) {

@@ -130,3 +130,10 @@ export class ChangePasswordDto {
   @IsVeriqaPassword()
   newPassword!: string;
 }
+
+export class DeleteAccountDto {
+  @ApiProperty({ description: 'Your password, to confirm' })
+  @IsString()
+  @Length(1, 200)
+  password!: string;
+}

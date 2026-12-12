@@ -1,3 +1,5 @@
+import { FileStorage } from '../../storage/file-storage';
+import { StoredFilesRepository } from '../../storage/stored-files.repository';
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
@@ -30,6 +32,8 @@ export class WorkspacesService {
     private readonly workspaces: WorkspacesRepository,
     private readonly members: MembersRepository,
     private readonly uow: UnitOfWork,
+    private readonly files: StoredFilesRepository,
+    private readonly storage: FileStorage,
   ) {}
 
   /** Creates a workspace with a unique slug and makes `ownerId` its owner. Pass `db` to join a transaction. */
@@ -74,7 +78,10 @@ export class WorkspacesService {
   }
 
   async delete(membership: Membership) {
+    // read before the rows go: afterwards nothing says which files were theirs
+    const keys = await this.files.ofWorkspace(membership.workspaceId);
     await this.workspaces.delete(membership.workspaceId);
+    if (keys.length) await this.storage.delete(keys).catch(() => undefined);
   }
 
   private async uniqueSlug(name: string, db?: Executor): Promise<string> {
