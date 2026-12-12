@@ -1,0 +1,8 @@
+# TLS certificates are obtained automatically for both names.
+{$APP_DOMAIN} {
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	reverse_proxy api:4000
+}

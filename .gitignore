@@ -15,3 +15,6 @@ coverage/
 
 # local e2e test suite (keep on disk for `npm run test:e2e`, do not push)
 /test/
+
+# secrets of a deployment
+deploy/api.env
