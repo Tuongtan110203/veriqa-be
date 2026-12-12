@@ -313,6 +313,7 @@ export class IngestService {
       await this.notifications.send({
         projectId,
         kind: 'fail',
+        event: 'run_failed',
         title: 'CI run failed',
         body: `#${finished.number} ${finished.name} · ${finished.failed} failed`,
         href: `/executions/${finished.id}?project=${projectId}`,

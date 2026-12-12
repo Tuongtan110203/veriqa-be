@@ -84,6 +84,25 @@ const button = (href: string, label: string) => `
 ${p(`Or paste this link into your browser:<br><a href="${esc(href)}" style="color:${BRAND};word-break:break-all;font-size:13px;">${esc(href)}</a>`, 'font-size:13px;line-height:20px;')}`;
 
 export const MailTemplates = {
+  notification: (o: {
+    to: string;
+    title: string;
+    body: string;
+    url: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    subject: `Veriqa: ${o.title}`,
+    text: `${o.title}\n${o.body}\n\n${o.url}\n\nChange what you are emailed about in Settings → Notifications.`,
+    html: layout({
+      appUrl: o.appUrl,
+      preheader: o.body || o.title,
+      reason:
+        'You are receiving this because you turned on email for it in Settings → Notifications.',
+      body: h1(esc(o.title)) + p(esc(o.body)) + button(o.url, 'Open in Veriqa'),
+    }),
+  }),
+
   verificationCode: (o: {
     to: string;
     name: string;

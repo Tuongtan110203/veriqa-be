@@ -1,10 +1,31 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import { MailTemplates } from '../../mail/mail-templates';
+import { Mailer } from '../../mail/mailer';
 import type { MemberRole, Membership } from '../../workspaces/roles';
 import { NotificationsRepository } from '../repositories/notifications.repository';
 
 const LIMIT = 30;
 
+/** What a person can switch on and off, per channel. */
+export const EVENTS = [
+  'run_failed',
+  'assigned',
+  'bug_activity',
+  'ai_finished',
+  'workspace',
+] as const;
+export type NotificationEvent = (typeof EVENTS)[number];
+export type Preference = {
+  event: NotificationEvent;
+  app: boolean;
+  email: boolean;
+};
+/** In the app unless switched off; by email only when asked for. */
+const DEFAULTS = { app: true, email: false };
+
 export type Notice = {
+  event: NotificationEvent;
   /** one of the two is needed */
   workspaceId?: string;
   projectId?: string;
@@ -26,7 +47,11 @@ export type Notice = {
 export class NotificationsService {
   private readonly log = new Logger(NotificationsService.name);
 
-  constructor(private readonly repo: NotificationsRepository) {}
+  constructor(
+    private readonly repo: NotificationsRepository,
+    private readonly mailer: Mailer,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
 
   /** Never throws: a notification must not fail what it is about. */
   async send(notice: Notice) {
@@ -42,8 +67,19 @@ export class NotificationsService {
         roles: notice.roles,
       });
       const body = [project?.name, notice.body].filter(Boolean).join(' · ');
-      const rows = people
-        .filter((p) => p.userId !== notice.except)
+      const told = people.filter((p) => p.userId !== notice.except);
+      if (!told.length) return;
+      const off = await this.repo.preferences(
+        workspaceId,
+        told.map((p) => p.userId),
+        notice.event,
+      );
+      const wants = (userId: string, channel: 'in_app' | 'email') =>
+        off.find((o) => o.userId === userId && o.channel === channel)
+          ?.enabled ?? (channel === 'in_app' ? DEFAULTS.app : DEFAULTS.email);
+
+      const rows = told
+        .filter((p) => wants(p.userId, 'in_app'))
         .map((p) => ({
           userId: p.userId,
           workspaceId,
@@ -53,9 +89,63 @@ export class NotificationsService {
           href: notice.href ?? null,
         }));
       if (rows.length) await this.repo.insert(rows);
+
+      // not awaited: a slow mail server must not slow down what the notice is about
+      for (const p of told.filter((x) => wants(x.userId, 'email')))
+        void this.mailer
+          .send(
+            MailTemplates.notification({
+              to: p.email,
+              title: notice.title,
+              body,
+              url: this.cfg.appUrl.replace(/\/$/, '') + (notice.href ?? ''),
+              appUrl: this.cfg.appUrl.replace(/\/$/, ''),
+            }),
+          )
+          .catch((e: unknown) =>
+            this.log.warn(`"${notice.title}" was not emailed — ${String(e)}`),
+          );
     } catch (e) {
       this.log.warn(`"${notice.title}" was not sent — ${String(e)}`);
     }
+  }
+
+  async preferences(m: Membership) {
+    const rows = await this.repo.preferences(m.workspaceId, [m.userId]);
+    const value = (event: string, channel: string, fallback: boolean) =>
+      rows.find((r) => r.event === event && r.channel === channel)?.enabled ??
+      fallback;
+    return {
+      /** false = no mail server is set up, so nothing would arrive */
+      emailDelivers: this.mailer.delivers,
+      events: EVENTS.map((event) => ({
+        event,
+        app: value(event, 'in_app', DEFAULTS.app),
+        email: value(event, 'email', DEFAULTS.email),
+      })),
+    };
+  }
+
+  async setPreferences(m: Membership, events: Preference[]) {
+    await this.repo.savePreferences(
+      events.flatMap((e) => [
+        {
+          userId: m.userId,
+          workspaceId: m.workspaceId,
+          event: e.event,
+          channel: 'in_app' as const,
+          enabled: e.app,
+        },
+        {
+          userId: m.userId,
+          workspaceId: m.workspaceId,
+          event: e.event,
+          channel: 'email' as const,
+          enabled: e.email,
+        },
+      ]),
+    );
+    return this.preferences(m);
   }
 
   async inbox(m: Membership) {

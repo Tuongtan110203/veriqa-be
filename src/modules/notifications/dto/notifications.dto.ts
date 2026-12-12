@@ -1,11 +1,45 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
+  ArrayUnique,
   IsArray,
+  IsBoolean,
+  IsIn,
   IsOptional,
   IsUUID,
+  ValidateNested,
 } from 'class-validator';
+import {
+  EVENTS,
+  type NotificationEvent,
+} from '../services/notifications.service';
+
+export class PreferenceDto {
+  @ApiProperty({ enum: EVENTS })
+  @IsIn(EVENTS)
+  event!: NotificationEvent;
+
+  @ApiProperty()
+  @IsBoolean()
+  app!: boolean;
+
+  @ApiProperty()
+  @IsBoolean()
+  email!: boolean;
+}
+
+export class SavePreferencesDto {
+  @ApiProperty({ type: [PreferenceDto] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(EVENTS.length)
+  @ArrayUnique((p: PreferenceDto) => p.event)
+  @ValidateNested({ each: true })
+  @Type(() => PreferenceDto)
+  events!: PreferenceDto[];
+}
 
 export class MarkReadDto {
   @ApiPropertyOptional({

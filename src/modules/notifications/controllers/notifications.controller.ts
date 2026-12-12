@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -16,7 +17,7 @@ import {
 } from '@nestjs/swagger';
 import { WorkspaceRoleGuard } from '../../workspaces/guards/workspace-role.guard';
 import { CurrentMembership, type Membership } from '../../workspaces/roles';
-import { MarkReadDto } from '../dto/notifications.dto';
+import { MarkReadDto, SavePreferencesDto } from '../dto/notifications.dto';
 import { NotificationsService } from '../services/notifications.service';
 
 @ApiTags('notifications')
@@ -44,5 +45,20 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Mark my notifications as read (any member)' })
   read(@CurrentMembership() m: Membership, @Body() dto: MarkReadDto) {
     return this.notifications.markRead(m, dto.ids);
+  }
+
+  @Get('preferences')
+  @ApiOperation({ summary: 'What I want to be told about (any member)' })
+  preferences(@CurrentMembership() m: Membership) {
+    return this.notifications.preferences(m);
+  }
+
+  @Put('preferences')
+  @ApiOperation({ summary: 'Change my notification preferences (any member)' })
+  setPreferences(
+    @CurrentMembership() m: Membership,
+    @Body() dto: SavePreferencesDto,
+  ) {
+    return this.notifications.setPreferences(m, dto.events);
   }
 }

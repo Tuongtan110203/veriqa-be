@@ -1,5 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { and, count, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -7,9 +16,11 @@ import {
 } from '../../../db/database.module';
 import {
   failureClusters,
+  notificationPreferences,
   notifications,
   projects,
   testRuns,
+  users,
   workspaceMembers,
 } from '../../../db/schema';
 import type { MemberRole } from '../../workspaces/roles';
@@ -42,8 +53,9 @@ export class NotificationsRepository {
       filter.roles ? inArray(workspaceMembers.role, filter.roles) : undefined,
     ];
     return db
-      .select({ userId: workspaceMembers.userId })
+      .select({ userId: workspaceMembers.userId, email: users.email })
       .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(and(...where));
   }
 
@@ -105,6 +117,40 @@ export class NotificationsRepository {
           ids ? inArray(n.id, ids) : undefined,
         ),
       );
+  }
+
+  // ── preferences ──
+  preferences(
+    workspaceId: string,
+    userIds: string[],
+    event?: string,
+    db: Executor = this.db,
+  ) {
+    const p = notificationPreferences;
+    return db
+      .select()
+      .from(p)
+      .where(
+        and(
+          eq(p.workspaceId, workspaceId),
+          inArray(p.userId, userIds),
+          event ? eq(p.event, event) : undefined,
+        ),
+      );
+  }
+
+  async savePreferences(
+    rows: (typeof notificationPreferences.$inferInsert)[],
+    db: Executor = this.db,
+  ) {
+    const p = notificationPreferences;
+    await db
+      .insert(p)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [p.userId, p.workspaceId, p.event, p.channel],
+        set: { enabled: sql`excluded.enabled` },
+      });
   }
 
   // ── sidebar counts ──

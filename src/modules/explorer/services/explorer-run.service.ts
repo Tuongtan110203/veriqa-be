@@ -158,6 +158,7 @@ export class ExplorerRunService {
       projectId: plan.projectId,
       to: [plan.startedBy],
       kind: failure ? 'fail' : 'ai',
+      event: 'ai_finished',
       title: failure ? 'AI Explorer stopped early' : 'AI Explorer finished',
       body: failure ?? outcome.summary,
       href: `/ai-explorer?project=${plan.projectId}`,

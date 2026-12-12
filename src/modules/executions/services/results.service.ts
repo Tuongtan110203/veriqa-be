@@ -152,6 +152,7 @@ export class ResultsService {
       to: [assigneeId],
       except: m.userId,
       kind: 'mention',
+      event: 'assigned',
       title: 'Tests assigned to you',
       body: `${tests} tests`,
       href: `/executions/${runId}?project=${projectId}`,

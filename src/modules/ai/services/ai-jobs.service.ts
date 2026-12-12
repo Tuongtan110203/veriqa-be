@@ -156,6 +156,7 @@ export class AiJobsService implements OnApplicationBootstrap {
       projectId: job.projectId ?? undefined,
       to: [job.requestedBy],
       kind: error === null ? 'ai' : 'fail',
+      event: 'ai_finished',
       title: error === null ? about.done : about.failed,
       body: error ?? '',
       href: about.href,

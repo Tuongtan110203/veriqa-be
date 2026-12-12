@@ -135,6 +135,7 @@ export class InvitationsService {
       roles: ['owner', 'admin'],
       except: userId,
       kind: 'info',
+      event: 'workspace',
       title: 'Someone joined the workspace',
       body: email,
       href: '/settings?tab=workspace',

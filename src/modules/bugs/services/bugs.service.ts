@@ -247,6 +247,8 @@ export class BugsService {
       to,
       except: m.userId,
       kind: 'mention',
+      event:
+        title === 'A bug was assigned to you' ? 'assigned' : 'bug_activity',
       title,
       body: `${bug.code} ${bug.title}`,
       href: `/bugs?project=${projectId}&bug=${bug.id}`,

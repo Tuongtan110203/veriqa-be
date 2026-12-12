@@ -39,6 +39,7 @@ export class MembersService {
         to: [targetUserId],
         except: actor.userId,
         kind: 'info',
+        event: 'workspace',
         title: 'Your role was changed',
         body: role,
         href: '/settings?tab=workspace',
