@@ -1,7 +1,11 @@
 import { SlackService } from '../../integrations/services/slack.service';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { timingSafeEqual } from 'node:crypto';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { WithMeta } from '../../../common/http/api-response';
 import { UnitOfWork } from '../../../db/database.module';
+import { ProjectsService } from '../../projects/services/projects.service';
+import { TokenService } from '../../security/token.service';
 import { FileStorage } from '../../storage/file-storage';
 import { type Membership, Roles } from '../../workspaces/roles';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
@@ -21,6 +25,7 @@ import {
 } from '../repositories/results.repository';
 import { type RunRow, RunsRepository } from '../repositories/runs.repository';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 
 const OPEN: RunRow['status'][] = ['queued', 'running'];
 
@@ -38,6 +43,10 @@ export class RunsService {
     private readonly access: WorkspaceAccessService,
     private readonly uow: UnitOfWork,
     private readonly slack: SlackService,
+    private readonly realtime: RealtimeService,
+    private readonly tokens: TokenService,
+    private readonly projects: ProjectsService,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
 
   async list(projectId: string, q: ListRunsQuery) {
@@ -134,6 +143,7 @@ export class RunsService {
       body: `${dto.name} · ${cases.length} tests`,
       href: `/executions/${runId}?project=${projectId}`,
     });
+    this.realtime.emitToWorkspace(m.workspaceId, 'executions', projectId);
     return this.get(projectId, runId);
   }
 
@@ -291,5 +301,82 @@ export class RunsService {
     } catch {
       throw ExecutionErrors.assigneeNotMember();
     }
+  }
+
+  async createShareLink(projectId: string, runId: string) {
+    await this.get(projectId, runId);
+    const encoded = Buffer.from(
+      JSON.stringify({ p: projectId, r: runId }),
+      'utf8',
+    ).toString('base64url');
+    const sig = this.tokens.hash('run_share', encoded);
+    const token = `${encoded}.${sig}`;
+    return {
+      token,
+      shareUrl: `${this.cfg.appUrl.replace(/\/$/, '')}/share/run/${token}`,
+    };
+  }
+
+  async getPublicReport(token: string) {
+    const dot = token.indexOf('.');
+    if (dot <= 0) throw ExecutionErrors.runNotFound();
+    const encoded = token.slice(0, dot);
+    const sig = token.slice(dot + 1);
+    const expected = this.tokens.hash('run_share', encoded);
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(sig, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw ExecutionErrors.runNotFound();
+    }
+
+    let parsed: { p?: string; r?: string };
+    try {
+      parsed = JSON.parse(
+        Buffer.from(encoded, 'base64url').toString('utf8'),
+      ) as { p?: string; r?: string };
+    } catch {
+      throw ExecutionErrors.runNotFound();
+    }
+    if (!parsed.p || !parsed.r) throw ExecutionErrors.runNotFound();
+
+    const [project, run, results] = await Promise.all([
+      this.projects.findById(parsed.p),
+      this.get(parsed.p, parsed.r),
+      this.results.list(parsed.r, {}, { page: 1, pageSize: 200 }),
+    ]);
+
+    return {
+      project: project
+        ? { key: project.key, name: project.name }
+        : { key: '', name: '' },
+      run: {
+        id: run.id,
+        number: run.number,
+        name: run.name,
+        kind: run.kind,
+        status: run.status,
+        environment: run.environment,
+        branch: run.branch,
+        build: run.build,
+        total: run.total,
+        passed: run.passed,
+        failed: run.failed,
+        blocked: run.blocked,
+        flaky: run.flaky,
+        skipped: run.skipped,
+        untested: run.untested,
+        durationMs: run.durationMs,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+      },
+      results: results.items.map((r) => ({
+        id: r.id,
+        caseCode: r.caseCode,
+        title: r.title,
+        status: r.status,
+        durationMs: r.durationMs,
+        errorMessage: null as string | null,
+      })),
+    };
   }
 }

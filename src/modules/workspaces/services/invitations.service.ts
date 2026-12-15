@@ -11,6 +11,7 @@ import {
 import { InvitationsRepository } from '../repositories/invitations.repository';
 import { MembersRepository } from '../repositories/members.repository';
 import { WorkspacesRepository } from '../repositories/workspaces.repository';
+import { PlanLimitsService } from './plan-limits.service';
 import {
   type AssignableRole,
   type Membership,
@@ -19,6 +20,7 @@ import {
 } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 
 /** Invite by email → single-use link (7 days) → the invited user accepts and becomes a member. */
 @Injectable()
@@ -32,6 +34,8 @@ export class InvitationsService {
     private readonly tokens: TokenService,
     private readonly mailer: Mailer,
     private readonly uow: UnitOfWork,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
 
@@ -48,6 +52,7 @@ export class InvitationsService {
   ) {
     if (!Roles.outranks(actor.role, role))
       throw WorkspaceErrors.cannotManageMember();
+    await this.planLimits.assertEditorSlot(actor.workspaceId, role);
 
     const existing = await this.users.findByEmail(email);
     if (existing && (await this.members.find(actor.workspaceId, existing.id))) {
@@ -77,6 +82,17 @@ export class InvitationsService {
         appUrl: this.cfg.appUrl,
       }),
     );
+    await this.notifications.send({
+      workspaceId: actor.workspaceId,
+      roles: ['owner', 'admin'],
+      except: actor.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'A teammate was invited to the workspace',
+      body: `${email} invited as ${role} by ${inviter.name}`,
+      href: '/settings?tab=workspace',
+    });
+    this.realtime.emitToWorkspace(actor.workspaceId, 'workspace');
     return {
       id: invitation.id,
       email: invitation.email,
@@ -137,9 +153,10 @@ export class InvitationsService {
       kind: 'info',
       event: 'workspace',
       title: 'Someone joined the workspace',
-      body: email,
+      body: `${email} accepted the invitation and joined the workspace`,
       href: '/settings?tab=workspace',
     });
+    this.realtime.emitToWorkspace(workspaceId, 'workspace');
   }
 
   /**

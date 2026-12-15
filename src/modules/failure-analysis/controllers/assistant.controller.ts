@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -25,6 +26,7 @@ import {
 } from '../../workspaces/roles';
 import {
   AssistantChatDto,
+  ListFeedbackQuery,
   MessageFeedbackDto,
 } from '../dto/failure-analysis.dto';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
@@ -65,6 +67,19 @@ export class AssistantController {
     return this.assistant.getConversation(m, conversationId);
   }
 
+  @Get('feedback')
+  @RequireRole('admin')
+  @ApiOperation({
+    summary: 'Rated answers of the whole workspace, with totals (admin+)',
+  })
+  @ApiResponse({ status: 403, description: 'INSUFFICIENT_ROLE' })
+  listFeedback(
+    @CurrentMembership() m: Membership,
+    @Query() q: ListFeedbackQuery,
+  ) {
+    return this.assistant.listFeedback(m, q);
+  }
+
   @Post('chat')
   @HttpCode(HttpStatus.OK)
   @RequireRole('member')
@@ -72,6 +87,7 @@ export class AssistantController {
     summary:
       'Send a message to the workspace AI assistant (member+: it spends AI budget)',
   })
+  @ApiResponse({ status: 502, description: 'AI_FAILED' })
   chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {
     return this.assistant.chat(m, dto);
   }

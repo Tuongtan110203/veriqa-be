@@ -18,7 +18,14 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import {
+  acceptanceCriteria,
+  criterionTestCases,
   projects,
+  pullRequests,
+  requirements,
+  requirementTestCases,
+  scripts,
+  scriptTestCases,
   suites,
   tags,
   testCases,
@@ -255,19 +262,134 @@ export class TestCasesRepository {
       )
       .limit(1);
     if (!row) return undefined;
-    const [[text], steps] = await Promise.all([
+    const [[text], steps, linkedRequirements, linkedScripts] =
+      await Promise.all([
+        db
+          .select({
+            preconditions: c.preconditions,
+            body: c.body,
+            createdBy: c.createdBy,
+            deletedAt: c.deletedAt,
+          })
+          .from(c)
+          .where(eq(c.id, id)),
+        this.steps(id, db),
+        this.linkedRequirements(id, db),
+        this.linkedScripts(id, db),
+      ]);
+    return { ...row, ...text, steps, linkedRequirements, linkedScripts };
+  }
+
+  private async linkedRequirements(caseId: string, db: Executor = this.db) {
+    const [direct, byCriterion] = await Promise.all([
       db
         .select({
-          preconditions: c.preconditions,
-          body: c.body,
-          createdBy: c.createdBy,
-          deletedAt: c.deletedAt,
+          id: requirements.id,
+          number: requirements.number,
+          title: requirements.title,
+          status: requirements.status,
         })
-        .from(c)
-        .where(eq(c.id, id)),
-      this.steps(id, db),
+        .from(requirementTestCases)
+        .innerJoin(
+          requirements,
+          eq(requirements.id, requirementTestCases.requirementId),
+        )
+        .where(eq(requirementTestCases.testCaseId, caseId))
+        .orderBy(asc(requirements.number)),
+      db
+        .select({
+          reqId: requirements.id,
+          reqNumber: requirements.number,
+          reqTitle: requirements.title,
+          reqStatus: requirements.status,
+          id: acceptanceCriteria.id,
+          code: acceptanceCriteria.code,
+          text: acceptanceCriteria.text,
+          position: acceptanceCriteria.position,
+        })
+        .from(criterionTestCases)
+        .innerJoin(
+          acceptanceCriteria,
+          eq(acceptanceCriteria.id, criterionTestCases.criterionId),
+        )
+        .innerJoin(
+          requirements,
+          eq(requirements.id, acceptanceCriteria.requirementId),
+        )
+        .where(eq(criterionTestCases.testCaseId, caseId))
+        .orderBy(asc(requirements.number), asc(acceptanceCriteria.position)),
     ]);
-    return { ...row, ...text, steps };
+
+    const map = new Map<
+      string,
+      {
+        id: string;
+        number: number;
+        code: string;
+        title: string;
+        status: string;
+        criteria: { id: string; code: string; text: string }[];
+      }
+    >();
+    for (const r of direct) {
+      map.set(r.id, {
+        id: r.id,
+        number: r.number,
+        code: `REQ-${r.number}`,
+        title: r.title,
+        status: r.status,
+        criteria: [],
+      });
+    }
+    for (const row of byCriterion) {
+      let entry = map.get(row.reqId);
+      if (!entry) {
+        entry = {
+          id: row.reqId,
+          number: row.reqNumber,
+          code: `REQ-${row.reqNumber}`,
+          title: row.reqTitle,
+          status: row.reqStatus,
+          criteria: [],
+        };
+        map.set(row.reqId, entry);
+      }
+      if (!entry.criteria.some((x) => x.id === row.id)) {
+        entry.criteria.push({ id: row.id, code: row.code, text: row.text });
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => a.number - b.number)
+      .map((r) => ({
+        id: r.id,
+        code: r.code,
+        title: r.title,
+        status: r.status,
+        criteria: r.criteria,
+      }));
+  }
+
+  private linkedScripts(caseId: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: scripts.id,
+        path: scripts.path,
+        status: scripts.status,
+        lineCount: sql<number>`coalesce(${scripts.lineCount}, 0)`,
+        lastResult: scripts.lastResult,
+        content: scripts.content,
+        pullRequest: sql<{
+          number: number;
+          url: string;
+          state: string;
+        } | null>`case when ${pullRequests.id} is null then null else json_build_object('number', ${pullRequests.number}, 'url', ${pullRequests.url}, 'state', ${pullRequests.state}) end`,
+        updatedAt: scripts.updatedAt,
+      })
+      .from(scriptTestCases)
+      .innerJoin(scripts, eq(scripts.id, scriptTestCases.scriptId))
+      .leftJoin(pullRequests, eq(pullRequests.id, scripts.pullRequestId))
+      .where(eq(scriptTestCases.testCaseId, caseId))
+      .orderBy(asc(scripts.path));
   }
 
   async findIdByNumber(

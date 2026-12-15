@@ -28,6 +28,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: "4000"
+      TRUST_PROXY: "1" # Caddy
       DATABASE_URL: postgres://veriqa:${POSTGRES_PASSWORD}@db:5432/veriqa
       APP_URL: https://${APP_DOMAIN}
       CORS_ORIGIN: https://${APP_DOMAIN}

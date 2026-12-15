@@ -18,6 +18,7 @@ import {
   failureClusters,
   notificationPreferences,
   notifications,
+  projectMembers,
   projects,
   testRuns,
   users,
@@ -39,10 +40,10 @@ export class NotificationsRepository {
     return row;
   }
 
-  /** Current members only: nobody outside the workspace is ever told anything about it. */
+  /** Current members only: nobody outside the workspace (or hidden from the project) is told. */
   members(
     workspaceId: string,
-    filter: { userIds?: string[]; roles?: MemberRole[] },
+    filter: { userIds?: string[]; roles?: MemberRole[]; projectId?: string },
     db: Executor = this.db,
   ) {
     const where: (SQL | undefined)[] = [
@@ -51,6 +52,9 @@ export class NotificationsRepository {
         ? inArray(workspaceMembers.userId, filter.userIds)
         : undefined,
       filter.roles ? inArray(workspaceMembers.role, filter.roles) : undefined,
+      filter.projectId
+        ? sql`not (${workspaceMembers.role} not in ('owner', 'admin') and exists (select 1 from ${projectMembers} pm where pm.project_id = ${filter.projectId} and pm.user_id = ${workspaceMembers.userId} and pm.hidden))`
+        : undefined,
     ];
     return db
       .select({ userId: workspaceMembers.userId, email: users.email })
@@ -154,7 +158,11 @@ export class NotificationsRepository {
   }
 
   // ── sidebar counts ──
-  async runningRuns(workspaceId: string, db: Executor = this.db) {
+  async runningRuns(
+    workspaceId: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
     const [row] = await db
       .select({ n: count() })
       .from(testRuns)
@@ -164,12 +172,19 @@ export class NotificationsRepository {
           eq(projects.workspaceId, workspaceId),
           isNull(projects.archivedAt),
           eq(testRuns.status, 'running'),
+          visibleToUserId
+            ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
+            : undefined,
         ),
       );
     return row.n;
   }
 
-  async newFailures(workspaceId: string, db: Executor = this.db) {
+  async newFailures(
+    workspaceId: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
     const [row] = await db
       .select({ n: count() })
       .from(failureClusters)
@@ -179,6 +194,9 @@ export class NotificationsRepository {
           eq(projects.workspaceId, workspaceId),
           isNull(projects.archivedAt),
           eq(failureClusters.status, 'new'),
+          visibleToUserId
+            ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
+            : undefined,
         ),
       );
     return row.n;

@@ -69,6 +69,17 @@ export class UpdateResultDto {
   @IsIn(MANUAL_RESULTS)
   status?: ManualResult;
 
+  @ApiPropertyOptional({
+    description: 'Optional project custom status tag',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Transform(trim)
+  @IsString()
+  @MaxLength(60)
+  customStatus?: string | null;
+
   @ApiPropertyOptional({ description: 'What actually happened' })
   @IsOptional()
   @Transform(trim)
@@ -105,6 +116,17 @@ export class BulkUpdateResultsDto {
   @IsIn(MANUAL_RESULTS)
   status?: ManualResult;
 
+  @ApiPropertyOptional({
+    description: 'Optional project custom status tag',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Transform(trim)
+  @IsString()
+  @MaxLength(60)
+  customStatus?: string | null;
+
   @ApiPropertyOptional({ format: 'uuid', nullable: true })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -117,6 +139,17 @@ export class UpdateStepDto {
   @IsOptional()
   @IsIn(MANUAL_RESULTS)
   status?: ManualResult;
+
+  @ApiPropertyOptional({
+    description: 'Optional project custom status tag',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Transform(trim)
+  @IsString()
+  @MaxLength(60)
+  customStatus?: string | null;
 
   @ApiPropertyOptional({ description: 'What actually happened at this step' })
   @IsOptional()

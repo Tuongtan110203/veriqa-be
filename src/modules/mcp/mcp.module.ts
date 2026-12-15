@@ -1,9 +1,16 @@
 import { Module } from '@nestjs/common';
 import { ApiTokensModule } from '../api-tokens/api-tokens.module';
+import { AutomationModule } from '../automation/automation.module';
+import { BugsModule } from '../bugs/bugs.module';
 import { ExecutionsModule } from '../executions/executions.module';
+import { ExplorerModule } from '../explorer/explorer.module';
 import { FailureAnalysisModule } from '../failure-analysis/failure-analysis.module';
+import { HealingModule } from '../healing/healing.module';
+import { PrImpactModule } from '../pr-impact/pr-impact.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { RequirementsModule } from '../requirements/requirements.module';
 import { TestManagementModule } from '../test-management/test-management.module';
+import { VisualModule } from '../visual/visual.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { McpSettingsController } from './controllers/mcp-settings.controller';
 import { McpController } from './controllers/mcp.controller';
@@ -19,10 +26,18 @@ import { McpService } from './services/mcp.service';
     WorkspacesModule,
     ProjectsModule,
     TestManagementModule,
+    RequirementsModule,
+    BugsModule,
+    AutomationModule,
+    HealingModule,
+    VisualModule,
+    PrImpactModule,
+    ExplorerModule,
     ExecutionsModule,
     FailureAnalysisModule,
   ],
   controllers: [McpController, McpSettingsController],
   providers: [McpRepository, McpSettingsService, McpToolsService, McpService],
+  exports: [McpSettingsService],
 })
 export class McpModule {}

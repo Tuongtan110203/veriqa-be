@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
   InjectDb,
 } from '../../../db/database.module';
-import { users } from '../../../db/schema';
+import { accounts, users } from '../../../db/schema';
 
 export type User = typeof users.$inferSelect;
 /** Minimal identity attached to authenticated requests. */
@@ -89,11 +89,86 @@ export class UsersRepository {
   }
 
   async create(
-    data: { email: string; name: string; passwordHash: string },
+    data: {
+      email: string;
+      name: string;
+      passwordHash: string | null;
+      avatarUrl?: string | null;
+      verified?: boolean;
+    },
     db: Executor = this.db,
   ): Promise<UserIdentity> {
-    const [row] = await db.insert(users).values(data).returning(identity);
+    const [row] = await db
+      .insert(users)
+      .values({
+        email: data.email,
+        name: data.name,
+        passwordHash: data.passwordHash,
+        avatarUrl: data.avatarUrl ?? null,
+        emailVerifiedAt: data.verified ? sql`now()` : null,
+      })
+      .returning(identity);
     return row;
+  }
+
+  async findByProviderAccount(
+    provider: string,
+    providerAccountId: string,
+    db: Executor = this.db,
+  ): Promise<User | undefined> {
+    const [row] = await db
+      .select({ user: users })
+      .from(accounts)
+      .innerJoin(users, eq(users.id, accounts.userId))
+      .where(
+        and(
+          eq(accounts.provider, provider),
+          eq(accounts.providerAccountId, providerAccountId),
+        ),
+      )
+      .limit(1);
+    return row?.user;
+  }
+
+  async upsertOAuthAccount(
+    data: {
+      userId: string;
+      provider: string;
+      providerAccountId: string;
+      accessToken?: string | null;
+      refreshToken?: string | null;
+      expiresAt?: number | null;
+      tokenType?: string | null;
+      scope?: string | null;
+      idToken?: string | null;
+    },
+    db: Executor = this.db,
+  ) {
+    await db
+      .insert(accounts)
+      .values({
+        userId: data.userId,
+        type: 'oauth',
+        provider: data.provider,
+        providerAccountId: data.providerAccountId,
+        accessToken: data.accessToken ?? null,
+        refreshToken: data.refreshToken ?? null,
+        expiresAt: data.expiresAt ?? null,
+        tokenType: data.tokenType ?? null,
+        scope: data.scope ?? null,
+        idToken: data.idToken ?? null,
+      })
+      .onConflictDoUpdate({
+        target: [accounts.provider, accounts.providerAccountId],
+        set: {
+          accessToken: data.accessToken ?? null,
+          ...(data.refreshToken ? { refreshToken: data.refreshToken } : {}),
+          expiresAt: data.expiresAt ?? null,
+          tokenType: data.tokenType ?? null,
+          scope: data.scope ?? null,
+          idToken: data.idToken ?? null,
+        },
+      });
   }
 
   /** Sets email_verified_at once (keeps the first verification time). */

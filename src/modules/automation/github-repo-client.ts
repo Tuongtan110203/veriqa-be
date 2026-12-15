@@ -28,7 +28,20 @@ export type PullFile = {
 };
 
 /** Port: writing a file to a branch of a GitHub repository and opening a pull request for it. */
+export type CommitStatus = {
+  state: 'pending' | 'success' | 'failure' | 'error';
+  description: string;
+  context: string;
+  targetUrl: string;
+};
+
 export abstract class GithubRepoClient {
+  /** A mark on one commit, shown on its pull request (check runs need a GitHub App; statuses do not). */
+  abstract setStatus(
+    r: RepoRef,
+    sha: string,
+    status: CommitStatus,
+  ): Promise<void>;
   /** Every file of the branch with its size. */
   abstract listFiles(
     r: RepoRef,
@@ -243,6 +256,19 @@ export class FetchGithubRepoClient extends GithubRepoClient {
       body: JSON.stringify({ body }),
     });
     return String(c.id);
+  }
+
+  async setStatus(r: RepoRef, sha: string, status: CommitStatus) {
+    await this.gh(r, `/statuses/${encodeURIComponent(sha)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        state: status.state,
+        // GitHub cuts off at 140 characters and refuses longer ones
+        description: status.description.slice(0, 140),
+        context: status.context,
+        target_url: status.targetUrl,
+      }),
+    });
   }
 
   async updateComment(r: RepoRef, commentId: string, body: string) {

@@ -3,8 +3,11 @@ import { AppException } from '../../../common/app.exception';
 import { UnitOfWork } from '../../../db/database.module';
 import { LlmError } from '../../ai/llm-client';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 import { TestCasesService } from '../../test-management/services/test-cases.service';
 import type { Membership } from '../../workspaces/roles';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import type {
   AddCriteriaDto,
   LinkTestCaseDto,
@@ -60,6 +63,9 @@ export class RequirementsService {
     private readonly uow: UnitOfWork,
     private readonly notion: NotionClient,
     private readonly notionConnection: NotionConnectionService,
+    private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   list(projectId: string) {
@@ -92,6 +98,7 @@ export class RequirementsService {
     dto: UploadRequirementDto,
   ) {
     if (!file) throw RequirementErrors.fileRequired();
+    await this.planLimits.assertStorageSlot(m.workspaceId, file.size);
     // multer decodes multipart file names as latin1; browsers send UTF-8 (Vietnamese names).
     const fileName = Buffer.from(file.originalname, 'latin1')
       .toString('utf8')
@@ -124,7 +131,18 @@ export class RequirementsService {
         await this.requirements.update(id, { error: e.message });
       }
     }
-    return this.get(projectId, id);
+    const req = await this.get(projectId, id);
+    await this.notifications.send({
+      projectId,
+      except: m.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'A requirement document was uploaded',
+      body: `${req.title} (${fileName})`,
+      href: '/requirements',
+    });
+    this.realtime.emitToWorkspace(m.workspaceId, 'requirements', projectId);
+    return req;
   }
 
   async importFromNotion(
@@ -207,7 +225,23 @@ export class RequirementsService {
       }
     }
 
-    return Promise.all(createdIds.map((id) => this.get(projectId, id)));
+    const items = await Promise.all(
+      createdIds.map((id) => this.get(projectId, id)),
+    );
+    await this.notifications.send({
+      projectId,
+      except: m.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'Requirements were imported from Notion',
+      body: `${items.length} page(s): ${items
+        .map((r) => r.title)
+        .slice(0, 3)
+        .join(', ')}${items.length > 3 ? '…' : ''}`,
+      href: '/requirements',
+    });
+    this.realtime.emitToWorkspace(m.workspaceId, 'requirements', projectId);
+    return items;
   }
 
   async syncFromNotion(
@@ -424,9 +458,19 @@ export class RequirementsService {
     return this.get(projectId, id);
   }
 
-  async remove(projectId: string, id: string) {
-    await this.require(projectId, id);
+  async remove(m: Membership, projectId: string, id: string) {
+    const req = await this.require(projectId, id);
     await this.requirements.remove(id);
+    await this.notifications.send({
+      projectId,
+      except: m.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'A requirement document was deleted',
+      body: `${req.code} · ${req.title}`,
+      href: '/requirements',
+    });
+    this.realtime.emitToWorkspace(m.workspaceId, 'requirements', projectId);
   }
 
   /* ---------- traceability ---------- */

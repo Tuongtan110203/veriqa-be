@@ -1,6 +1,11 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import type { z } from 'zod';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import {
+  type RealtimeDomain,
+  RealtimeService,
+} from '../../realtime/realtime.service';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { AiCatalog } from '../catalog';
 import { LlmClient, LlmError, type LlmRequest } from '../llm-client';
 import {
@@ -53,6 +58,8 @@ export class AiJobsService implements OnApplicationBootstrap {
     private readonly llm: LlmClient,
     private readonly catalog: AiCatalog,
     private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -71,6 +78,7 @@ export class AiJobsService implements OnApplicationBootstrap {
     tier: 'default' | 'light';
     input: Record<string, unknown>;
   }): Promise<{ job: AiJobRow; target: AiTarget }> {
+    await this.planLimits.assertAiTurnAllowed(input.workspaceId, input.kind);
     const target = await this.settings.target(input.workspaceId, input.tier);
     const job = await this.jobs.create({
       workspaceId: input.workspaceId,
@@ -161,6 +169,21 @@ export class AiJobsService implements OnApplicationBootstrap {
       body: error ?? '',
       href: about.href,
     });
+    const domain: RealtimeDomain | null =
+      job.kind === 'test_generation'
+        ? 'test_cases'
+        : job.kind === 'script_generation'
+          ? 'automation'
+          : job.kind === 'requirement_analysis'
+            ? 'requirements'
+            : null;
+    if (domain) {
+      this.realtime.emitToWorkspace(
+        job.workspaceId,
+        domain,
+        job.projectId ?? undefined,
+      );
+    }
   }
 
   find(jobId: string) {

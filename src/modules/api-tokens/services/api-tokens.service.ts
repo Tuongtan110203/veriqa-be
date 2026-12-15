@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Executor } from '../../../db/database.module';
 import { WithMeta } from '../../../common/http/api-response';
 import { ProjectErrors } from '../../projects/projects.errors';
 import { ProjectsService } from '../../projects/services/projects.service';
@@ -64,6 +65,47 @@ export class ApiTokensService {
 
     const apiToken = await this.repo.findViewById(membership.workspaceId, id);
     return { token: raw, apiToken };
+  }
+
+  /** An access token handed out by another flow (OAuth). Returns it once. */
+  async issue(
+    token: {
+      workspaceId: string;
+      userId: string;
+      name: string;
+      scopes: string[];
+      expiresAt: string;
+    },
+    db?: Executor,
+  ) {
+    const raw = `vq_live_${this.tokens.random()}`;
+    const { userId, ...rest } = token;
+    const { id } = await this.repo.create(
+      {
+        ...rest,
+        projectId: null,
+        createdBy: userId,
+        prefix: raw.slice(0, 12),
+        tokenHash: this.tokens.hash('api_token', raw),
+      },
+      db,
+    );
+    return { id, raw };
+  }
+
+  /** New secret and expiry for the same entry; the old secret stops working. */
+  async rotate(tokenId: string, expiresAt: string, db?: Executor) {
+    const raw = `vq_live_${this.tokens.random()}`;
+    await this.repo.replaceSecret(
+      tokenId,
+      {
+        prefix: raw.slice(0, 12),
+        tokenHash: this.tokens.hash('api_token', raw),
+        expiresAt,
+      },
+      db,
+    );
+    return raw;
   }
 
   async revoke(workspaceId: string, tokenId: string) {

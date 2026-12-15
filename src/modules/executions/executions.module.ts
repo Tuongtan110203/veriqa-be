@@ -14,7 +14,10 @@ import {
 } from './controllers/github-connection.controller';
 import { IngestController } from './controllers/ingest.controller';
 import { ResultsController } from './controllers/results.controller';
-import { RunsController } from './controllers/runs.controller';
+import {
+  PublicRunsController,
+  RunsController,
+} from './controllers/runs.controller';
 import { FetchGithubCiClient, GithubCiClient } from './github-ci-client';
 import { RunEvents } from './run-events';
 import { AttachmentsRepository } from './repositories/attachments.repository';
@@ -24,6 +27,8 @@ import { ResultsRepository } from './repositories/results.repository';
 import { RunsRepository } from './repositories/runs.repository';
 import { WorkspaceGithubRepository } from './repositories/workspace-github.repository';
 import { CiConnectionsService } from './services/ci-connections.service';
+import { CaseCoverageRepository } from './repositories/case-coverage.repository';
+import { CaseCoverageService } from './services/case-coverage.service';
 import { EvidenceService } from './services/evidence.service';
 import { GithubConnectionService } from './services/github-connection.service';
 import { IngestService } from './services/ingest.service';
@@ -45,6 +50,7 @@ import { RunsService } from './services/runs.service';
   ],
   controllers: [
     RunsController,
+    PublicRunsController,
     ResultsController,
     IngestController,
     CiConnectionsController,
@@ -64,11 +70,19 @@ import { RunsService } from './services/runs.service';
     EvidenceService,
     ReportService,
     IngestService,
+    CaseCoverageRepository,
+    CaseCoverageService,
     CiConnectionsService,
     GithubConnectionService,
     { provide: GithubCiClient, useClass: FetchGithubCiClient },
   ],
   // The MCP server (phase 5) reads runs/results and triggers CI.
-  exports: [RunsService, ResultsService, CiConnectionsService, RunEvents],
+  exports: [
+    RunsService,
+    ResultsService,
+    CiConnectionsService,
+    CaseCoverageService,
+    RunEvents,
+  ],
 })
 export class ExecutionsModule {}

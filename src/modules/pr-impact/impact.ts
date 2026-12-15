@@ -254,10 +254,15 @@ export function areaOf(path: string): string {
 const level = (score: number) =>
   score >= 65 ? 'high' : score >= 35 ? 'medium' : 'low';
 
+/** How the reason of a measured match starts; the others are guesses from names. */
+export const COVERAGE_REASON = 'coverage: it runs';
+
 export function analyze(
   files: ChangedFile[],
   cases: CaseInfo[],
   scripts: ScriptInfo[],
+  /** changed file → test cases that CI saw running it */
+  measured: Map<string, string[]> = new Map(),
 ): Analysis {
   const sources = files.filter(
     (f) => !isTestFile(f.path) && !isConfigFile(f.path) && !DOCS.test(f.path),
@@ -293,6 +298,20 @@ export function analyze(
           f.path,
         );
   }
+
+  // measured by CI, not guessed
+  for (const [file, ids] of measured)
+    for (const id of ids)
+      if (byId.has(id))
+        note(
+          {
+            caseId: id,
+            area: areaOf(file),
+            kind: 'direct',
+            reason: `${COVERAGE_REASON} ${file.split('/').pop()}`,
+          },
+          file,
+        );
 
   // A test is picked only when the change itself talks about it: the words of the lines a PR adds and
   // removes meet the words of the test. Folders and module names alone do not pick anything. A file whose
@@ -422,12 +441,14 @@ export function analyze(
 export function withCoverage(
   a: Analysis,
   changes: { files: string[]; covered: unknown[] }[],
+  measured: ReadonlyMap<string, unknown> = new Map(),
 ): Analysis {
   const base = (p: string) => p.split('/').pop()!;
   const from = (p: string) =>
     changes.filter((c) => c.files.some((x) => x === p || base(x) === base(p)));
   const files = a.files.map((f) => {
-    if (kindOf(f.path) !== 'source') return { ...f, covered: true };
+    if (kindOf(f.path) !== 'source' || measured.has(f.path))
+      return { ...f, covered: true };
     const mine = from(f.path);
     return { ...f, covered: mine.every((c) => c.covered.length > 0) };
   });

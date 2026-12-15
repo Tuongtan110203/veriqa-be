@@ -32,6 +32,8 @@ export const FailureAnalysisErrors = {
       'ASSISTANT_MESSAGE_NOT_FOUND',
       'That answer is not one of yours.',
     ),
+  assistantFailed: (message: string) =>
+    new AppException(HttpStatus.BAD_GATEWAY, 'AI_FAILED', message),
   conversationNotFound: () =>
     new AppException(
       HttpStatus.NOT_FOUND,

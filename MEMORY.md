@@ -3,7 +3,34 @@
 Durable context that is not obvious from the code. Newest first inside each section. Keep entries short;
 put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made or an open item closes.
 
-## Current state (2026-12-12)
+## Current state (2026-12-14)
+
+- **Google & Microsoft OAuth Sign-In done, 2026-12-14** (`SsoAuthService`, `FetchSsoClient`):
+  - `GET /auth/providers`, `GET /auth/:provider/start`, `GET /auth/:provider/callback` (`google`, `microsoft`). Uses HMAC-signed state + `httpOnly` cookie nonce (`veriqa_sso_state`) for CSRF protection; auto-links existing accounts on verified provider email match (`emailVerified === true`); accepts `?invite=` on sign-up inside `UnitOfWork`. Tested in `test/sso.e2e-spec.ts` with fake `SsoClient`; live login awaits `GOOGLE_CLIENT_ID`/`SECRET` & `MICROSOFT_CLIENT_ID`/`SECRET` in `.env`.
+- **Remaining features, enhancements & UI polish done, 2026-12-14** (`0013_project_hidden.sql` applied dev + test):
+  - **Hide projects per member/viewer**: `project_members.hidden` (`role: 'none'` in `PUT /projects/:id/members/:userId`) hides the project from that member/viewer (404 on project routes, excluded from `projects.list`, `analytics/overview`, AI assistant context, and project notifications/sidebar badges). Workspace owners/admins keep full visibility.
+  - **Real Project health stats**: `ProjectsRepository.view` computes `passRate`, `passTrend` (last 10 executed runs), and `lastRun`; `ProjectsView` renders real pass rates, sparklines, and last run status/time.
+  - **Test case traceability & code links**: `TestCasesRepository.findDetail` returns `linkedRequirements` (from `requirement_test_cases` + `criterion_test_cases`) and `linkedScripts` (from `script_test_cases`); `CaseDrawer` Traceability tab and `SuitesWorkspace` Code tab render real links and syntax-highlighted script previews, with `?generateFor=<caseId>` deep-linking into Automation.
+  - **Plan & Billing usage overview**: `GET /workspaces/:workspaceId/billing` (`BillingController`/`BillingService`) returns the 4-tier catalog from `BILLING.md` and live monthly usage (editors, viewers, projects, test cases, AI turns/budget, storage); `BillingPanel` renders live usage meters + monthly/annual plan comparison.
+  - **UI/UX polish**: clickable `StatTile` links + i18n-wrapped Dashboard insights, custom project avatars on Dashboard, interactive Self-Healing filter cards, persistent sidebar collapse + skip-to-content link, and updated Vietnamese translations.
+- **Items 1–6 done, 2026-12-14** (branch `feature/remaining`, both repos, not committed; 213 e2e). `0012`, `0012a`,
+  `0012b` applied dev + test.
+  - `TRUST_PROXY` (hops) makes rate limits see real client IPs; unset = X-Forwarded-For ignored.
+  - **Per-project roles** (`project_members`): workspace owner/admin unchanged, member/viewer may differ per project.
+    `ProjectAccessGuard` puts the **effective** role in `membership.role` (`workspaceRole` keeps the other); projects
+    carry `myRole`; MCP write tools and background jobs (`effective-role.ts`) use it too. FE screens use
+    `useProjectRole(projectId)`, never `workspace.role`, for project actions. No hiding of projects.
+  - Admins see rated assistant answers (Settings → Workspace); AI failure in chat is now 502 `AI_FAILED`, not 500.
+  - PR Impact: tests attach `veriqa-coverage.json` → `case_source_files` → matched as measured, not guessed.
+    "Mark on GitHub" writes commit status `veriqa/impact` (pending while proposals undecided, never failure; check runs
+    need a GitHub App). The webhook also writes it. Not tried on real GitHub.
+  - Self-Healing: page snapshot with matching lines; verify on a chosen browser (workflow input `project`).
+  - **MCP OAuth** (`src/modules/oauth/`): registration + PKCE + consent page `/oauth/authorize`; access token is an
+    `api_tokens` row (1 h), refresh 30 days rotating; admins only. `API_URL` must be the public address. Not tried
+    with a real MCP client.
+  - `BILLING.md`: plan proposal, waiting for the user's decision; no billing code.
+  - Contact/legal mailbox is the user's Gmail (their call).
+- Do not run prettier on `src/**` as a whole: it rewrites the generated `src/db/*.ts` (re-run `db:pull`).
 
 - **Deploy stack verified locally, 2026-12-13** (`docker compose -p veriqa-test`, `*.veriqa.localhost`): all images build,
   migrations apply, cookie sign-in works across app./api., Chromium check works, data survives restart. The API image
@@ -164,7 +191,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   Still mock by design: Code/Runs tabs (phases 3/6), MCP import sources (phase 5), ⌘K Executions/Scripts groups.
   Phase-1 exit criterion "manage 100+ real cases" is for the user to try.
 - DB: local Postgres, dev DB `veriqa`, test DB `veriqa_test`. Applied: `0000`–`0002e`, `0003`, `0003a`, `0003b`, `0003c`, `0003d`–`0003g`, `0004`, `0004a`, `0005`, `0005a`, `0005b`, `0006`, `0006a`, `0006b`, `0007`, `0007a`, `0007b`, `0008`, `0008a`, `0009`, `0009a`, `0009b`, `0010`
-  (nothing pending). `test/` is tracked since 2026-12-13.
+  `0012`–`0012b` too (2026-12-14). Nothing pending. `test/` is tracked since 2026-12-13.
 - e2e: 170 tests across 28 suites (account added) (bugs-slack, mcp, failure-analysis, auth, profile, workspaces/members/invitations incl. invited sign-up, projects, test management,
   requirements/AI with the `ScriptedLlm` fake, notion-import with `FakeNotionClient`, executions, api-tokens, ingest, analytics, ci-connection + workspace github). `npm run test:e2e` runs Jest with `--experimental-vm-modules` (pdfjs).
 - FE (`D:\Veriqa-FE`) phase-0 screens call this API through `lib/api/client.ts` + one `lib/api/<module>.api.ts` per BE module;

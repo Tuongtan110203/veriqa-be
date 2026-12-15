@@ -22,6 +22,6 @@ import { ScriptsService } from './services/scripts.service';
     { provide: GithubRepoClient, useClass: FetchGithubRepoClient },
   ],
   // pull request impact analysis reads and comments on pull requests with it
-  exports: [GithubRepoClient],
+  exports: [GithubRepoClient, ScriptsService],
 })
 export class AutomationModule {}

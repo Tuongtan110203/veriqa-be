@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { AppException } from '../../../common/app.exception';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { AutomationErrors } from '../automation.errors';
 import {
   GithubRepoClient,
@@ -24,6 +25,7 @@ export class ScriptPrService {
     private readonly service: ScriptsService,
     private readonly connections: CiConnectionsService,
     private readonly github: GithubRepoClient,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async open(projectId: string, scriptId: string) {
@@ -41,6 +43,14 @@ export class ScriptPrService {
         throw AutomationErrors.githubFailed(e.message);
       throw e;
     }
+    await this.notifications.send({
+      projectId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'An automation pull request was opened',
+      body: `Script ${script.path} (${script.testCases.length} linked test case(s))`,
+      href: '/automation',
+    });
     return this.service.get(projectId, scriptId);
   }
 

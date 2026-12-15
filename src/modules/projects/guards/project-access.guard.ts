@@ -4,9 +4,13 @@ import type { AuthUser } from '../../../common/auth.decorators';
 import { AppException } from '../../../common/app.exception';
 import {
   type MemberRole,
+  type Membership,
   type MembershipRequest,
   REQUIRED_ROLE,
+  Roles,
 } from '../../workspaces/roles';
+import { WorkspaceErrors } from '../../workspaces/workspaces.errors';
+import { ProjectMembersService } from '../services/project-members.service';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import { ProjectErrors } from '../projects.errors';
 import { ProjectsService } from '../services/projects.service';
@@ -24,6 +28,7 @@ export class ProjectAccessGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly projects: ProjectsService,
     private readonly access: WorkspaceAccessService,
+    private readonly members: ProjectMembersService,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -41,18 +46,24 @@ export class ProjectAccessGuard implements CanActivate {
         ctx.getHandler(),
         ctx.getClass(),
       ]) ?? 'viewer';
+    let membership: Membership;
     try {
-      req.membership = await this.access.require(
-        project.workspaceId,
-        req.user.id,
-        min,
-      );
+      membership = await this.access.require(project.workspaceId, req.user.id);
     } catch (e) {
-      // not a member → pretend the project doesn't exist; too-low role → keep the 403
+      // not a member → pretend the project doesn't exist
       if (e instanceof AppException && e.code === 'WORKSPACE_NOT_FOUND')
         throw ProjectErrors.notFound();
       throw e;
     }
+    const role = await this.members.roleIn(
+      projectId,
+      req.user.id,
+      membership.role,
+    );
+    if (role === 'none') throw ProjectErrors.notFound();
+    if (!Roles.atLeast(role, min)) throw WorkspaceErrors.insufficientRole(min);
+    // services see the role that counts in this project
+    req.membership = { ...membership, role, workspaceRole: membership.role };
     return true;
   }
 }

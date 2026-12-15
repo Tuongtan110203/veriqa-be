@@ -16,7 +16,7 @@ const VIEWER_MAY = [
 ];
 /** Not workspace-role routes: they need a signed-in user or their own credential. */
 const NOT_ROLE_BASED =
-  /^\w+ \/(auth|me|ingest|mcp|health|webhooks)\b|invitations\/(check|accept)$|\/oauth\/|^(get|post) \/workspaces$/;
+  /^\w+ \/(auth|me|ingest|mcp|health|webhooks|public)\b|invitations\/(check|accept)$|\/oauth\/|^(get|post) \/workspaces$/;
 
 describe('Permissions of every route (e2e)', () => {
   let t: Awaited<ReturnType<typeof createTestApp>>;

@@ -6,6 +6,7 @@ import { aiConfig } from './config/ai.config';
 import { authConfig } from './config/auth.config';
 import { githubConfig } from './config/github.config';
 import { notionConfig } from './config/notion.config';
+import { sepayConfig } from './config/sepay.config';
 import { storageConfig } from './config/storage.config';
 import { visualConfig } from './config/visual.config';
 import { DatabaseModule } from './db/database.module';
@@ -14,8 +15,10 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AutomationModule } from './modules/automation/automation.module';
 import { HealingModule } from './modules/healing/healing.module';
 import { ExplorerModule } from './modules/explorer/explorer.module';
+import { OAuthModule } from './modules/oauth/oauth.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PrImpactModule } from './modules/pr-impact/pr-impact.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { VisualModule } from './modules/visual/visual.module';
 import { BugsModule } from './modules/bugs/bugs.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
@@ -42,6 +45,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
         storageConfig,
         githubConfig,
         notionConfig,
+        sepayConfig,
         visualConfig,
       ],
     }),
@@ -71,7 +75,9 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     HealingModule,
     ExplorerModule,
     NotificationsModule,
+    RealtimeModule,
     IntegrationsModule,
+    OAuthModule,
     HealthModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

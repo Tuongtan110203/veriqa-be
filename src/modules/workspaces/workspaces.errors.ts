@@ -77,4 +77,22 @@ export const WorkspaceErrors = {
       'LOGO_NOT_FOUND',
       'This workspace has no logo.',
     ),
+  planLimitReached: (
+    resource: 'editors' | 'projects' | 'testCases' | 'aiTurns' | 'storage',
+    limit: number,
+    planName: string,
+  ) => {
+    const messages: Record<typeof resource, string> = {
+      editors: `Your ${planName} plan allows up to ${limit} editors. Upgrade your plan in Settings → Billing to invite more.`,
+      projects: `Your ${planName} plan allows up to ${limit} active project(s). Upgrade your plan in Settings → Billing to add more.`,
+      testCases: `Your ${planName} plan allows up to ${limit.toLocaleString()} test cases. Upgrade your plan in Settings → Billing to create more.`,
+      aiTurns: `You've used all ${limit} monthly AI turns on your ${planName} plan. Upgrade your plan in Settings → Billing for more.`,
+      storage: `Your ${planName} plan storage limit is reached. Upgrade your plan in Settings → Billing for more space.`,
+    };
+    return new AppException(
+      HttpStatus.FORBIDDEN,
+      'PLAN_LIMIT_REACHED',
+      messages[resource],
+    );
+  },
 };

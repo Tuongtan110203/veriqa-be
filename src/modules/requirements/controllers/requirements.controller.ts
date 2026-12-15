@@ -243,10 +243,11 @@ export class RequirementsController {
       'Delete a requirement (member+). Its test cases are kept; only the links go.',
   })
   async remove(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('requirementId', ParseUUIDPipe) id: string,
   ) {
-    await this.requirements.remove(projectId, id);
+    await this.requirements.remove(m, projectId, id);
   }
 
   @Post(':requirementId/analyze')

@@ -14,6 +14,11 @@ export function setupApp(app: INestApplication) {
   // Largest bodies: a test-case import (≤ 1000 rows, see test-cases.dto.ts) and an inline avatar
   // (≤ 150 KB, see profile.dto.ts). Express' default is 100 KB.
   (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
+  // Behind a reverse proxy every request arrives from the proxy, so all users would share one rate limit.
+  // TRUST_PROXY = how many proxies to believe; unset, X-Forwarded-For is ignored (anyone can send it).
+  const proxies = Number(process.env.TRUST_PROXY ?? 0);
+  if (Number.isInteger(proxies) && proxies > 0)
+    (app as NestExpressApplication).set('trust proxy', proxies);
   app.use(cookieParser());
   app.useGlobalPipes(appValidationPipe());
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());

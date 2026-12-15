@@ -169,21 +169,43 @@ describe('MCP server (e2e)', () => {
       'list_executions',
       'get_execution',
       'analyze_failure',
+      'list_requirements',
+      'get_requirement',
+      'list_bugs',
+      'get_bug',
+      'list_scripts',
+      'list_heal_events',
+      'get_heal_event',
+      'list_suites',
+      'get_script',
+      'list_visual_checks',
+      'get_visual_check',
+      'list_pull_requests',
+      'get_pull_request',
+      'list_explorations',
+      'get_exploration',
     ];
-    expect(await toolNames(await token(owner, ['mcp:read']))).toEqual(read);
-    expect(await toolNames(await token(owner, ['mcp:run']))).toEqual([
-      ...read,
-      'run_tests',
-    ]);
+    expect((await toolNames(await token(owner, ['mcp:read']))).sort()).toEqual(
+      [...read].sort(),
+    );
+    expect((await toolNames(await token(owner, ['mcp:run']))).sort()).toEqual(
+      [...read, 'run_tests'].sort(),
+    );
     const full = await token(owner, ['mcp:write']);
-    expect(await toolNames(full)).toEqual([
-      ...read,
-      'run_tests',
-      'create_test_case',
-    ]);
+    expect((await toolNames(full)).sort()).toEqual(
+      [
+        ...read,
+        'run_tests',
+        'create_test_case',
+        'update_test_case',
+        'create_project',
+        'create_bug',
+        'update_bug_status',
+      ].sort(),
+    );
 
     await enable(owner, { permission: 'read' });
-    expect(await toolNames(full)).toEqual(read);
+    expect((await toolNames(full)).sort()).toEqual([...read].sort());
     await enable(owner, { disabledTools: ['get_execution'] });
     expect(await toolNames(full)).not.toContain('get_execution');
 
@@ -408,7 +430,7 @@ describe('MCP server (e2e)', () => {
         { requestInit: { headers: { Authorization: `Bearer ${bearer}` } } },
       ),
     );
-    expect((await client.listTools()).tools).toHaveLength(6);
+    expect((await client.listTools()).tools).toHaveLength(21);
     const reply = await client.callTool({
       name: 'list_projects',
       arguments: {},
@@ -430,7 +452,7 @@ describe('MCP server (e2e)', () => {
       permission: 'read',
       disabledTools: [],
     });
-    expect(first.body.data.tools).toHaveLength(8);
+    expect(first.body.data.tools).toHaveLength(27);
     await ctx.http().get(url).expect(401);
 
     for (const body of [
@@ -476,5 +498,89 @@ describe('MCP server (e2e)', () => {
       .send({ enabled: true })
       .expect(403);
     await ctx.http().get(`${url}/activity`).set('Cookie', cookie).expect(403);
+  });
+
+  it('supports extended read & write tools (projects, bugs, test case updates, requirements, scripts, healing)', async () => {
+    const { owner, payId } = await setup();
+    await enable(owner, { permission: 'write' });
+    const full = await token(owner, ['mcp:write']);
+
+    // create_project
+    const createdProj = await call(full, 'create_project', {
+      key: 'API',
+      name: 'API Service',
+    });
+    expect(createdProj.isError).toBe(false);
+    expect(createdProj.data).toMatchObject({ key: 'API', name: 'API Service' });
+
+    // create_bug -> list_bugs -> get_bug -> update_bug_status
+    const bug = await call(full, 'create_bug', {
+      project: 'PAY',
+      title: 'Checkout times out',
+      severity: 'high',
+    });
+    expect(bug.isError).toBe(false);
+    const bugCode = (bug.data as { code: string }).code;
+
+    const bugsList = await call(full, 'list_bugs', { project: 'PAY' });
+    expect((bugsList.data as { bugs: unknown[] }).bugs).toHaveLength(1);
+
+    const gotBug = await call(full, 'get_bug', {
+      project: 'PAY',
+      bug: bugCode,
+    });
+    expect(gotBug.data).toMatchObject({
+      code: bugCode,
+      title: 'Checkout times out',
+      status: 'open',
+    });
+
+    const updatedBug = await call(full, 'update_bug_status', {
+      project: 'PAY',
+      bug: bugCode,
+      status: 'resolved',
+      resolution: 'fixed',
+    });
+    expect(updatedBug.data).toMatchObject({
+      code: bugCode,
+      status: 'resolved',
+      resolution: 'fixed',
+    });
+
+    // update_test_case
+    const tc = await call(full, 'create_test_case', {
+      project: 'PAY',
+      title: 'Initial title',
+    });
+    const tcCode = (tc.data as { code: string }).code;
+    const tcUpdated = await call(full, 'update_test_case', {
+      project: 'PAY',
+      code: tcCode,
+      title: 'Updated title',
+      priority: 'high',
+    });
+    expect(tcUpdated.data).toMatchObject({
+      code: tcCode,
+      title: 'Updated title',
+      priority: 'high',
+    });
+
+    // list_requirements, list_scripts, list_heal_events
+    const reqs = await call(full, 'list_requirements', { project: payId });
+    expect(reqs.data).toEqual([]);
+    const scripts = await call(full, 'list_scripts', { project: payId });
+    expect(scripts.data).toEqual([]);
+    const heals = await call(full, 'list_heal_events', { project: payId });
+    expect(heals.data).toMatchObject({ events: [] });
+    const suites = await call(full, 'list_suites', { project: payId });
+    expect(suites.data).toEqual([]);
+    const visuals = await call(full, 'list_visual_checks', { project: payId });
+    expect(visuals.data).toMatchObject({ items: [] });
+    const prs = await call(full, 'list_pull_requests', { project: payId });
+    expect(prs.data).toMatchObject({ connected: false, items: [] });
+    const explorations = await call(full, 'list_explorations', {
+      project: payId,
+    });
+    expect(explorations.data).toEqual([]);
   });
 });

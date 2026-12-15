@@ -1,4 +1,4 @@
-import { pgTable, unique, check, uuid, text, timestamp, foreignKey, index, real, jsonb, integer, smallint, uniqueIndex, bigint, numeric, boolean, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, unique, check, uuid, text, timestamp, index, foreignKey, real, jsonb, integer, smallint, uniqueIndex, bigint, numeric, boolean, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
 import { citext } from "./types"
 import { sql } from "drizzle-orm"
 
@@ -67,28 +67,6 @@ export const users = pgTable("users", {
 }, (table) => [
 	unique("users_email_key").on(table.email),
 	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
-]);
-
-export const workspaces = pgTable("workspaces", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	slug: citext("slug").notNull(),
-	name: text().notNull(),
-	plan: workspacePlan().default('free').notNull(),
-	color: text(),
-	ssoDomain: citext("sso_domain"),
-	createdBy: uuid("created_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	logoKey: text("logo_key"),
-}, (table) => [
-	foreignKey({
-			columns: [table.createdBy],
-			foreignColumns: [users.id],
-			name: "workspaces_created_by_fkey"
-		}).onDelete("set null"),
-	unique("workspaces_slug_key").on(table.slug),
-	unique("workspaces_sso_domain_key").on(table.ssoDomain),
-	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
 ]);
 
 export const generatedCases = pgTable("generated_cases", {
@@ -192,9 +170,11 @@ export const testRuns = pgTable("test_runs", {
 	finishedAt: timestamp("finished_at", { withTimezone: true, mode: 'string' }),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	testPlanId: uuid("test_plan_id"),
 }, (table) => [
 	index("test_runs_active_idx").using("btree", table.status.asc().nullsLast().op("enum_ops")).where(sql`(status = ANY (ARRAY['queued'::run_status, 'running'::run_status]))`),
-	index("test_runs_project_time_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
+	index("test_runs_plan_idx").using("btree", table.testPlanId.asc().nullsLast().op("uuid_ops")).where(sql`(test_plan_id IS NOT NULL)`),
+	index("test_runs_project_time_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
 	index("test_runs_rerun_idx").using("btree", table.rerunOfId.asc().nullsLast().op("uuid_ops")).where(sql`(rerun_of_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.apiTokenId],
@@ -210,6 +190,11 @@ export const testRuns = pgTable("test_runs", {
 			columns: [table.rerunOfId],
 			foreignColumns: [table.id],
 			name: "test_runs_rerun_of_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.testPlanId],
+			foreignColumns: [testPlans.id],
+			name: "test_runs_test_plan_id_fkey"
 		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.triggeredBy],
@@ -243,6 +228,30 @@ export const integrations = pgTable("integrations", {
 			name: "integrations_workspace_id_fkey"
 		}).onDelete("cascade"),
 	unique("integrations_workspace_id_provider_key").on(table.provider, table.workspaceId),
+]);
+
+export const workspaces = pgTable("workspaces", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	slug: citext("slug").notNull(),
+	name: text().notNull(),
+	plan: workspacePlan().default('free').notNull(),
+	color: text(),
+	ssoDomain: citext("sso_domain"),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	logoKey: text("logo_key"),
+	planCycle: text("plan_cycle"),
+	planExpiresAt: timestamp("plan_expires_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "workspaces_created_by_fkey"
+		}).onDelete("set null"),
+	unique("workspaces_slug_key").on(table.slug),
+	unique("workspaces_sso_domain_key").on(table.ssoDomain),
+	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
 ]);
 
 export const requirements = pgTable("requirements", {
@@ -356,67 +365,6 @@ export const externalIssues = pgTable("external_issues", {
 			name: "external_issues_project_id_fkey"
 		}).onDelete("cascade"),
 	unique("external_issues_provider_external_key_key").on(table.externalKey, table.provider),
-]);
-
-export const testResults = pgTable("test_results", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	runId: uuid("run_id").notNull(),
-	projectId: uuid("project_id").notNull(),
-	testCaseId: uuid("test_case_id"),
-	position: integer().default(0).notNull(),
-	title: text().notNull(),
-	caseCode: text("case_code"),
-	suiteName: text("suite_name"),
-	priority: priority(),
-	preconditions: text().default('').notNull(),
-	format: caseFormat(),
-	body: text(),
-	filePath: text("file_path"),
-	line: integer(),
-	browser: text(),
-	status: testResult().default('not_run').notNull(),
-	assigneeId: uuid("assignee_id"),
-	actualResult: text("actual_result").default('').notNull(),
-	executedBy: uuid("executed_by"),
-	executedAt: timestamp("executed_at", { withTimezone: true, mode: 'string' }),
-	durationMs: integer("duration_ms").default(0).notNull(),
-	retries: smallint().default(0).notNull(),
-	errorMessage: text("error_message"),
-	stackTrace: text("stack_trace"),
-	stdout: text(),
-	startedAt: timestamp("started_at", { withTimezone: true, mode: 'string' }),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("test_results_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(assignee_id IS NOT NULL)`),
-	index("test_results_case_history_idx").using("btree", table.testCaseId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
-	index("test_results_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops"), table.position.asc().nullsLast().op("uuid_ops")),
-	index("test_results_run_status_idx").using("btree", table.runId.asc().nullsLast().op("enum_ops"), table.status.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.assigneeId],
-			foreignColumns: [users.id],
-			name: "test_results_assignee_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.executedBy],
-			foreignColumns: [users.id],
-			name: "test_results_executed_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "test_results_project_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.runId],
-			foreignColumns: [testRuns.id],
-			name: "test_results_run_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.testCaseId],
-			foreignColumns: [testCases.id],
-			name: "test_results_test_case_id_fkey"
-		}).onDelete("set null"),
 ]);
 
 export const sessions = pgTable("sessions", {
@@ -550,6 +498,38 @@ export const workspaceInvitations = pgTable("workspace_invitations", {
 	unique("workspace_invitations_token_hash_key").on(table.tokenHash),
 ]);
 
+export const projects = pgTable("projects", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	key: citext("key").notNull(),
+	name: text().notNull(),
+	description: text().default('').notNull(),
+	defaultEnvironment: environment("default_environment").default('staging').notNull(),
+	appUrl: text("app_url"),
+	stack: text().array().default([]).notNull(),
+	color: text(),
+	ownerId: uuid("owner_id"),
+	archivedAt: timestamp("archived_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	avatarKey: text("avatar_key"),
+	avatarType: text("avatar_type"),
+	customStatuses: jsonb("custom_statuses").default({"failed":["Expected error","Known issue","Dependent defect"],"passed":["Expected behaviour","Management decision","Minor issue"],"skipped":["Blocked","Obsolete","Missing implementation","Unexecuted","Not ready","No time"]}).notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.ownerId],
+			foreignColumns: [users.id],
+			name: "projects_owner_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "projects_workspace_id_fkey"
+		}).onDelete("cascade"),
+	unique("projects_workspace_id_key_key").on(table.key, table.workspaceId),
+	check("projects_key_check", sql`key ~ '^[A-Za-z][A-Za-z0-9]{1,9}$'::citext`),
+]);
+
 export const resultAttachments = pgTable("result_attachments", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	resultId: uuid("result_id").notNull(),
@@ -580,37 +560,6 @@ export const resultAttachments = pgTable("result_attachments", {
 			foreignColumns: [users.id],
 			name: "result_attachments_uploaded_by_fkey"
 		}).onDelete("set null"),
-]);
-
-export const projects = pgTable("projects", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	workspaceId: uuid("workspace_id").notNull(),
-	key: citext("key").notNull(),
-	name: text().notNull(),
-	description: text().default('').notNull(),
-	defaultEnvironment: environment("default_environment").default('staging').notNull(),
-	appUrl: text("app_url"),
-	stack: text().array().default([]).notNull(),
-	color: text(),
-	ownerId: uuid("owner_id"),
-	archivedAt: timestamp("archived_at", { withTimezone: true, mode: 'string' }),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	avatarKey: text("avatar_key"),
-	avatarType: text("avatar_type"),
-}, (table) => [
-	foreignKey({
-			columns: [table.ownerId],
-			foreignColumns: [users.id],
-			name: "projects_owner_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.workspaceId],
-			foreignColumns: [workspaces.id],
-			name: "projects_workspace_id_fkey"
-		}).onDelete("cascade"),
-	unique("projects_workspace_id_key_key").on(table.key, table.workspaceId),
-	check("projects_key_check", sql`key ~ '^[A-Za-z][A-Za-z0-9]{1,9}$'::citext`),
 ]);
 
 export const testCases = pgTable("test_cases", {
@@ -769,22 +718,6 @@ export const workspaceGithubConnections = pgTable("workspace_github_connections"
 	unique("workspace_github_connections_workspace_id_key").on(table.workspaceId),
 ]);
 
-export const testSteps = pgTable("test_steps", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	testCaseId: uuid("test_case_id").notNull(),
-	position: integer().notNull(),
-	action: text().notNull(),
-	data: text(),
-	expected: text().default('').notNull(),
-}, (table) => [
-	foreignKey({
-			columns: [table.testCaseId],
-			foreignColumns: [testCases.id],
-			name: "test_steps_test_case_id_fkey"
-		}).onDelete("cascade"),
-	unique("test_steps_test_case_id_position_key").on(table.position, table.testCaseId),
-]);
-
 export const acceptanceCriteria = pgTable("acceptance_criteria", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	requirementId: uuid("requirement_id").notNull(),
@@ -832,6 +765,28 @@ export const auditLog = pgTable("audit_log", {
 		}).onDelete("cascade"),
 ]);
 
+export const testSteps = pgTable("test_steps", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	testCaseId: uuid("test_case_id").notNull(),
+	position: integer().notNull(),
+	action: text().notNull(),
+	data: text(),
+	expected: text().default('').notNull(),
+	sharedStepId: uuid("shared_step_id"),
+}, (table) => [
+	foreignKey({
+			columns: [table.sharedStepId],
+			foreignColumns: [sharedSteps.id],
+			name: "test_steps_shared_step_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "test_steps_test_case_id_fkey"
+		}).onDelete("cascade"),
+	unique("test_steps_test_case_id_position_key").on(table.position, table.testCaseId),
+]);
+
 export const tags = pgTable("tags", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -865,83 +820,6 @@ export const bugComments = pgTable("bug_comments", {
 			foreignColumns: [bugs.id],
 			name: "bug_comments_bug_id_fkey"
 		}).onDelete("cascade"),
-]);
-
-export const bugs = pgTable("bugs", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	number: integer().notNull(),
-	title: text().notNull(),
-	description: text().default('').notNull(),
-	severity: priority().default('medium').notNull(),
-	status: bugStatus().default('open').notNull(),
-	environment: text().default('').notNull(),
-	assigneeId: uuid("assignee_id"),
-	reporterId: uuid("reporter_id"),
-	testCaseId: uuid("test_case_id"),
-	runId: uuid("run_id"),
-	resultId: uuid("result_id"),
-	failureClusterId: uuid("failure_cluster_id"),
-	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	stepsToReproduce: text("steps_to_reproduce").default('').notNull(),
-	expectedResult: text("expected_result").default('').notNull(),
-	actualResult: text("actual_result").default('').notNull(),
-	priority: priority().default('medium').notNull(),
-	qaAssigneeId: uuid("qa_assignee_id"),
-	foundInVersion: text("found_in_version").default('').notNull(),
-	fixedInVersion: text("fixed_in_version").default('').notNull(),
-	resolution: bugResolution(),
-}, (table) => [
-	index("bugs_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")),
-	index("bugs_cluster_idx").using("btree", table.failureClusterId.asc().nullsLast().op("uuid_ops")),
-	index("bugs_project_status_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.status.asc().nullsLast().op("uuid_ops")),
-	index("bugs_qa_assignee_idx").using("btree", table.qaAssigneeId.asc().nullsLast().op("uuid_ops")),
-	index("bugs_result_idx").using("btree", table.resultId.asc().nullsLast().op("uuid_ops")),
-	index("bugs_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops")),
-	index("bugs_test_case_idx").using("btree", table.testCaseId.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.assigneeId],
-			foreignColumns: [users.id],
-			name: "bugs_assignee_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.failureClusterId],
-			foreignColumns: [failureClusters.id],
-			name: "bugs_failure_cluster_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "bugs_project_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.qaAssigneeId],
-			foreignColumns: [users.id],
-			name: "bugs_qa_assignee_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.reporterId],
-			foreignColumns: [users.id],
-			name: "bugs_reporter_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.resultId],
-			foreignColumns: [testResults.id],
-			name: "bugs_result_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.runId],
-			foreignColumns: [testRuns.id],
-			name: "bugs_run_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.testCaseId],
-			foreignColumns: [testCases.id],
-			name: "bugs_test_case_id_fkey"
-		}).onDelete("set null"),
-	unique("bugs_project_id_number_key").on(table.number, table.projectId),
 ]);
 
 export const prImpactAnalyses = pgTable("pr_impact_analyses", {
@@ -1055,6 +933,166 @@ export const visualSchedules = pgTable("visual_schedules", {
 			name: "visual_schedules_updated_by_fkey"
 		}).onDelete("set null"),
 	check("visual_schedules_every_hours_check", sql`every_hours = ANY (ARRAY[1, 24, 168])`),
+]);
+
+export const oauthGrants = pgTable("oauth_grants", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	clientId: uuid("client_id").notNull(),
+	apiTokenId: uuid("api_token_id").notNull(),
+	refreshHash: text("refresh_hash").notNull(),
+	expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.apiTokenId],
+			foreignColumns: [apiTokens.id],
+			name: "oauth_grants_api_token_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.clientId],
+			foreignColumns: [oauthClients.id],
+			name: "oauth_grants_client_id_fkey"
+		}).onDelete("cascade"),
+	unique("oauth_grants_refresh_hash_key").on(table.refreshHash),
+]);
+
+export const projectTemplates = pgTable("project_templates", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	kind: text().notNull(),
+	name: text().notNull(),
+	content: text().default('').notNull(),
+	isDefault: boolean("is_default").default(false).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("project_templates_proj_idx").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.kind.asc().nullsLast().op("text_ops"), table.createdAt.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "project_templates_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const projectEnvironments = pgTable("project_environments", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	name: text().notNull(),
+	environment: environment().default('staging').notNull(),
+	browser: text().default('chromium').notNull(),
+	os: text().default('linux').notNull(),
+	baseUrl: text("base_url"),
+	variables: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("project_environments_proj_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "project_environments_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const issueIntegrations = pgTable("issue_integrations", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	provider: text().notNull(),
+	baseUrl: text("base_url").default('').notNull(),
+	projectKey: text("project_key").default('').notNull(),
+	apiToken: text("api_token").default('').notNull(),
+	email: text().default('').notNull(),
+	enabled: boolean().default(true).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "issue_integrations_project_id_fkey"
+		}).onDelete("cascade"),
+	unique("issue_integrations_project_id_provider_key").on(table.projectId, table.provider),
+]);
+
+export const bugs = pgTable("bugs", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	number: integer().notNull(),
+	title: text().notNull(),
+	description: text().default('').notNull(),
+	severity: priority().default('medium').notNull(),
+	status: bugStatus().default('open').notNull(),
+	environment: text().default('').notNull(),
+	assigneeId: uuid("assignee_id"),
+	reporterId: uuid("reporter_id"),
+	testCaseId: uuid("test_case_id"),
+	runId: uuid("run_id"),
+	resultId: uuid("result_id"),
+	failureClusterId: uuid("failure_cluster_id"),
+	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	stepsToReproduce: text("steps_to_reproduce").default('').notNull(),
+	expectedResult: text("expected_result").default('').notNull(),
+	actualResult: text("actual_result").default('').notNull(),
+	priority: priority().default('medium').notNull(),
+	qaAssigneeId: uuid("qa_assignee_id"),
+	foundInVersion: text("found_in_version").default('').notNull(),
+	fixedInVersion: text("fixed_in_version").default('').notNull(),
+	resolution: bugResolution(),
+	externalProvider: text("external_provider"),
+	externalIssueKey: text("external_issue_key"),
+	externalIssueUrl: text("external_issue_url"),
+	externalStatus: text("external_status"),
+}, (table) => [
+	index("bugs_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_cluster_idx").using("btree", table.failureClusterId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_project_status_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.status.asc().nullsLast().op("uuid_ops")),
+	index("bugs_qa_assignee_idx").using("btree", table.qaAssigneeId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_result_idx").using("btree", table.resultId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_test_case_idx").using("btree", table.testCaseId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.assigneeId],
+			foreignColumns: [users.id],
+			name: "bugs_assignee_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.failureClusterId],
+			foreignColumns: [failureClusters.id],
+			name: "bugs_failure_cluster_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "bugs_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.qaAssigneeId],
+			foreignColumns: [users.id],
+			name: "bugs_qa_assignee_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.reporterId],
+			foreignColumns: [users.id],
+			name: "bugs_reporter_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.resultId],
+			foreignColumns: [testResults.id],
+			name: "bugs_result_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.runId],
+			foreignColumns: [testRuns.id],
+			name: "bugs_run_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "bugs_test_case_id_fkey"
+		}).onDelete("set null"),
+	unique("bugs_project_id_number_key").on(table.number, table.projectId),
 ]);
 
 export const assistantConversations = pgTable("assistant_conversations", {
@@ -1415,6 +1453,148 @@ export const prWebhooks = pgTable("pr_webhooks", {
 		}).onDelete("cascade"),
 ]);
 
+export const testPlans = pgTable("test_plans", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	name: text().notNull(),
+	description: text().default('').notNull(),
+	targetVersion: text("target_version"),
+	dueDate: date("due_date"),
+	status: text().default('active').notNull(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("test_plans_proj_idx").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.status.asc().nullsLast().op("text_ops"), table.createdAt.desc().nullsFirst().op("text_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "test_plans_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "test_plans_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const billingOrders = pgTable("billing_orders", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	createdBy: uuid("created_by"),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	orderCode: bigint("order_code", { mode: "number" }).notNull(),
+	plan: text().notNull(),
+	cycle: text().notNull(),
+	editorsBilled: integer("editors_billed").notNull(),
+	amountVnd: integer("amount_vnd").notNull(),
+	status: text().default('pending').notNull(),
+	provider: text().default('payos').notNull(),
+	paymentLinkId: text("payment_link_id"),
+	checkoutUrl: text("checkout_url"),
+	qrCode: text("qr_code"),
+	paidAt: timestamp("paid_at", { withTimezone: true, mode: 'string' }),
+	rawWebhook: jsonb("raw_webhook"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("billing_orders_ws_idx").using("btree", table.workspaceId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "billing_orders_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "billing_orders_workspace_id_fkey"
+		}).onDelete("cascade"),
+	unique("billing_orders_order_code_key").on(table.orderCode),
+]);
+
+export const testResults = pgTable("test_results", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	runId: uuid("run_id").notNull(),
+	projectId: uuid("project_id").notNull(),
+	testCaseId: uuid("test_case_id"),
+	position: integer().default(0).notNull(),
+	title: text().notNull(),
+	caseCode: text("case_code"),
+	suiteName: text("suite_name"),
+	priority: priority(),
+	preconditions: text().default('').notNull(),
+	format: caseFormat(),
+	body: text(),
+	filePath: text("file_path"),
+	line: integer(),
+	browser: text(),
+	status: testResult().default('not_run').notNull(),
+	assigneeId: uuid("assignee_id"),
+	actualResult: text("actual_result").default('').notNull(),
+	executedBy: uuid("executed_by"),
+	executedAt: timestamp("executed_at", { withTimezone: true, mode: 'string' }),
+	durationMs: integer("duration_ms").default(0).notNull(),
+	retries: smallint().default(0).notNull(),
+	errorMessage: text("error_message"),
+	stackTrace: text("stack_trace"),
+	stdout: text(),
+	startedAt: timestamp("started_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	customStatus: text("custom_status"),
+}, (table) => [
+	index("test_results_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(assignee_id IS NOT NULL)`),
+	index("test_results_case_history_idx").using("btree", table.testCaseId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
+	index("test_results_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops"), table.position.asc().nullsLast().op("uuid_ops")),
+	index("test_results_run_status_idx").using("btree", table.runId.asc().nullsLast().op("enum_ops"), table.status.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.assigneeId],
+			foreignColumns: [users.id],
+			name: "test_results_assignee_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.executedBy],
+			foreignColumns: [users.id],
+			name: "test_results_executed_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "test_results_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.runId],
+			foreignColumns: [testRuns.id],
+			name: "test_results_run_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "test_results_test_case_id_fkey"
+		}).onDelete("set null"),
+]);
+
+export const sharedSteps = pgTable("shared_steps", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	title: text().notNull(),
+	steps: jsonb().default([]).notNull(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("shared_steps_proj_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "shared_steps_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "shared_steps_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const visualBaselines = pgTable("visual_baselines", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -1758,6 +1938,74 @@ export const explorerCases = pgTable("explorer_cases", {
 		}).onDelete("set null"),
 ]);
 
+export const oauthClients = pgTable("oauth_clients", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	name: text().notNull(),
+	redirectUris: text("redirect_uris").array().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+});
+
+export const oauthCodes = pgTable("oauth_codes", {
+	codeHash: text("code_hash").primaryKey().notNull(),
+	clientId: uuid("client_id").notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	userId: uuid("user_id").notNull(),
+	redirectUri: text("redirect_uri").notNull(),
+	scope: text().notNull(),
+	codeChallenge: text("code_challenge").notNull(),
+	expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }).notNull(),
+	usedAt: timestamp("used_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	foreignKey({
+			columns: [table.clientId],
+			foreignColumns: [oauthClients.id],
+			name: "oauth_codes_client_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "oauth_codes_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "oauth_codes_workspace_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const testCaseVersions = pgTable("test_case_versions", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	testCaseId: uuid("test_case_id").notNull(),
+	projectId: uuid("project_id").notNull(),
+	version: integer().notNull(),
+	title: text().notNull(),
+	priority: priority().notNull(),
+	type: testType().notNull(),
+	preconditions: text().default('').notNull(),
+	steps: jsonb().default([]).notNull(),
+	tags: jsonb().default([]).notNull(),
+	changedBy: uuid("changed_by"),
+	changeSummary: text("change_summary").default('').notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("test_case_versions_case_idx").using("btree", table.testCaseId.asc().nullsLast().op("int4_ops"), table.version.desc().nullsFirst().op("int4_ops")),
+	foreignKey({
+			columns: [table.changedBy],
+			foreignColumns: [users.id],
+			name: "test_case_versions_changed_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "test_case_versions_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "test_case_versions_test_case_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const testCaseTags = pgTable("test_case_tags", {
 	testCaseId: uuid("test_case_id").notNull(),
 	tagId: uuid("tag_id").notNull(),
@@ -1879,6 +2127,20 @@ export const projectStars = pgTable("project_stars", {
 	primaryKey({ columns: [table.projectId, table.userId], name: "project_stars_pkey"}),
 ]);
 
+export const caseSourceFiles = pgTable("case_source_files", {
+	testCaseId: uuid("test_case_id").notNull(),
+	path: text().notNull(),
+	seenAt: timestamp("seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("case_source_files_path_idx").using("btree", table.path.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.testCaseId],
+			foreignColumns: [testCases.id],
+			name: "case_source_files_test_case_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.path, table.testCaseId], name: "case_source_files_pkey"}),
+]);
+
 export const workspaceMembers = pgTable("workspace_members", {
 	workspaceId: uuid("workspace_id").notNull(),
 	userId: uuid("user_id").notNull(),
@@ -1954,6 +2216,29 @@ export const prChangedFiles = pgTable("pr_changed_files", {
 			name: "pr_changed_files_analysis_id_fkey"
 		}).onDelete("cascade"),
 	primaryKey({ columns: [table.analysisId, table.path], name: "pr_changed_files_pkey"}),
+]);
+
+export const projectMembers = pgTable("project_members", {
+	projectId: uuid("project_id").notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	userId: uuid("user_id").notNull(),
+	role: memberRole().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	hidden: boolean().default(false).notNull(),
+}, (table) => [
+	index("project_members_user_idx").using("btree", table.workspaceId.asc().nullsLast().op("uuid_ops"), table.userId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "project_members_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.workspaceId, table.userId],
+			foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+			name: "project_members_workspace_id_user_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.projectId, table.userId], name: "project_members_pkey"}),
+	check("project_members_role_check", sql`role <> 'owner'::member_role`),
 ]);
 
 export const verificationTokens = pgTable("verification_tokens", {

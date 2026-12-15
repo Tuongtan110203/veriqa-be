@@ -1,7 +1,17 @@
-import { Controller, Delete, Get, Post, Req, Res } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { AppException } from '../../../common/app.exception';
 import { Public } from '../../../common/auth.decorators';
+import { type AuthConfig, authConfig } from '../../../config/auth.config';
 import { McpErrors } from '../mcp.errors';
 import { McpService } from '../services/mcp.service';
 
@@ -13,7 +23,10 @@ import { McpService } from '../services/mcp.service';
 @Public()
 @Controller('mcp')
 export class McpController {
-  constructor(private readonly mcp: McpService) {}
+  constructor(
+    private readonly mcp: McpService,
+    @Inject(authConfig.KEY) private readonly auth: AuthConfig,
+  ) {}
 
   @Post()
   @ApiOperation({
@@ -24,8 +37,18 @@ export class McpController {
     status: 403,
     description: 'MCP_DISABLED, INSUFFICIENT_TOKEN_SCOPE',
   })
-  handle(@Req() req: Request, @Res() res: Response) {
-    return this.mcp.handle(req, res);
+  async handle(@Req() req: Request, @Res() res: Response) {
+    try {
+      await this.mcp.handle(req, res);
+    } catch (e) {
+      // tells an MCP client where to sign in (RFC 9728)
+      if (e instanceof AppException && e.getStatus() === 401)
+        res.setHeader(
+          'WWW-Authenticate',
+          `Bearer resource_metadata="${this.auth.apiUrl}/.well-known/oauth-protected-resource"`,
+        );
+      throw e;
+    }
   }
 
   @Get()

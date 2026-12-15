@@ -48,4 +48,10 @@ export const AuthErrors = {
       'UNAUTHENTICATED',
       'Sign in to continue.',
     ),
+  unsupportedSsoProvider: (provider: string) =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'UNSUPPORTED_SSO_PROVIDER',
+      `Unknown sign-in provider "${provider}".`,
+    ),
 };

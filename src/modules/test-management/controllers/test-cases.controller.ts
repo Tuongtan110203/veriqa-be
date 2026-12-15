@@ -211,6 +211,20 @@ export class TestCasesController {
     return this.cases.history(projectId, caseId);
   }
 
+  @Post('test-cases/:caseId/revisions/:version/restore')
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Restore a test case to a previous revision (member+)',
+  })
+  restoreRevision(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+    @Param('version') version: string,
+  ) {
+    return this.cases.restoreRevision(m, projectId, caseId, Number(version));
+  }
+
   @Get('tags')
   @ApiOperation({
     summary: 'Tags of the project with how many cases use each (any member)',

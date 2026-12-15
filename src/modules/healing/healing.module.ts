@@ -28,5 +28,6 @@ import { HealingService } from './services/healing.service';
     HealingAnalysisService,
     HealingAutoScanService,
   ],
+  exports: [HealingService],
 })
 export class HealingModule {}

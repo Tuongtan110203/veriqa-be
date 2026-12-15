@@ -3,6 +3,8 @@ import {
   VISUAL_FILE,
   VisualCaptureService,
 } from '../../visual/services/visual-capture.service';
+import { COVERAGE_FILE } from '../coverage-file';
+import { CaseCoverageService } from './case-coverage.service';
 import { SlackService } from '../../integrations/services/slack.service';
 import { Injectable } from '@nestjs/common';
 import { UnitOfWork } from '../../../db/database.module';
@@ -22,6 +24,7 @@ import { RunsRepository } from '../repositories/runs.repository';
 import { EvidenceService, type UploadedFile } from './evidence.service';
 import { RunEvents } from '../run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 
 type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 
@@ -39,6 +42,8 @@ export class IngestService {
     private readonly flaky: FlakyService,
     private readonly slack: SlackService,
     private readonly visual: VisualCaptureService,
+    private readonly coverage: CaseCoverageService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async startRun(
@@ -270,6 +275,8 @@ export class IngestService {
     const name = file ? uploadedName(file.originalname) : '';
     if (file && VISUAL_FILE.test(name))
       await this.visual.capture(projectId, runId, resultId, name, file.buffer);
+    if (file && result.testCaseId && COVERAGE_FILE.test(name))
+      await this.coverage.record(result.testCaseId, file.buffer);
     return stored;
   }
 
@@ -321,6 +328,7 @@ export class IngestService {
         body: `#${finished.number} ${finished.name} · ${finished.failed} failed`,
         href: `/executions/${finished.id}?project=${projectId}`,
       });
+    await this.realtime.emitForProject(projectId, 'executions');
     return finished;
   }
 }

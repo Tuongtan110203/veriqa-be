@@ -6,10 +6,12 @@ import {
   type PullFile,
   type RepoRef,
 } from '../../automation/github-repo-client';
+import { CaseCoverageService } from '../../executions/services/case-coverage.service';
 import type { Membership } from '../../workspaces/roles';
 import {
   analyze,
   areaOf,
+  COVERAGE_REASON,
   type Impacted,
   kindOf,
   withCoverage,
@@ -29,6 +31,7 @@ export class PrImpactService {
     private readonly connections: CiConnectionsService,
     private readonly github: GithubRepoClient,
     private readonly changes: PrChangeAnalysisService,
+    private readonly coverage: CaseCoverageService,
   ) {}
 
   async access(projectId: string): Promise<Access> {
@@ -199,6 +202,10 @@ export class PrImpactService {
       this.repo.durations(projectId),
     ]);
     const live = cases.filter((c) => !c.quarantined);
+    const measured = await this.coverage.casesRunning(
+      projectId,
+      files.filter((f) => kindOf(f.path) === 'source').map((f) => f.path),
+    );
     const rough = analyze(
       files.map((f: PullFile) => ({
         path: f.path,
@@ -209,6 +216,7 @@ export class PrImpactService {
       })),
       live,
       scripts,
+      measured,
     );
 
     // the AI says what changed, which tests check it and which tests are missing
@@ -228,14 +236,15 @@ export class PrImpactService {
             reason: `AI: ${ch.title} — ${cv.reason}`,
           });
         }
-      // tests whose own script or code appears in the change need no AI to be known
+      // measured coverage, or a test whose own script or code appears in the change, needs no AI
       for (const i of rough.impacted)
         if (
           !merged.has(i.caseId) &&
-          /^its script|mentions [A-Za-z]+-\d+$/.test(i.reason)
+          (i.reason.startsWith(COVERAGE_REASON) ||
+            /^its script|mentions [A-Za-z]+-\d+$/.test(i.reason))
         )
           merged.set(i.caseId, i);
-      const covered = withCoverage(rough, outcome.set.changes);
+      const covered = withCoverage(rough, outcome.set.changes, measured);
       const impacted = [...merged.values()];
       result = {
         ...covered,

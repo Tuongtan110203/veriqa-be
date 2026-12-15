@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { WithMeta } from '../../../common/http/api-response';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
+import { RealtimeService } from '../../realtime/realtime.service';
 import type { Membership } from '../../workspaces/roles';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import type {
   BulkPatchDto,
@@ -50,6 +52,8 @@ export class TestCasesService {
     private readonly suites: SuitesService,
     private readonly access: WorkspaceAccessService,
     private readonly uow: UnitOfWork,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   async list(projectId: string, q: ListTestCasesQuery) {
@@ -92,9 +96,11 @@ export class TestCasesService {
   }
 
   async create(m: Membership, projectId: string, dto: CreateTestCaseDto) {
+    await this.planLimits.assertTestCaseSlots(m.workspaceId, 1);
     const id = await this.uow.run((tx) =>
       this.createOne(m, projectId, dto, null, tx),
     );
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return this.get(projectId, id);
   }
 
@@ -110,6 +116,7 @@ export class TestCasesService {
 
   /** All rows or none: one invalid suite/owner aborts the whole import. */
   async import(m: Membership, projectId: string, dto: ImportTestCasesDto) {
+    await this.planLimits.assertTestCaseSlots(m.workspaceId, dto.cases.length);
     const ids = await this.uow.run(async (tx) => {
       const out: string[] = [];
       for (const row of dto.cases)
@@ -118,6 +125,7 @@ export class TestCasesService {
         );
       return out;
     });
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return { created: ids.length, ids };
   }
 
@@ -204,6 +212,7 @@ export class TestCasesService {
       }
       await this.revisions.append(entries, m.userId, tx);
     });
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return { updated: live.length };
   }
 
@@ -218,6 +227,7 @@ export class TestCasesService {
         tx,
       );
     });
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return { deleted: live.length };
   }
 
@@ -246,6 +256,48 @@ export class TestCasesService {
     const row = await this.cases.findRow(projectId, caseId);
     if (!row) throw TestManagementErrors.caseNotFound();
     return this.revisions.list(caseId);
+  }
+
+  async restoreRevision(
+    m: Membership,
+    projectId: string,
+    caseId: string,
+    version: number,
+  ) {
+    const row = await this.cases.findRow(projectId, caseId);
+    if (!row) throw TestManagementErrors.caseNotFound();
+    const list = await this.revisions.list(caseId);
+    const target = list.find((rev) => rev.version === version);
+    if (!target) throw TestManagementErrors.caseNotFound();
+
+    const snap = target.snapshot as {
+      title?: string;
+      preconditions?: string;
+      priority?: string;
+      type?: string;
+      steps?: Array<{
+        action: string;
+        data?: string | null;
+        expected?: string;
+      }>;
+      tags?: string[];
+    };
+
+    return this.update(m, projectId, caseId, {
+      title: snap.title ?? row.title,
+      preconditions: snap.preconditions ?? row.preconditions,
+      priority:
+        (snap.priority as UpdateTestCaseDto['priority']) ?? row.priority,
+      type: (snap.type as UpdateTestCaseDto['type']) ?? row.type,
+      steps: Array.isArray(snap.steps)
+        ? snap.steps.map((s) => ({
+            action: s.action,
+            data: s.data ?? null,
+            expected: s.expected ?? '',
+          }))
+        : undefined,
+      tags: Array.isArray(snap.tags) ? snap.tags : undefined,
+    });
   }
 
   tagList(projectId: string) {

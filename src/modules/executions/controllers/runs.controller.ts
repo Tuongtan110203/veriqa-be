@@ -20,6 +20,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Public } from '../../../common/auth.decorators';
 import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
 import {
   CurrentMembership,
@@ -206,6 +207,19 @@ export class RunsController {
     await this.runs.delete(m, projectId, runId);
   }
 
+  @Post('runs/:runId/share')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Generate a read-only public share link for a test run (member+)',
+  })
+  share(
+    @Param('projectId') projectId: string,
+    @Param('runId', runIdPipe) runId: string,
+  ) {
+    return this.runs.createShareLink(projectId, runId);
+  }
+
   @Get('test-cases/:caseId/runs')
   @ApiOperation({
     summary:
@@ -216,5 +230,20 @@ export class RunsController {
     @Param('caseId', ParseUUIDPipe) caseId: string,
   ) {
     return this.results.caseHistory(projectId, caseId);
+  }
+}
+
+@ApiTags('runs')
+@Controller('public/runs')
+export class PublicRunsController {
+  constructor(private readonly runs: RunsService) {}
+
+  @Public()
+  @Get(':token')
+  @ApiOperation({
+    summary: 'Read-only shared test run report (public token)',
+  })
+  get(@Param('token') token: string) {
+    return this.runs.getPublicReport(token);
   }
 }

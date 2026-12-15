@@ -2,11 +2,13 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 import { TokenService } from '../../security/token.service';
 import { Roles } from '../../workspaces/roles';
 import { PrErrors } from '../pr-impact.errors';
 import { PrImpactRepository } from '../repositories/pr-impact.repository';
 import { PrWebhooksRepository } from '../repositories/pr-webhooks.repository';
+import { PrActionsService } from './pr-actions.service';
 import { PrImpactService } from './pr-impact.service';
 
 const ACTIONS = ['opened', 'reopened', 'synchronize'];
@@ -32,7 +34,9 @@ export class PrWebhookService {
     private readonly impact: PrImpactService,
     private readonly tokens: TokenService,
     private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+    private readonly actions: PrActionsService,
   ) {}
 
   private url(projectId: string) {
@@ -100,19 +104,31 @@ export class PrWebhookService {
     this.working.add(key);
     try {
       const owner = await this.hooks.owner(projectId);
-      if (!owner || !Roles.atLeast(owner.role, 'member')) return;
+      if (
+        !owner ||
+        owner.role === 'none' ||
+        !Roles.atLeast(owner.role, 'member')
+      )
+        return;
       await this.impact.sync(projectId);
       const id = await this.pulls.idByNumber(projectId, number);
       if (!id) return;
-      await this.impact.analyze(owner, projectId, id);
+      await this.impact.analyze({ ...owner, role: owner.role }, projectId, id);
+      // the token may not be allowed to write statuses: the analysis still counts
+      await this.actions
+        .status(projectId, id)
+        .catch((e: unknown) =>
+          this.log.warn(`Status of PR #${number} not written: ${String(e)}`),
+        );
       await this.notifications.send({
         projectId,
         kind: 'ai',
         event: 'ai_finished',
         title: 'A pull request was analyzed',
-        body: `#${number}`,
+        body: `PR #${number} · impact analysis and risk score are ready`,
         href: `/pull-requests?project=${projectId}`,
       });
+      await this.realtime.emitForProject(projectId, 'pull_requests');
     } finally {
       this.working.delete(key);
     }

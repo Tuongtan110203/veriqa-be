@@ -110,6 +110,28 @@ export class MessageFeedbackDto {
   rating!: 'up' | 'down' | null;
 }
 
+export class ListFeedbackQuery {
+  @ApiPropertyOptional({ enum: ['up', 'down'] })
+  @IsOptional()
+  @IsIn(['up', 'down'])
+  rating?: 'up' | 'down';
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 10, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  pageSize?: number;
+}
+
 export class AnalyzeRunDto {
   @ApiPropertyOptional({
     description: 'Re-analyze clusters that already have AI analysis.',

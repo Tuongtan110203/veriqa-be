@@ -70,6 +70,7 @@ class FakeGithub extends GithubRepoClient {
   listOpenPulls = () => Promise.resolve([]);
   pullFiles = () => Promise.resolve([]);
   addComment = () => Promise.resolve('1');
+  setStatus = () => Promise.resolve();
   updateComment = () => Promise.resolve();
 }
 
@@ -277,6 +278,17 @@ describe('Self-healing locators (e2e)', () => {
     expect(d.candidates[0].confidence).toBe(0.97);
     expect(d.candidates[1].confidence).toBeLessThan(0.5);
     expect(d.evidence.join(' ')).toContain('does not contain');
+    // where on the page each candidate is
+    const page = d as unknown as {
+      snapshot: string;
+      candidates: { snapshotLines: number[] }[];
+    };
+    expect(page.snapshot).toBe(SNAPSHOT);
+    const [found, missing] = page.candidates.map((x) => x.snapshotLines);
+    expect(found.map((n) => SNAPSHOT.split('\n')[n - 1])).toEqual([
+      expect.stringContaining('button "Pay now"'),
+    ]);
+    expect(missing).toEqual([]);
 
     // a second scan finds nothing new
     expect((await post(c, '/scan').expect(200)).body.data.created).toBe(0);
@@ -318,6 +330,14 @@ describe('Self-healing locators (e2e)', () => {
     expect(v.body.data.triggered).toBe(true);
     expect(dispatched[0].ref).toBe(github.branches[0]);
     expect(dispatched[0].inputs?.spec).toBe('tests/pay\\.spec\\.ts');
+    expect(dispatched[0].inputs).not.toHaveProperty('project');
+
+    await post(c, `/${d.id}/verify`).send({ browser: 'firefox' }).expect(200);
+    expect(dispatched[1].inputs?.project).toBe('firefox');
+    for (const browser of ['$(id)', 'a; rm -rf /', '', ' x', 'x'.repeat(51)])
+      await post(c, `/${d.id}/verify`).send({ browser }).expect(400);
+    expect(dispatched).toHaveLength(2);
+    dispatched.length = 1;
   });
 
   it('does not write when the broken locator is gone from the file, and can dismiss a suggestion', async () => {

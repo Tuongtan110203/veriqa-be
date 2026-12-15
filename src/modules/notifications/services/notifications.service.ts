@@ -2,8 +2,13 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { MailTemplates } from '../../mail/mail-templates';
 import { Mailer } from '../../mail/mailer';
-import type { MemberRole, Membership } from '../../workspaces/roles';
+import {
+  type MemberRole,
+  type Membership,
+  Roles,
+} from '../../workspaces/roles';
 import { NotificationsRepository } from '../repositories/notifications.repository';
+import { RealtimeService } from '../../realtime/realtime.service';
 
 const LIMIT = 30;
 
@@ -50,6 +55,7 @@ export class NotificationsService {
   constructor(
     private readonly repo: NotificationsRepository,
     private readonly mailer: Mailer,
+    private readonly realtime: RealtimeService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
 
@@ -65,6 +71,7 @@ export class NotificationsService {
       const people = await this.repo.members(workspaceId, {
         userIds,
         roles: notice.roles,
+        projectId: notice.projectId,
       });
       const body = [project?.name, notice.body].filter(Boolean).join(' · ');
       const told = people.filter((p) => p.userId !== notice.except);
@@ -88,7 +95,10 @@ export class NotificationsService {
           body: body.slice(0, 500),
           href: notice.href ?? null,
         }));
-      if (rows.length) await this.repo.insert(rows);
+      if (rows.length) {
+        await this.repo.insert(rows);
+        for (const r of rows) this.realtime.emitToUser(r.userId, workspaceId);
+      }
 
       // not awaited: a slow mail server must not slow down what the notice is about
       for (const p of told.filter((x) => wants(x.userId, 'email')))
@@ -149,17 +159,21 @@ export class NotificationsService {
   }
 
   async inbox(m: Membership) {
+    const visibleToUserId = Roles.atLeast(m.role, 'admin')
+      ? undefined
+      : m.userId;
     const [items, unread, runningRuns, newFailures] = await Promise.all([
       this.repo.list(m.workspaceId, m.userId, LIMIT),
       this.repo.unread(m.workspaceId, m.userId),
-      this.repo.runningRuns(m.workspaceId),
-      this.repo.newFailures(m.workspaceId),
+      this.repo.runningRuns(m.workspaceId, visibleToUserId),
+      this.repo.newFailures(m.workspaceId, visibleToUserId),
     ]);
     return { unread, badges: { runningRuns, newFailures }, items };
   }
 
   async markRead(m: Membership, ids?: string[]) {
     await this.repo.markRead(m.workspaceId, m.userId, ids);
+    this.realtime.emitToUser(m.userId, m.workspaceId);
     return this.inbox(m);
   }
 }

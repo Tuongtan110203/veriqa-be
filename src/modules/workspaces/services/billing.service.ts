@@ -1,0 +1,314 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { type ConfigType } from '@nestjs/config';
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import { AppException } from '../../../common/app.exception';
+import { aiConfig } from '../../../config/ai.config';
+import { sepayConfig, type SepayConfig } from '../../../config/sepay.config';
+import { UnitOfWork } from '../../../db/database.module';
+import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
+import { CreateCheckoutDto } from '../dto/billing.dto';
+import { PLAN_ORDER, WORKSPACE_PLANS } from '../plans';
+import { BillingRepository } from '../repositories/billing.repository';
+import type { Membership } from '../roles';
+import {
+  buildVietQrImageUrl,
+  SepayClient,
+  type SepayWebhookPayload,
+} from '../sepay-client';
+import { WorkspaceErrors } from '../workspaces.errors';
+
+/** Live workspace plan details, resource usage, and SePay VietQR checkout. */
+@Injectable()
+export class BillingService {
+  constructor(
+    private readonly billing: BillingRepository,
+    private readonly sepay: SepayClient,
+    private readonly uow: UnitOfWork,
+    private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
+    @Inject(aiConfig.KEY) private readonly ai: ConfigType<typeof aiConfig>,
+    @Inject(sepayConfig.KEY) private readonly sepayCfg: SepayConfig,
+  ) {}
+
+  private isSepayConfigured(): boolean {
+    return Boolean(
+      this.sepayCfg.bankAccount &&
+      (this.sepayCfg.webhookApiKey || this.sepayCfg.apiToken),
+    );
+  }
+
+  async overview(m: Membership) {
+    const state = await this.billing.workspaceBillingState(m.workspaceId);
+    if (!state) throw WorkspaceErrors.notFound();
+
+    const [members, projects, testCases, aiUsage, storage, orders] =
+      await Promise.all([
+        this.billing.memberCounts(m.workspaceId),
+        this.billing.projectCounts(m.workspaceId),
+        this.billing.testCaseCount(m.workspaceId),
+        this.billing.monthAiUsage(m.workspaceId),
+        this.billing.storageUsage(m.workspaceId),
+        this.billing.listOrders(m.workspaceId, 10),
+      ]);
+
+    const current = WORKSPACE_PLANS[state.plan];
+    const expired =
+      state.plan !== 'free' &&
+      state.planExpiresAt &&
+      new Date(state.planExpiresAt).getTime() < Date.now();
+    const effectivePlanId = expired ? 'free' : state.plan;
+    const effectivePlan = WORKSPACE_PLANS[effectivePlanId];
+    const turnsLimit =
+      effectivePlan.limits.aiTurnsPerMonth === null
+        ? null
+        : effectivePlan.limits.aiTurnsPerEditor
+          ? effectivePlan.limits.aiTurnsPerMonth * Math.max(1, members.editors)
+          : effectivePlan.limits.aiTurnsPerMonth;
+    void current;
+
+    const billingAvailable = this.isSepayConfigured();
+    return {
+      plan: effectivePlanId,
+      planCycle: expired ? null : state.planCycle,
+      planExpiresAt: expired ? null : state.planExpiresAt,
+      trialAvailable: state.plan === 'free' && state.planCycle === null,
+      billingAvailable,
+      sandboxAvailable: !billingAvailable && this.sepayCfg.allowSandbox,
+      bank: billingAvailable
+        ? {
+            bankCode: this.sepayCfg.bankCode,
+            bankAccount: this.sepayCfg.bankAccount,
+            accountName: this.sepayCfg.accountName,
+          }
+        : null,
+      plans: PLAN_ORDER.map((id) => WORKSPACE_PLANS[id]),
+      usage: {
+        editors: members.editors,
+        viewers: members.viewers,
+        projects: projects.active,
+        archivedProjects: projects.archived,
+        testCases,
+        ai: {
+          ...aiUsage,
+          turnsLimit,
+          budgetUsd: this.ai.monthlyBudgetUsd,
+        },
+        storage,
+      },
+      orders,
+    };
+  }
+
+  async checkout(m: Membership, dto: CreateCheckoutDto) {
+    const planDef = WORKSPACE_PLANS[dto.plan];
+    const configured = this.isSepayConfigured();
+    if (!configured && !this.sepayCfg.allowSandbox) {
+      throw new AppException(
+        503,
+        'BILLING_NOT_CONFIGURED',
+        'SePay billing is not configured on this server.',
+      );
+    }
+
+    const members = await this.billing.memberCounts(m.workspaceId);
+    const editorsBilled = Math.max(planDef.minEditors ?? 1, members.editors);
+    const amountVnd =
+      dto.cycle === 'annual'
+        ? (planDef.monthlyPriceVnd ?? 0) * 10 * editorsBilled
+        : (planDef.monthlyPriceVnd ?? 0) * editorsBilled;
+
+    const orderCode = Number(
+      `${String(Date.now()).slice(-8)}${randomInt(100, 999)}`,
+    );
+    const transferContent = `VQ${orderCode}`;
+
+    const qrCode = configured
+      ? buildVietQrImageUrl({
+          bankCode: this.sepayCfg.bankCode,
+          bankAccount: this.sepayCfg.bankAccount,
+          accountName: this.sepayCfg.accountName,
+          amountVnd,
+          transferContent,
+        })
+      : `SANDBOX:SEPAY:${orderCode}:${amountVnd}`;
+
+    return this.billing.createOrder({
+      workspaceId: m.workspaceId,
+      createdBy: m.userId,
+      orderCode,
+      plan: dto.plan,
+      cycle: dto.cycle,
+      editorsBilled,
+      amountVnd,
+      status: 'pending',
+      provider: 'sepay',
+      paymentLinkId: transferContent,
+      checkoutUrl: null,
+      qrCode,
+    });
+  }
+
+  async startTrial(m: Membership) {
+    const state = await this.billing.workspaceBillingState(m.workspaceId);
+    if (!state) throw WorkspaceErrors.notFound();
+    if (state.plan !== 'free' || state.planCycle !== null) {
+      throw new AppException(
+        409,
+        'TRIAL_ALREADY_USED',
+        'This workspace has already used its 14-day Business trial.',
+      );
+    }
+    const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+    const activated = await this.billing.activateTrial(
+      m.workspaceId,
+      expires.toISOString(),
+    );
+    if (!activated) {
+      throw new AppException(
+        409,
+        'TRIAL_ALREADY_USED',
+        'This workspace has already used its 14-day Business trial.',
+      );
+    }
+    await this.notifications.send({
+      workspaceId: m.workspaceId,
+      roles: ['owner', 'admin'],
+      event: 'workspace',
+      kind: 'pass',
+      title: '14-day Business trial started',
+      body: `Business trial active until ${expires.toLocaleDateString('en-US')}`,
+      href: '/settings?tab=billing',
+    });
+    this.realtime.emitToWorkspace(m.workspaceId, 'workspace');
+    return this.overview(m);
+  }
+
+  async syncOrder(m: Membership, orderCode: number, simulate = false) {
+    const order = await this.billing.findOrder(m.workspaceId, orderCode);
+    if (!order) {
+      throw new AppException(
+        404,
+        'BILLING_ORDER_NOT_FOUND',
+        'Billing order not found.',
+      );
+    }
+    if (order.status === 'paid') return order;
+
+    const configured = this.isSepayConfigured();
+    if (simulate) {
+      if (configured || !this.sepayCfg.allowSandbox) {
+        throw new AppException(
+          400,
+          'SANDBOX_DISABLED',
+          'Sandbox simulation is disabled when live SePay keys are configured.',
+        );
+      }
+      return this.activatePaidOrder(order.orderCode, {
+        simulated: true,
+        triggeredBy: m.userId,
+      });
+    }
+
+    if (!configured || !this.sepayCfg.apiToken) return order;
+    const match = await this.sepay.findMatchingPayment(
+      `VQ${orderCode}`,
+      order.amountVnd,
+    );
+    if (match.matched) {
+      return this.activatePaidOrder(orderCode, match.raw ?? match);
+    }
+    return order;
+  }
+
+  async handleSepayWebhook(
+    authHeader: string | undefined,
+    payload: SepayWebhookPayload,
+  ) {
+    if (!this.sepayCfg.webhookApiKey) {
+      throw new AppException(
+        503,
+        'BILLING_NOT_CONFIGURED',
+        'SePay webhook API key is not configured.',
+      );
+    }
+
+    const token = authHeader?.replace(/^Apikey\s+/i, '').trim() ?? '';
+    const expected = Buffer.from(this.sepayCfg.webhookApiKey, 'utf8');
+    const actual = Buffer.from(token, 'utf8');
+    if (
+      expected.length !== actual.length ||
+      !timingSafeEqual(expected, actual)
+    ) {
+      throw new AppException(
+        401,
+        'INVALID_WEBHOOK_KEY',
+        'Invalid SePay webhook API key.',
+      );
+    }
+
+    if (payload.transferType && payload.transferType !== 'in') {
+      return { success: true, activated: false };
+    }
+
+    const text = `${payload.code ?? ''} ${payload.content ?? ''} ${payload.description ?? ''}`;
+    const match = /VQ(\d{6,16})/i.exec(text);
+    if (!match) return { success: true, activated: false };
+
+    const orderCode = Number(match[1]);
+    const existing = await this.billing.findOrderByCode(orderCode);
+    if (!existing || existing.status === 'paid') {
+      return { success: true, activated: false };
+    }
+
+    const amount = Number(payload.transferAmount ?? 0);
+    if (amount < existing.amountVnd) {
+      return { success: true, activated: false };
+    }
+
+    await this.activatePaidOrder(orderCode, payload);
+    return { success: true, activated: true };
+  }
+
+  private async activatePaidOrder(orderCode: number, rawWebhook: unknown) {
+    const existing = await this.billing.findOrderByCode(orderCode);
+    if (!existing) {
+      throw new AppException(
+        404,
+        'BILLING_ORDER_NOT_FOUND',
+        'Billing order not found.',
+      );
+    }
+    const expires = new Date();
+    if (existing.cycle === 'annual') {
+      expires.setFullYear(expires.getFullYear() + 1);
+    } else {
+      expires.setMonth(expires.getMonth() + 1);
+    }
+
+    const activated = await this.uow.run((tx) =>
+      this.billing.markOrderPaidAndActivatePlan(
+        orderCode,
+        expires.toISOString(),
+        rawWebhook,
+        tx,
+      ),
+    );
+    if (!activated) return existing;
+
+    const planName =
+      WORKSPACE_PLANS[activated.plan as 'team' | 'business']?.name ??
+      activated.plan;
+    await this.notifications.send({
+      workspaceId: activated.workspaceId,
+      roles: ['owner', 'admin'],
+      event: 'workspace',
+      kind: 'pass',
+      title: 'Workspace plan upgraded',
+      body: `${planName} (${activated.cycle}) · ${activated.amountVnd.toLocaleString('en-US')} VND`,
+      href: '/settings?tab=billing',
+    });
+    this.realtime.emitToWorkspace(activated.workspaceId, 'workspace');
+    return activated;
+  }
+}

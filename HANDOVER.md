@@ -1,14 +1,13 @@
-# Bàn giao Veriqa — việc còn lại (12/12/2026)
+# Bàn giao Veriqa — việc còn lại (14/12/2026)
 
 Đọc file này trước, rồi `MEMORY.md` (quyết định và các bẫy đã gặp). Lộ trình: `../Veriqa-FE/ROADMAP.md`.
 Lần sau chỉ cần nói: **"đọc HANDOVER.md rồi làm tiếp mục …"**.
 
 ## Trạng thái hiện tại
 
-- `main` trên GitHub của `veriqa-be` và `veriqa-fe` đã có toàn bộ code (các việc nhỏ làm ngày 13/12 nằm trên `feature/remaining` nếu chưa merge).
-- Giai đoạn 0–9 và AI Explorer (một phần giai đoạn 10) đã code xong.
-- 171/171 e2e pass, `tsc` và `eslint` (BE) sạch. FE chưa cấu hình eslint.
-- Migration đã áp dụng cho DB dev và test đến `0011b`.
+- `main` trên GitHub của `veriqa-be` và `veriqa-fe` đã có toàn bộ code (các phần bổ sung ngày 14/12 nằm trên `feature/remaining` nếu chưa merge).
+- Giai đoạn 0–9 và AI Explorer (một phần giai đoạn 10) đã code xong, cùng các phần hoàn thiện: đăng nhập Google & Microsoft OAuth (chỉ cần điền key vào `.env`), ẩn project theo thành viên, thống kê pass rate/lần chạy thật trên danh sách Project, liên kết Requirement/Script thật trong Test Case, và màn Plan & Billing hiển thị hạn mức & mức dùng thực tế.
+- Migration đã áp dụng cho DB dev và test đến `0013`.
 
 Chạy lại trên máy:
 
@@ -18,10 +17,10 @@ cd Veriqa-FE && npm run dev         # http://localhost:3000
 cd Veriqa-BE && npm run test:e2e    # dùng DB veriqa_test, KHÔNG đụng DB dev
 ```
 
-## 1. Việc gấp
+## 1. Việc cần quyết
 
-- [ ] **Email liên hệ là `@veriqa.example`** (`Veriqa-FE/lib/legal.ts`): form Contact gửi vào đó không ai nhận được. Cần
-      địa chỉ thật của bạn.
+- [ ] Duyệt đề xuất gói và giá trong `BILLING.md`, chọn cổng thanh toán.
+- [ ] Commit và push thay đổi ngày 14/12 (cả BE và FE, nhánh `feature/remaining`).
 
 ## 2. Đã code nhưng chưa thử với dịch vụ thật
 
@@ -31,6 +30,9 @@ cd Veriqa-BE && npm run test:e2e    # dùng DB veriqa_test, KHÔNG đụng DB de
 - [ ] Mở pull request thật từ Automation Scripts và Self-Healing.
 - [ ] Webhook GitHub tự phân tích PR (cần server có địa chỉ công khai).
 - [ ] Thông báo Slack.
+- [ ] Đăng nhập OAuth bằng một MCP client thật (Claude Code, Cursor).
+- [ ] Dấu `veriqa/impact` trên commit GitHub thật (token cần quyền ghi commit status).
+- [ ] File `veriqa-coverage.json` từ một lần chạy Playwright thật; chạy lại test Self-Healing trên trình duyệt khác.
 - [ ] AI của Anthropic và OpenAI (mới chạy thật với Gemini; bản miễn phí chỉ 20 lượt/ngày).
 - [ ] AI Explorer trên website thật (dùng site test, AI bấm nút và gửi form thật).
 - [ ] Deploy: đã build và chạy thử trên máy này ngày 13/12 (đạt). **Chưa thử** trên server thật với tên miền,
@@ -42,17 +44,17 @@ cd Veriqa-BE && npm run test:e2e    # dùng DB veriqa_test, KHÔNG đụng DB de
 |---|---|
 | Deploy lên server | server Linux (RAM ≥ 4 GB), 2 tên miền con cùng gốc |
 | Billing VNPay / MoMo / Stripe | tài khoản merchant, bảng giá, điều kiện từng gói |
-| Đăng nhập Google / Microsoft | OAuth client ID và secret |
+| Đăng nhập Google / Microsoft | Đã code xong BE & FE — chỉ cần điền `GOOGLE_CLIENT_ID`/`SECRET` và `MICROSOFT_CLIENT_ID`/`SECRET` vào `.env` rồi test thật |
 | SSO doanh nghiệp | nhà cung cấp SSO của khách |
 | Chạy test hộ khách (hosted runners) | server riêng để cách ly code của khách |
 | Terms / Privacy chính thức | tên pháp nhân, email liên hệ, luật sư xem lại |
 
 ## 4. Chưa làm — tự làm được khi bạn yêu cầu
 
-- [ ] Phân quyền theo từng project (hiện vai trò áp dụng cho cả workspace).
-- [ ] Màn xem góp ý Hữu ích / Không hữu ích của trợ lý AI (đang chỉ lưu trong DB).
-- [ ] Vài nhãn ẩn cho trình đọc màn hình (aria-label) còn tiếng Anh.
-- [ ] GitHub check run trên PR; map test theo code coverage (PR Impact bản 2).
+- [x] Màn Billing hiển thị mức dùng thực tế và bảng gói dịch vụ (`GET /workspaces/:id/billing`, theo `BILLING.md`).
+- [x] Ẩn hẳn project với một số thành viên/viewer (`project_members.hidden` qua `0013_project_hidden.sql`, `role: 'none'`).
+- [ ] Chặn cứng theo gói (hiện mới hiển thị mức dùng, chờ duyệt `BILLING.md` và cổng thanh toán).
+- [ ] GitHub check run thật (cần tạo GitHub App).
 
 ## 5. Giới hạn cần biết
 

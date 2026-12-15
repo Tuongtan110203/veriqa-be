@@ -7,12 +7,14 @@ import type { Request } from 'express';
 import type { workspaceMembers } from '../../db/schema';
 
 export type MemberRole = (typeof workspaceMembers.$inferSelect)['role'];
+export type ProjectRole = MemberRole | 'none';
 /** Roles that can be assigned or invited (ownership is never handed out through these endpoints). */
 export const ASSIGNABLE_ROLES = ['admin', 'member', 'viewer'] as const;
 export type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 
-/** owner > admin > member > viewer */
-const RANK: Record<MemberRole, number> = {
+/** owner > admin > member > viewer > none */
+const RANK: Record<ProjectRole, number> = {
+  none: -1,
   viewer: 0,
   member: 1,
   admin: 2,
@@ -20,7 +22,7 @@ const RANK: Record<MemberRole, number> = {
 };
 
 export const Roles = {
-  atLeast: (role: MemberRole, min: MemberRole) => RANK[role] >= RANK[min],
+  atLeast: (role: ProjectRole, min: MemberRole) => RANK[role] >= RANK[min],
   outranks: (a: MemberRole, b: MemberRole) => RANK[a] > RANK[b],
 };
 
@@ -29,6 +31,8 @@ export type Membership = {
   workspaceId: string;
   userId: string;
   role: MemberRole;
+  /** Set on project routes, where `role` is the role in that project. */
+  workspaceRole?: MemberRole;
 };
 
 export const REQUIRED_ROLE = 'workspace:requiredRole';

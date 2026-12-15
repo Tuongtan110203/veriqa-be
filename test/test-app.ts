@@ -109,7 +109,7 @@ export async function createTestApp(
     llm.fallback = null;
     const empty = () =>
       db.execute(
-        sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
+        sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags, oauth_clients RESTART IDENTITY CASCADE`,
       );
     // background work of the previous test (an AI job telling its owner) may still be writing
     for (let attempt = 1; ; attempt++) {

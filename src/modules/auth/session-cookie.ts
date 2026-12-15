@@ -26,11 +26,32 @@ export class SessionCookie {
     res.clearCookie(this.cfg.sessionCookie, this.options());
   }
 
+  readSsoState(req: Request): string | undefined {
+    return (req.cookies as Record<string, string | undefined> | undefined)?.[
+      this.cfg.ssoStateCookie
+    ];
+  }
+
+  writeSsoState(res: Response, nonce: string): void {
+    res.cookie(this.cfg.ssoStateCookie, nonce, {
+      ...this.options(),
+      maxAge: this.cfg.ssoStateTtlMs,
+    });
+  }
+
+  clearSsoState(res: Response): void {
+    res.clearCookie(this.cfg.ssoStateCookie, this.options());
+  }
+
   private options(): CookieOptions {
+    const sameSite =
+      process.env.COOKIE_SAME_SITE === 'none' && this.cfg.secureCookie
+        ? 'none'
+        : 'lax';
     return {
       httpOnly: true,
       secure: this.cfg.secureCookie,
-      sameSite: 'lax',
+      sameSite,
       path: '/',
     };
   }

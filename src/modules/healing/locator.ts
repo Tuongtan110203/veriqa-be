@@ -68,32 +68,38 @@ const strings = (args: string) =>
     m[2].replace(/\\(.)/g, '$1'),
   );
 
-/** Does the page snapshot (Playwright's ARIA text) contain what the candidate asks for? */
-export function checkAgainst(
-  locator: string,
-  snapshot: string | null,
-): SnapshotCheck {
-  if (!snapshot) return 'unknown';
-  const hay = snapshot.toLowerCase();
+/** The text of Playwright's ARIA snapshot a candidate asks for, lower-cased; null when it cannot be told. */
+function needleOf(locator: string): string | null {
   const role = /^getByRole\(\s*(['"])(\w+)\1(?:\s*,\s*\{([^}]*)\})?/.exec(
     locator,
   );
   if (role) {
     const name = /name:\s*(['"])((?:\\.|(?!\1).)*)\1/.exec(role[3] ?? '');
-    const needle = name
-      ? `${role[2]} "${name[2]}`.toLowerCase()
-      : `- ${role[2]}`;
-    return hay.includes(needle) ? 'found' : 'missing';
+    return (name ? `${role[2]} "${name[2]}` : `- ${role[2]}`).toLowerCase();
   }
   const text = /^getBy(Text|Label|Placeholder|AltText|Title)\((.*)\)$/.exec(
     locator,
   );
-  if (text) {
-    const first = strings(text[2])[0];
-    if (!first) return 'unknown';
-    return hay.includes(first.toLowerCase()) ? 'found' : 'missing';
-  }
-  return 'unknown';
+  return text ? strings(text[2])[0]?.toLowerCase() || null : null;
+}
+
+/** Does the page snapshot (Playwright's ARIA text) contain what the candidate asks for? */
+export function checkAgainst(
+  locator: string,
+  snapshot: string | null,
+): SnapshotCheck {
+  const needle = needleOf(locator);
+  if (!snapshot || !needle) return 'unknown';
+  return snapshot.toLowerCase().includes(needle) ? 'found' : 'missing';
+}
+
+/** Where in the snapshot the candidate's element is: 1-based line numbers. */
+export function matchingLines(locator: string, snapshot: string): number[] {
+  const needle = needleOf(locator);
+  if (!needle) return [];
+  return snapshot
+    .split('\n')
+    .flatMap((line, i) => (line.toLowerCase().includes(needle) ? [i + 1] : []));
 }
 
 /**

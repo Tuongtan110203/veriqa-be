@@ -56,6 +56,112 @@ export const MCP_TOOLS = [
     access: 'write',
     description: 'Create a draft test case in a project.',
   },
+  {
+    name: 'update_test_case',
+    access: 'write',
+    description:
+      'Update an existing test case (title, preconditions, priority, status, steps or tags).',
+  },
+  {
+    name: 'create_project',
+    access: 'write',
+    description: 'Create a new project in the workspace (admin+ only).',
+  },
+  {
+    name: 'list_requirements',
+    access: 'read',
+    description: 'List uploaded or Notion requirement documents in a project.',
+  },
+  {
+    name: 'get_requirement',
+    access: 'read',
+    description:
+      'Read a requirement document summary, acceptance criteria and linked test cases.',
+  },
+  {
+    name: 'list_bugs',
+    access: 'read',
+    description:
+      'List bugs in a project, optionally filtered by status, severity or search query.',
+  },
+  {
+    name: 'get_bug',
+    access: 'read',
+    description:
+      'Read a bug report with its reproduction steps, status and comments.',
+  },
+  {
+    name: 'create_bug',
+    access: 'write',
+    description: 'Report a new bug in a project.',
+  },
+  {
+    name: 'update_bug_status',
+    access: 'write',
+    description: 'Update the status and optional resolution of a bug.',
+  },
+  {
+    name: 'list_scripts',
+    access: 'read',
+    description: 'List generated Playwright automation scripts of a project.',
+  },
+  {
+    name: 'list_heal_events',
+    access: 'read',
+    description:
+      'List self-healing locator events and status counts of a project.',
+  },
+  {
+    name: 'get_heal_event',
+    access: 'read',
+    description:
+      'Read a self-healing event with candidate locators and DOM snapshot excerpt.',
+  },
+  {
+    name: 'list_suites',
+    access: 'read',
+    description: 'List test suites and folders in a project.',
+  },
+  {
+    name: 'get_script',
+    access: 'read',
+    description:
+      'Read a generated Playwright automation script and its support files.',
+  },
+  {
+    name: 'list_visual_checks',
+    access: 'read',
+    description: 'List visual regression snapshots of a project.',
+  },
+  {
+    name: 'get_visual_check',
+    access: 'read',
+    description:
+      'Read a visual regression snapshot with diff regions and AI classifications.',
+  },
+  {
+    name: 'list_pull_requests',
+    access: 'read',
+    description:
+      'List GitHub pull requests and their risk/impact analysis in a project.',
+  },
+  {
+    name: 'get_pull_request',
+    access: 'read',
+    description:
+      'Read pull request impact analysis: changed files, impacted tests and proposed tests.',
+  },
+  {
+    name: 'list_explorations',
+    access: 'read',
+    description: 'List AI Explorer runs of a project.',
+  },
+  {
+    name: 'get_exploration',
+    access: 'read',
+    description:
+      'Read an AI Explorer session with walked steps, findings and drafted test cases.',
+  },
 ] as const satisfies readonly {
   name: string;
   access: McpPermission;

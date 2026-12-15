@@ -17,7 +17,16 @@ import {
   type Executor,
   InjectDb,
 } from '../../../db/database.module';
-import { projects, projectStars, testCases, users } from '../../../db/schema';
+import {
+  projectMembers,
+  projects,
+  projectStars,
+  testCases,
+  testRuns,
+  users,
+  workspaceMembers,
+} from '../../../db/schema';
+import type { ProjectRole } from '../../workspaces/roles';
 
 export type Project = typeof projects.$inferSelect;
 export type ProjectInsert = typeof projects.$inferInsert;
@@ -56,9 +65,25 @@ export class ProjectsRepository {
         string | null
       >`case when ${p.avatarKey} is not null then '/projects/' || ${p.id} || '/avatar?v=' || extract(epoch from ${p.updatedAt})::bigint::text else null end`,
       owner: { id: users.id, name: users.name, color: users.color },
+      myRole: sql<ProjectRole>`(select case when wm.role in ('owner', 'admin') then wm.role::text else coalesce((select case when pm.hidden then 'none' else pm.role::text end from project_members pm where pm.project_id = "projects"."id" and pm.user_id = wm.user_id), wm.role::text) end from workspace_members wm where wm.workspace_id = "projects"."workspace_id" and wm.user_id = ${userId})`,
       starred: sql<boolean>`exists (select 1 from ${projectStars} s where s.project_id = ${p.id} and s.user_id = ${userId})`,
       testCaseCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null)`,
       automatedCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null and c.automated)`,
+      passRate: sql<
+        number | null
+      >`(select case when coalesce(sum(r.passed + r.failed + r.flaky), 0) = 0 then null else round(sum(r.passed)::numeric * 100 / sum(r.passed + r.failed + r.flaky))::int end from (select passed, failed, flaky from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky) > 0 order by r.created_at desc limit 10) r)`,
+      passTrend: sql<
+        number[]
+      >`coalesce((select array_agg(pct order by created_at asc) from (select r.created_at, round(r.passed::numeric * 100 / (r.passed + r.failed + r.flaky))::int as pct from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky) > 0 order by r.created_at desc limit 10) sub), '{}')`,
+      lastRun: sql<{
+        id: string;
+        number: number;
+        status: string;
+        environment: string;
+        branch: string | null;
+        finishedAt: string | null;
+        createdAt: string;
+      } | null>`(select json_build_object('id', r.id, 'number', r.number, 'status', r.status, 'environment', r.environment, 'branch', r.branch, 'finishedAt', r.finished_at, 'createdAt', r.created_at) from ${testRuns} r where r.project_id = "projects"."id" order by r.created_at desc limit 1)`,
       archivedAt: p.archivedAt,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -75,6 +100,7 @@ export class ProjectsRepository {
     const filters: SQL[] = [
       eq(p.workspaceId, workspaceId),
       opts.archived ? isNotNull(p.archivedAt) : isNull(p.archivedAt),
+      sql`not exists (select 1 from ${projectMembers} pm join ${workspaceMembers} wm on wm.workspace_id = pm.workspace_id and wm.user_id = pm.user_id where pm.project_id = "projects"."id" and pm.user_id = ${userId} and pm.hidden and wm.role not in ('owner', 'admin'))`,
     ];
     if (opts.q) {
       const like = `%${opts.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;

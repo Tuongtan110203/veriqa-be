@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { MembersRepository } from '../repositories/members.repository';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
+import { PlanLimitsService } from './plan-limits.service';
 import { type AssignableRole, type Membership, Roles } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
 
@@ -14,6 +16,8 @@ export class MembersService {
   constructor(
     private readonly members: MembersRepository,
     private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   list(membership: Membership) {
@@ -32,8 +36,11 @@ export class MembersService {
     ) {
       throw WorkspaceErrors.cannotManageMember();
     }
+    if (target.role === 'viewer' && role !== 'viewer') {
+      await this.planLimits.assertEditorSlot(actor.workspaceId, role);
+    }
     await this.members.updateRole(actor.workspaceId, targetUserId, role);
-    if (role !== target.role)
+    if (role !== target.role) {
       await this.notifications.send({
         workspaceId: actor.workspaceId,
         to: [targetUserId],
@@ -41,9 +48,11 @@ export class MembersService {
         kind: 'info',
         event: 'workspace',
         title: 'Your role was changed',
-        body: role,
+        body: `Your role changed from ${target.role} to ${role}`,
         href: '/settings?tab=workspace',
       });
+      this.realtime.emitToWorkspace(actor.workspaceId, 'workspace');
+    }
     return { userId: targetUserId, role };
   }
 
@@ -56,6 +65,19 @@ export class MembersService {
       throw WorkspaceErrors.cannotManageMember();
     }
     await this.members.remove(actor.workspaceId, targetUserId);
+    if (target.userId !== actor.userId) {
+      await this.notifications.send({
+        workspaceId: actor.workspaceId,
+        roles: ['owner', 'admin'],
+        except: actor.userId,
+        event: 'workspace',
+        kind: 'info',
+        title: 'A member was removed from the workspace',
+        body: `Previous role: ${target.role} — workspace access revoked`,
+        href: '/settings?tab=workspace',
+      });
+    }
+    this.realtime.emitToWorkspace(actor.workspaceId, 'workspace');
   }
 
   private async findTarget(actor: Membership, userId: string) {

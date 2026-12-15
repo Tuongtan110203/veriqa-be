@@ -13,6 +13,8 @@ import { AuthService } from './services/auth.service';
 import { EmailVerificationService } from './services/email-verification.service';
 import { PasswordResetService } from './services/password-reset.service';
 import { SessionService } from './services/session.service';
+import { SsoAuthService } from './services/sso-auth.service';
+import { FetchSsoClient, SsoClient } from './sso-client';
 
 @Module({
   imports: [SecurityModule, UsersModule, WorkspacesModule, MailModule],
@@ -26,6 +28,8 @@ import { SessionService } from './services/session.service';
     EmailVerificationService,
     PasswordResetService,
     AuthService,
+    SsoAuthService,
+    { provide: SsoClient, useClass: FetchSsoClient },
     // http
     SessionCookie,
     { provide: APP_GUARD, useClass: SessionGuard },

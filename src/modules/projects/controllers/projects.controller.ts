@@ -143,8 +143,11 @@ export class ProjectsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequireRole('admin')
   @ApiOperation({ summary: 'Delete permanently (admin+)' })
-  async remove(@Param('projectId') projectId: string) {
-    await this.projects.delete(projectId);
+  async remove(
+    @CurrentMembership() membership: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    await this.projects.delete(membership, projectId);
   }
 
   @Put('star')

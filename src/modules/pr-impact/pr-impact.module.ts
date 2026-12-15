@@ -37,5 +37,6 @@ import { PrProposalsService } from './services/pr-proposals.service';
     PrProposalsService,
     PrActionsService,
   ],
+  exports: [PrImpactService],
 })
 export class PrImpactModule {}

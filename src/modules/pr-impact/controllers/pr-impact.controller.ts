@@ -177,6 +177,19 @@ export class PrImpactController {
     return this.actions.run(projectId, id, m.userId);
   }
 
+  @Post(':id/status')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Mark the analyzed commit on GitHub with a commit status (member+)',
+  })
+  @ApiResponse({ status: 409, description: 'PR_NOT_ANALYZED' })
+  @ApiResponse({ status: 502, description: 'PR_GITHUB_FAILED' })
+  status(@Param('projectId') projectId: string, @Param('id', prId) id: string) {
+    return this.actions.status(projectId, id);
+  }
+
   @Post(':id/comment')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)

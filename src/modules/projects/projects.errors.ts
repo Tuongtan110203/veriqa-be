@@ -21,6 +21,18 @@ export const ProjectErrors = {
       'OWNER_NOT_MEMBER',
       'The project owner must be a member of the workspace.',
     ),
+  memberNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'PROJECT_MEMBER_NOT_FOUND',
+      'That person is not a member of this workspace.',
+    ),
+  roleFixed: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'PROJECT_ROLE_FIXED',
+      'Workspace owners and admins have the same role in every project.',
+    ),
   avatarMissing: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

@@ -14,6 +14,7 @@ import type {
 import { BugsRepository } from '../repositories/bugs.repository';
 import { BugAttachmentsService } from './bug-attachments.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 
 const DONE: BugStatus[] = ['resolved', 'closed', 'rejected'];
 
@@ -54,6 +55,7 @@ export class BugsService {
     private readonly bugs: BugsRepository,
     private readonly access: WorkspaceAccessService,
     private readonly files: BugAttachmentsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async list(m: Membership, projectId: string, q: ListBugsQuery) {
@@ -141,6 +143,7 @@ export class BugsService {
       dto.assigneeId,
       dto.qaAssigneeId,
     ]);
+    this.realtime.emitToWorkspace(m.workspaceId, 'bugs', projectId);
     return bug;
   }
 
@@ -194,6 +197,7 @@ export class BugsService {
       await this.tell(m, projectId, next, 'A bug is ready to verify', [
         next.qaAssignee?.id,
       ]);
+    this.realtime.emitToWorkspace(m.workspaceId, 'bugs', projectId);
     return next;
   }
 
@@ -203,6 +207,7 @@ export class BugsService {
     const keys = await this.bugs.attachmentKeys(bugId);
     await this.bugs.delete(bugId);
     await this.files.removeFromStorage(keys);
+    this.realtime.emitToWorkspace(m.workspaceId, 'bugs', projectId);
   }
 
   async comment(
@@ -219,6 +224,7 @@ export class BugsService {
       bug.assignee?.id,
       bug.qaAssignee?.id,
     ]);
+    this.realtime.emitToWorkspace(m.workspaceId, 'bugs', projectId);
     return bug;
   }
 

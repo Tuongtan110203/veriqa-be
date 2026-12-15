@@ -24,6 +24,6 @@ import { TestCasesService } from './services/test-cases.service';
     TestCasesService,
   ],
   // Requirements (phase 2) creates cases from accepted AI suggestions and checks linked cases exist.
-  exports: [TestCasesService],
+  exports: [TestCasesService, SuitesService],
 })
 export class TestManagementModule {}

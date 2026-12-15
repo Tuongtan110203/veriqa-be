@@ -30,5 +30,6 @@ import { ExplorerService } from './services/explorer.service';
     // Port → adapter. e2e tests override ExplorerBrowser with a fake.
     { provide: ExplorerBrowser, useClass: PlaywrightExplorerBrowser },
   ],
+  exports: [ExplorerService],
 })
 export class ExplorerModule {}

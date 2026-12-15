@@ -5,7 +5,15 @@ import {
   type Executor,
   InjectDb,
 } from '../../../db/database.module';
-import { projects, testCases, testRuns } from '../../../db/schema';
+import {
+  projectMembers,
+  projects,
+  testCases,
+  testRuns,
+} from '../../../db/schema';
+
+const visibleTo = (userId: string) =>
+  sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = "projects"."id" and pm.user_id = ${userId} and pm.hidden)`;
 
 @Injectable()
 export class AnalyticsRepository {
@@ -14,6 +22,7 @@ export class AnalyticsRepository {
   async caseStats(
     workspaceId: string,
     projectId?: string,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -22,6 +31,7 @@ export class AnalyticsRepository {
       isNull(testCases.deletedAt),
     ];
     if (projectId) filters.push(eq(testCases.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     const [row] = await db
       .select({
@@ -39,6 +49,7 @@ export class AnalyticsRepository {
     workspaceId: string,
     sinceIso: string,
     projectId?: string,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -47,6 +58,7 @@ export class AnalyticsRepository {
       gte(testRuns.createdAt, sinceIso),
     ];
     if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     const [row] = await db
       .select({
@@ -74,6 +86,7 @@ export class AnalyticsRepository {
     workspaceId: string,
     projectId?: string,
     limit = 5,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -82,6 +95,7 @@ export class AnalyticsRepository {
       inArray(testRuns.status, ['queued', 'running']),
     ];
     if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     return db
       .select({
@@ -114,6 +128,7 @@ export class AnalyticsRepository {
     workspaceId: string,
     projectId?: string,
     limit = 10,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -121,6 +136,7 @@ export class AnalyticsRepository {
       isNull(projects.archivedAt),
     ];
     if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     return db
       .select({
@@ -162,6 +178,7 @@ export class AnalyticsRepository {
     workspaceId: string,
     sinceIso: string,
     projectId?: string,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -170,6 +187,7 @@ export class AnalyticsRepository {
       gte(testRuns.createdAt, sinceIso),
     ];
     if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     const dayExpr = sql<string>`to_char(${testRuns.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
 
@@ -194,6 +212,7 @@ export class AnalyticsRepository {
     workspaceId: string,
     sinceIso: string,
     projectId?: string,
+    visibleToUserId?: string,
     db: Executor = this.db,
   ) {
     const filters = [
@@ -201,6 +220,7 @@ export class AnalyticsRepository {
       isNull(projects.archivedAt),
     ];
     if (projectId) filters.push(eq(projects.id, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
 
     return db
       .select({

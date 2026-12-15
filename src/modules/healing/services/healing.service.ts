@@ -8,6 +8,7 @@ import {
 } from '../../automation/github-repo-client';
 import { SPEC_PATH } from '../../automation/dto/scripts.dto';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { FileStorage } from '../../storage/file-storage';
 import type { Membership } from '../../workspaces/roles';
 import { HealErrors } from '../healing.errors';
@@ -17,6 +18,7 @@ import {
   failingLine,
   safeLocator,
   swapLocator,
+  matchingLines,
 } from '../locator';
 import {
   HealingRepository,
@@ -60,6 +62,7 @@ export class HealingService {
     private readonly connections: CiConnectionsService,
     private readonly github: GithubRepoClient,
     private readonly storage: FileStorage,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ── policy ──
@@ -109,7 +112,14 @@ export class HealingService {
     const verification = event.verifiedRunId
       ? await this.repo.verification(event.verifiedRunId)
       : undefined;
+    const snap = event.domSnapshotId
+      ? await this.repo.snapshotOf(event.resultId)
+      : undefined;
+    const snapshot = snap
+      ? await this.readText(snap.key).catch(() => null)
+      : null;
     return {
+      snapshot,
       verification: verification ?? null,
       id: event.id,
       status: event.status,
@@ -132,6 +142,7 @@ export class HealingService {
         strategy: c.strategy,
         confidence: c.confidence,
         rationale: c.rationale,
+        snapshotLines: snapshot ? matchingLines(c.locator, snapshot) : [],
       })),
       chosenCandidateId: event.chosenCandidateId,
       pull: row.pullNumber
@@ -321,6 +332,17 @@ export class HealingService {
       reviewedBy: userId,
       reviewedAt: new Date().toISOString(),
     });
+    if (pullId) {
+      await this.notifications.send({
+        projectId,
+        except: userId,
+        event: 'workspace',
+        kind: 'info',
+        title: 'A self-healing pull request was opened',
+        body: `${row.testTitle} · locator updated to ${chosen.locator}`,
+        href: '/self-healing',
+      });
+    }
     return this.get(projectId, id);
   }
 
@@ -356,13 +378,20 @@ export class HealingService {
   }
 
   /** Dispatches the project's workflow for this one file on the fix's branch. */
-  async verify(projectId: string, id: string, userId: string) {
+  async verify(
+    projectId: string,
+    id: string,
+    userId: string,
+    browser?: string,
+  ) {
     const row = await this.repo.find(projectId, id);
     if (!row) throw HealErrors.notFound();
     if (!row.pullBranch) throw HealErrors.notApplied();
     const started = await this.onGithub(() =>
       this.connections.trigger(projectId, { branch: row.pullBranch! }, userId, {
         spec: escapeRegex(row.event.filePath),
+        // only sent when asked for: a workflow without this input refuses it
+        ...(browser && { project: browser }),
       }),
     );
     await this.repo.update(id, { verifiedRunId: started.runId });

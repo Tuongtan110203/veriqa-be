@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   ApiCookieAuth,
   ApiOperation,
@@ -7,6 +7,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { WorkspaceRoleGuard } from '../../workspaces/guards/workspace-role.guard';
+import { CurrentMembership, type Membership } from '../../workspaces/roles';
 import { AnalyticsOverviewQuery } from '../dto/analytics.dto';
 import { AnalyticsService } from '../services/analytics.service';
 
@@ -25,9 +26,9 @@ export class AnalyticsController {
   })
   @ApiResponse({ status: 404, description: 'PROJECT_NOT_FOUND' })
   overview(
-    @Param('workspaceId') workspaceId: string,
+    @CurrentMembership() membership: Membership,
     @Query() q: AnalyticsOverviewQuery,
   ) {
-    return this.analytics.overview(workspaceId, q);
+    return this.analytics.overview(membership, q);
   }
 }

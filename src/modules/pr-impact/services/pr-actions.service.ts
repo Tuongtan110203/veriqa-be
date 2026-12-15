@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { type AuthConfig, authConfig } from '../../../config/auth.config';
+import { COVERAGE_REASON } from '../impact';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
 import { GithubRepoClient } from '../../automation/github-repo-client';
 import { PrErrors } from '../pr-impact.errors';
@@ -25,6 +27,7 @@ export class PrActionsService {
     private readonly prs: PrImpactService,
     private readonly connections: CiConnectionsService,
     private readonly github: GithubRepoClient,
+    @Inject(authConfig.KEY) private readonly auth: AuthConfig,
   ) {}
 
   /** Runs the scripts of the affected tests on the pull request's branch (one CI run). */
@@ -58,6 +61,36 @@ export class PrActionsService {
       runId: started.runId,
       actionsUrl: started.actionsUrl,
     };
+  }
+
+  /**
+   * Marks the analyzed commit on GitHub. Waiting while a proposed test is undecided; an analysis is a hint,
+   * so it never reports failure.
+   */
+  async status(projectId: string, id: string) {
+    const detail = await this.prs.get(projectId, id);
+    const analysis = await this.repo.latestAnalysis(id);
+    if (!detail.analysis || !analysis) throw PrErrors.notAnalyzed();
+    const a = detail.analysis;
+    const access = await this.prs.access(projectId);
+    const undecided = a.proposed.filter((p) => p.status === 'proposed').length;
+    const state = undecided ? ('pending' as const) : ('success' as const);
+    const description = [
+      `Risk ${a.riskScore}/100`,
+      `${a.selectedTests} of ${a.totalTests} tests affected`,
+      undecided ? `${undecided} proposed tests to review` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    await this.prs.onGithub(() =>
+      this.github.setStatus(access, analysis.headSha, {
+        state,
+        description,
+        context: 'veriqa/impact',
+        targetUrl: `${this.auth.appUrl}/pull-requests?project=${projectId}`,
+      }),
+    );
+    return { state, description, sha: analysis.headSha };
   }
 
   /** One comment per pull request: posting again edits it. */
@@ -116,7 +149,9 @@ export class PrActionsService {
         ),
       gaps.length && !a.changes.length ? '\n**No matching test for**' : '',
       ...(a.changes.length ? [] : gaps.map((f) => `- \`${f.path}\``)),
-      '\n<sub>Matched by names, not by code coverage — a hint, not a guarantee.</sub>',
+      a.tests.some((t) => t.reason.startsWith(COVERAGE_REASON))
+        ? '\n<sub>Partly measured by code coverage, the rest matched by names — a hint, not a guarantee.</sub>'
+        : '\n<sub>Matched by names, not by code coverage — a hint, not a guarantee.</sub>',
     ]
       .filter((l) => l !== '')
       .join('\n');

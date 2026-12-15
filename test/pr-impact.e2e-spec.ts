@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { signature } from '../src/modules/pr-impact/services/pr-webhook.service';
 import {
+  type CommitStatus,
   GithubRepoClient,
   GithubRepoError,
   type Pull,
@@ -53,6 +54,12 @@ class FakeGithub extends GithubRepoClient {
   }
   pullFiles(_: RepoRef, number: number) {
     return Promise.resolve(this.pulls.get(number)!.files);
+  }
+  statuses: (CommitStatus & { sha: string })[] = [];
+  setStatus(_: RepoRef, sha: string, status: CommitStatus) {
+    this.ok();
+    this.statuses.push({ sha, ...status });
+    return Promise.resolve();
   }
   addComment(_: RepoRef, number: number, body: string) {
     const id = String(100 + this.comments.length);
@@ -643,6 +650,85 @@ describe('Pull request impact (e2e)', () => {
     expect(github.comments).toHaveLength(1);
   });
 
+  it('marks the analyzed commit, waiting while a proposed test is undecided', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    await call(c, 'post', `/${id}/status`).expect(409);
+    await call(c, 'post', `/${id}/analyze`);
+    github.statuses.length = 0;
+
+    const done = await call(c, 'post', `/${id}/status`).expect(200);
+    expect(done.body.data).toMatchObject({ state: 'success' });
+    expect(github.statuses[0]).toMatchObject({
+      context: 'veriqa/impact',
+      state: 'success',
+      sha: github.pulls.get(7)!.headSha,
+    });
+    expect(github.statuses[0].description).toMatch(
+      /^Risk \d+\/100 · 1 of 5 tests affected$/,
+    );
+
+    await t.db.execute(
+      sql`insert into pr_proposed_tests (analysis_id, change_id, change_title, title) select id, 'c1', 'Fee', 'Fee is charged' from pr_impact_analyses limit 1`,
+    );
+    const waiting = await call(c, 'post', `/${id}/status`).expect(200);
+    expect(waiting.body.data).toMatchObject({ state: 'pending' });
+
+    github.fail = 'Resource not accessible by personal access token';
+    const refused = await call(c, 'post', `/${id}/status`).expect(502);
+    github.fail = null;
+    expect((refused.body as ErrorBody).error.code).toBe('PR_GITHUB_FAILED');
+  });
+
+  it('picks the tests CI saw running a changed file, whatever their names', async () => {
+    const c = await setup();
+    const minted = await t
+      .http()
+      .post(`/workspaces/${c.owner.workspaceId}/api-tokens`)
+      .set('Cookie', c.owner.cookie)
+      .send({ name: 'CI', scopes: ['results:write'] })
+      .expect(201);
+    const bearer = `Bearer ${(minted.body as { data: { token: string } }).data.token}`;
+    const ci = (path: string) =>
+      t
+        .http()
+        .post(`/ingest/projects/${c.projectId}/runs${path}`)
+        .set('Authorization', bearer);
+    const run = await ci('')
+      .send({ name: 'nightly', environment: 'staging' })
+      .expect(201);
+    const runId = (run.body as { data: { id: string } }).data.id;
+    // PAY-3 is "Update profile name": nothing in a payment change mentions it
+    const sent = await ci(`/${runId}/results`)
+      .send({
+        results: [
+          { title: 'update profile', caseCode: 'PAY-3', status: 'passed' },
+        ],
+      })
+      .expect(201);
+    const resultId = (sent.body as { data: { inserted: { id: string }[] } })
+      .data.inserted[0].id;
+    await ci(`/${runId}/results/${resultId}/attachments`)
+      .attach(
+        'file',
+        Buffer.from(
+          JSON.stringify(['/home/ci/web/src/payments/fee.ts', 'src/x.ts']),
+        ),
+        'veriqa-coverage.json',
+      )
+      .expect(201);
+
+    await call(c, 'post', '/sync');
+    const a = (await analyzed(c, 7)).d.analysis!;
+    const hit = a.tests.find((x) => x.code === 'PAY-3')!;
+    expect(hit).toMatchObject({
+      kind: 'direct',
+      reason: 'coverage: it runs fee.ts',
+    });
+    expect(a.files.every((f) => f.covered)).toBe(true);
+  });
+
   it('applies the role matrix', async () => {
     const c = await setup();
     await call(c, 'post', '/sync');
@@ -673,6 +759,7 @@ describe('Pull request impact (e2e)', () => {
       `${id}/proposed/accept-all`,
       `${id}/run`,
       `${id}/comment`,
+      `${id}/status`,
     ])
       await call(c, 'post', `/${action}`, viewer).expect(403);
   });
@@ -878,6 +965,7 @@ describe('Pull request impact (e2e)', () => {
     expect(ping.body.data).toEqual({ accepted: false });
     const hit = await send(good).expect(202);
     expect(hit.body.data).toEqual({ accepted: true });
+    github.statuses.length = 0;
 
     let titles: string[] = [];
     for (let i = 0; i < 100 && !titles.length; i++) {
@@ -892,6 +980,8 @@ describe('Pull request impact (e2e)', () => {
       );
     }
     expect(titles).toContain('A pull request was analyzed');
+    // and marked on GitHub without being asked
+    expect(github.statuses.map((x) => x.context)).toEqual(['veriqa/impact']);
     const list = await t
       .http()
       .get(c.url)

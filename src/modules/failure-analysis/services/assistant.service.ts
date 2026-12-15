@@ -1,8 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { WithMeta } from '../../../common/http/api-response';
+import { LlmError } from '../../ai/llm-client';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
-import type { Membership } from '../../workspaces/roles';
-import type { AssistantChatDto } from '../dto/failure-analysis.dto';
+import { type Membership, Roles } from '../../workspaces/roles';
+import type {
+  AssistantChatDto,
+  ListFeedbackQuery,
+} from '../dto/failure-analysis.dto';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantRepository } from '../repositories/assistant.repository';
 
@@ -58,6 +63,21 @@ export class AssistantService {
     return { id: messageId, rating };
   }
 
+  /** For admins: which answers people found helpful or not. */
+  async listFeedback(m: Membership, q: ListFeedbackQuery) {
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 10;
+    const { items, total, counts } = await this.assistant.listFeedback(
+      m.workspaceId,
+      {
+        feedback: q.rating === 'up' ? 1 : q.rating === 'down' ? -1 : undefined,
+        page,
+        pageSize,
+      },
+    );
+    return new WithMeta(items, { page, pageSize, total, ...counts });
+  }
+
   async chat(m: Membership, dto: AssistantChatDto) {
     let conversationId = dto.conversationId;
     if (conversationId) {
@@ -84,7 +104,10 @@ export class AssistantService {
 
     const [history, ctx] = await Promise.all([
       this.assistant.listMessages(conversationId),
-      this.assistant.getWorkspaceContext(m.workspaceId),
+      this.assistant.getWorkspaceContext(
+        m.workspaceId,
+        Roles.atLeast(m.role, 'admin') ? undefined : m.userId,
+      ),
     ]);
 
     const { job, target } = await this.aiJobs.begin({
@@ -113,18 +136,24 @@ export class AssistantService {
       question: dto.message,
     });
 
-    const reply = await this.aiJobs.execute(job.id, target, async (call) =>
-      call(
-        {
-          system,
-          user: userPrompt,
-          schema: ASSISTANT_JSON_SCHEMA,
-          effort: 'low',
-          maxTokens: 4096,
-        },
-        AssistantReplySchema,
-      ),
-    );
+    const reply = await this.aiJobs
+      .execute(job.id, target, async (call) =>
+        call(
+          {
+            system,
+            user: userPrompt,
+            schema: ASSISTANT_JSON_SCHEMA,
+            effort: 'low',
+            maxTokens: 4096,
+          },
+          AssistantReplySchema,
+        ),
+      )
+      .catch((e: unknown) => {
+        throw e instanceof LlmError
+          ? FailureAnalysisErrors.assistantFailed(e.message)
+          : e;
+      });
 
     const assistantMsg = await this.assistant.addMessage(
       conversationId,

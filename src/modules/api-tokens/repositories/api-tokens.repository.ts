@@ -112,6 +112,14 @@ export class ApiTokensRepository {
       .where(eq(t.id, tokenId));
   }
 
+  async replaceSecret(
+    tokenId: string,
+    values: { prefix: string; tokenHash: string; expiresAt: string },
+    db: Executor = this.db,
+  ) {
+    await db.update(t).set(values).where(eq(t.id, tokenId));
+  }
+
   async revoke(workspaceId: string, tokenId: string, db: Executor = this.db) {
     const [row] = await db
       .update(t)

@@ -1,28 +1,35 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Public } from '../../../common/auth.decorators';
+import { AuthErrors } from '../auth.errors';
 import {
   EmailDto,
   LoginDto,
   RegisterDto,
   ResetPasswordDto,
   ResetTokenDto,
+  SsoStartQueryDto,
   VerifyEmailDto,
 } from '../dto/auth.dto';
 import { AuthService } from '../services/auth.service';
 import { EmailVerificationService } from '../services/email-verification.service';
 import { PasswordResetService } from '../services/password-reset.service';
+import { SsoAuthService } from '../services/sso-auth.service';
 import { SessionCookie } from '../session-cookie';
+import type { SsoProvider } from '../sso-client';
 
 /** Brute-force protection on credential endpoints: 10 requests / minute / IP / route. */
 const Strict = () => Throttle({ default: { limit: 10, ttl: 60_000 } });
@@ -35,8 +42,75 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly verification: EmailVerificationService,
     private readonly passwordReset: PasswordResetService,
+    private readonly sso: SsoAuthService,
     private readonly cookie: SessionCookie,
   ) {}
+
+  @Public()
+  @Get('providers')
+  @ApiOperation({
+    summary: 'Which OAuth sign-in providers (Google, Microsoft) are enabled',
+  })
+  providers() {
+    return this.sso.providers();
+  }
+
+  @Public()
+  @Get(':provider/start')
+  @ApiParam({ name: 'provider', enum: ['google', 'microsoft'] })
+  @ApiOperation({
+    summary: 'Redirect browser to Google or Microsoft OAuth sign-in',
+  })
+  startSso(
+    @Param('provider') provider: string,
+    @Query() q: SsoStartQueryDto,
+    @Res() res: Response,
+  ) {
+    const p = this.parseProvider(provider);
+    const result = this.sso.start(p, {
+      next: q.next,
+      invite: q.invite,
+      remember: q.remember !== 'false',
+    });
+    if (!result.configured) {
+      res.redirect(result.redirectUrl);
+      return;
+    }
+    this.cookie.writeSsoState(res, result.nonce);
+    res.redirect(result.authorizeUrl);
+  }
+
+  @Public()
+  @Get(':provider/callback')
+  @ApiParam({ name: 'provider', enum: ['google', 'microsoft'] })
+  @ApiOperation({
+    summary: 'Handle Google or Microsoft OAuth callback and set session cookie',
+  })
+  async callbackSso(
+    @Param('provider') provider: string,
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const p = this.parseProvider(provider);
+    const cookieNonce = this.cookie.readSsoState(req);
+    this.cookie.clearSsoState(res);
+    const result = await this.sso.callback(p, {
+      code,
+      state,
+      error,
+      cookieNonce,
+    });
+    if (result.session) this.cookie.write(res, result.session);
+    res.redirect(result.redirectUrl);
+  }
+
+  private parseProvider(raw: string): SsoProvider {
+    if (raw === 'google' || raw === 'microsoft') return raw;
+    throw AuthErrors.unsupportedSsoProvider(raw);
+  }
 
   @Public()
   @Strict()

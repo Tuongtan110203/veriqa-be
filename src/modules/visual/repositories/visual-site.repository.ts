@@ -14,6 +14,7 @@ import {
   visualSchedules,
   workspaceMembers,
 } from '../../../db/schema';
+import { effectiveRole } from '../../projects/effective-role';
 
 const t = visualTargets;
 const c = visualChecks;
@@ -276,7 +277,7 @@ export class VisualSiteRepository {
       .select({
         workspaceId: workspaceMembers.workspaceId,
         userId: workspaceMembers.userId,
-        role: workspaceMembers.role,
+        role: effectiveRole,
       })
       .from(projects)
       .innerJoin(

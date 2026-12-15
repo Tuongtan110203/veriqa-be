@@ -282,8 +282,13 @@ describe('Notifications and sidebar counts (e2e)', () => {
       })
       .expect(201);
 
-    for (const who of [c.owner, admin])
-      expect(await titles(c, who)).toEqual(['Someone joined the workspace']);
+    expect(await titles(c, c.owner)).toEqual(['Someone joined the workspace']);
+    expect(await titles(c, admin)).toEqual(
+      expect.arrayContaining([
+        'A teammate was invited to the workspace',
+        'Someone joined the workspace',
+      ]),
+    );
     expect(await titles(c, c.dev)).toEqual([]);
   });
 
@@ -372,5 +377,59 @@ describe('Notifications and sidebar counts (e2e)', () => {
     expect(t.mailer.sent[0].subject).toBe('Veriqa: A bug was assigned to you');
     expect(t.mailer.sent[0].text).toContain('/bugs?project=');
     expect(t.mailer.sent[0].html).toContain('&lt;b&gt;fails');
+  });
+
+  it('notifies workspace members on project lifecycle, document upload/delete, and member removal', async () => {
+    const c = await setup();
+
+    // Document upload + delete
+    const reqRes = await t
+      .http()
+      .post(`/projects/${c.projectId}/requirements`)
+      .set('Cookie', c.owner.cookie)
+      .attach('file', Buffer.from('# Checkout Spec\nUsers can pay.'), {
+        filename: 'checkout.md',
+        contentType: 'text/markdown',
+      })
+      .field('autoAnalyze', 'false')
+      .expect(201);
+    const reqId = (reqRes.body.data as { id: string }).id;
+
+    await t
+      .http()
+      .delete(`/projects/${c.projectId}/requirements/${reqId}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(204);
+
+    // Project create + archive + delete
+    const projRes = await t
+      .http()
+      .post(`/workspaces/${c.ws}/projects`)
+      .set('Cookie', c.owner.cookie)
+      .send({ key: 'MOB', name: 'Mobile App' })
+      .expect(201);
+    const projId = (projRes.body.data as { id: string }).id;
+
+    await t
+      .http()
+      .post(`/projects/${projId}/archive`)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    await t
+      .http()
+      .delete(`/projects/${projId}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(204);
+
+    expect(await titles(c, c.dev)).toEqual(
+      expect.arrayContaining([
+        'A requirement document was uploaded',
+        'A requirement document was deleted',
+        'A new project was created',
+        'A project was archived',
+        'A project was permanently deleted',
+      ]),
+    );
+    expect(await titles(c, c.owner)).toEqual([]);
   });
 });

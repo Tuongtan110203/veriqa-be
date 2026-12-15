@@ -124,3 +124,27 @@ export class ResetPasswordDto extends ResetTokenDto {
   @IsVeriqaPassword()
   password!: string;
 }
+
+export class SsoStartQueryDto {
+  @ApiPropertyOptional({
+    description: 'Same-app path to return to after sign-in',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  next?: string;
+
+  @ApiPropertyOptional({
+    description: 'Workspace invitation token from /invite',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  invite?: string;
+
+  @ApiPropertyOptional({ description: 'Keep signed in ("true" or "false")' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  remember?: string;
+}

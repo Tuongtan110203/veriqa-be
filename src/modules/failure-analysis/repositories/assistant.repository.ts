@@ -1,5 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -9,11 +18,13 @@ import {
   assistantConversations,
   assistantMessages,
   failureClusters,
+  projectMembers,
   projects,
   requirements,
   requirementTestCases,
   testCases,
   testRuns,
+  users,
 } from '../../../db/schema';
 
 @Injectable()
@@ -112,6 +123,56 @@ export class AssistantRepository {
     return rows.length > 0;
   }
 
+  /** Rated answers of everyone in the workspace, newest first, each with the question it answered. */
+  async listFeedback(
+    workspaceId: string,
+    filter: { feedback?: 1 | -1; page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const m = assistantMessages;
+    const c = assistantConversations;
+    const where = and(
+      eq(c.workspaceId, workspaceId),
+      filter.feedback ? eq(m.feedback, filter.feedback) : isNotNull(m.feedback),
+    );
+    const [items, [{ total }], counts] = await Promise.all([
+      db
+        .select({
+          id: m.id,
+          rating: sql<
+            'up' | 'down'
+          >`case when "assistant_messages"."feedback" = 1 then 'up' else 'down' end`,
+          question: sql<
+            string | null
+          >`(select q.content from assistant_messages q where q.conversation_id = "assistant_messages"."conversation_id" and q.role = 'user' and q.created_at <= "assistant_messages"."created_at" order by q.created_at desc limit 1)`,
+          answer: m.content,
+          askedBy: users.name,
+          createdAt: m.createdAt,
+        })
+        .from(m)
+        .innerJoin(c, eq(c.id, m.conversationId))
+        .innerJoin(users, eq(users.id, c.userId))
+        .where(where)
+        .orderBy(desc(m.createdAt), desc(m.id))
+        .limit(filter.pageSize)
+        .offset((filter.page - 1) * filter.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(m)
+        .innerJoin(c, eq(c.id, m.conversationId))
+        .where(where),
+      db
+        .select({
+          up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
+          down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
+        })
+        .from(m)
+        .innerJoin(c, eq(c.id, m.conversationId))
+        .where(eq(c.workspaceId, workspaceId)),
+    ]);
+    return { items, total, counts: counts[0] };
+  }
+
   async addMessage(
     conversationId: string,
     role: 'user' | 'assistant',
@@ -141,7 +202,20 @@ export class AssistantRepository {
   }
 
   /** Gathers live workspace metrics so the AI Assistant answers from real DB data. */
-  async getWorkspaceContext(workspaceId: string, db: Executor = this.db) {
+  async getWorkspaceContext(
+    workspaceId: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
+    const projectFilters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+    ];
+    if (visibleToUserId) {
+      projectFilters.push(
+        sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = "projects"."id" and pm.user_id = ${visibleToUserId} and pm.hidden)`,
+      );
+    }
     const projectRows = await db
       .select({
         id: projects.id,
@@ -152,9 +226,7 @@ export class AssistantRepository {
         automatedTestCases: sql<number>`(select count(*)::int from test_cases c where c.project_id = "projects"."id" and c.deleted_at is null and c.automated)`,
       })
       .from(projects)
-      .where(
-        and(eq(projects.workspaceId, workspaceId), isNull(projects.archivedAt)),
-      )
+      .where(and(...projectFilters))
       .limit(20);
 
     const projectIds = projectRows.map((p) => p.id);

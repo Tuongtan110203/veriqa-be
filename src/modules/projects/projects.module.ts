@@ -6,15 +6,40 @@ import {
   ProjectsController,
   WorkspaceProjectsController,
 } from './controllers/projects.controller';
+import { ProjectMembersController } from './controllers/project-members.controller';
+import { ProjectQaController } from './controllers/project-qa.controller';
+import { ProjectSettingsController } from './controllers/project-settings.controller';
+import { ProjectMembersRepository } from './repositories/project-members.repository';
+import { ProjectQaRepository } from './repositories/project-qa.repository';
+import { ProjectSettingsRepository } from './repositories/project-settings.repository';
+import { ProjectMembersService } from './services/project-members.service';
+import { ProjectQaService } from './services/project-qa.service';
+import { ProjectSettingsService } from './services/project-settings.service';
 import { ProjectsRepository } from './repositories/projects.repository';
 import { ProjectsService } from './services/projects.service';
 
 @Module({
   imports: [WorkspacesModule, StorageModule],
-  controllers: [WorkspaceProjectsController, ProjectsController],
-  providers: [ProjectsRepository, ProjectsService, ProjectAccessGuard],
+  controllers: [
+    WorkspaceProjectsController,
+    ProjectsController,
+    ProjectMembersController,
+    ProjectSettingsController,
+    ProjectQaController,
+  ],
+  providers: [
+    ProjectsRepository,
+    ProjectMembersRepository,
+    ProjectSettingsRepository,
+    ProjectQaRepository,
+    ProjectsService,
+    ProjectMembersService,
+    ProjectSettingsService,
+    ProjectQaService,
+    ProjectAccessGuard,
+  ],
   // Feature modules under /projects/:projectId/… (test management, …) reuse the guard and project lookup.
   // They must also import WorkspacesModule, which the guard depends on.
-  exports: [ProjectsService, ProjectAccessGuard],
+  exports: [ProjectsService, ProjectMembersService, ProjectAccessGuard],
 })
 export class ProjectsModule {}

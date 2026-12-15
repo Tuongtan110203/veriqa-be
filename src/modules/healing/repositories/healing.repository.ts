@@ -27,6 +27,7 @@ import {
   workspaceMembers,
   projects,
 } from '../../../db/schema';
+import { effectiveRole } from '../../projects/effective-role';
 
 const e = healEvents;
 
@@ -62,7 +63,7 @@ export class HealingRepository {
       .select({
         workspaceId: workspaceMembers.workspaceId,
         userId: workspaceMembers.userId,
-        role: workspaceMembers.role,
+        role: effectiveRole,
       })
       .from(healingPolicies)
       .innerJoin(projects, eq(projects.id, healingPolicies.projectId))

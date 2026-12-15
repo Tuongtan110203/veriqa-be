@@ -2,8 +2,11 @@ import { StoredFilesRepository } from '../../storage/stored-files.repository';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
+import { NotificationsService } from '../../notifications/services/notifications.service';
+import { RealtimeService } from '../../realtime/realtime.service';
 import { FileStorage } from '../../storage/file-storage';
 import type { Membership } from '../../workspaces/roles';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import { ProjectErrors } from '../projects.errors';
 import {
@@ -35,6 +38,9 @@ export class ProjectsService {
     private readonly access: WorkspaceAccessService,
     private readonly storage: FileStorage,
     private readonly files: StoredFilesRepository,
+    private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   list(membership: Membership, opts: { q?: string; archived?: boolean }) {
@@ -54,6 +60,7 @@ export class ProjectsService {
 
   /** The caller owns the project unless another member is named. */
   async create(membership: Membership, data: ProjectFields) {
+    await this.planLimits.assertProjectSlot(membership.workspaceId);
     await this.assertKeyFree(membership.workspaceId, data.key);
     const ownerId = data.ownerId ?? membership.userId;
     await this.assertOwnerIsMember(membership.workspaceId, ownerId);
@@ -61,7 +68,20 @@ export class ProjectsService {
       ...data,
       ownerId,
     });
-    return this.get(project.id, membership.userId);
+    const view = await this.get(project.id, membership.userId);
+    await this.notifications.send({
+      workspaceId: membership.workspaceId,
+      except: membership.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'A new project was created',
+      body: view.description
+        ? `${view.name} (${view.key}) — ${view.description}`
+        : `${view.name} (${view.key}) is ready for requirements and test cases`,
+      href: '/projects',
+    });
+    this.realtime.emitToWorkspace(membership.workspaceId, 'projects', view.id);
+    return view;
   }
 
   async update(
@@ -74,6 +94,11 @@ export class ProjectsService {
     if (patch.ownerId)
       await this.assertOwnerIsMember(membership.workspaceId, patch.ownerId);
     await this.projects.update(projectId, patch);
+    this.realtime.emitToWorkspace(
+      membership.workspaceId,
+      'projects',
+      projectId,
+    );
     return this.get(projectId, membership.userId);
   }
 
@@ -83,14 +108,51 @@ export class ProjectsService {
     projectId: string,
     archived: boolean,
   ) {
+    if (!archived) {
+      await this.planLimits.assertProjectSlot(membership.workspaceId);
+    }
     await this.projects.setArchived(projectId, archived);
-    return this.get(projectId, membership.userId);
+    const view = await this.get(projectId, membership.userId);
+    await this.notifications.send({
+      workspaceId: membership.workspaceId,
+      except: membership.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: archived ? 'A project was archived' : 'A project was restored',
+      body: archived
+        ? `${view.name} (${view.key}) was moved to archive`
+        : `${view.name} (${view.key}) is active again`,
+      href: '/projects',
+    });
+    this.realtime.emitToWorkspace(
+      membership.workspaceId,
+      'projects',
+      projectId,
+    );
+    return view;
   }
 
-  async delete(projectId: string) {
+  async delete(membership: Membership, projectId: string) {
+    const existing = await this.projects.findById(projectId);
     const keys = await this.files.ofProject(projectId);
     await this.projects.delete(projectId);
     if (keys.length) await this.storage.delete(keys).catch(() => undefined);
+    await this.notifications.send({
+      workspaceId: membership.workspaceId,
+      except: membership.userId,
+      event: 'workspace',
+      kind: 'info',
+      title: 'A project was permanently deleted',
+      body: existing
+        ? `${existing.name} (${existing.key}) and its stored files were removed`
+        : undefined,
+      href: '/projects',
+    });
+    this.realtime.emitToWorkspace(
+      membership.workspaceId,
+      'projects',
+      projectId,
+    );
   }
 
   async star(membership: Membership, projectId: string, starred: boolean) {
@@ -122,6 +184,11 @@ export class ProjectsService {
     if (prev?.avatarKey) {
       await this.storage.delete([prev.avatarKey]).catch(() => undefined);
     }
+    this.realtime.emitToWorkspace(
+      membership.workspaceId,
+      'projects',
+      projectId,
+    );
     return this.get(projectId, membership.userId);
   }
 
@@ -143,6 +210,11 @@ export class ProjectsService {
     if (prev?.avatarKey) {
       await this.storage.delete([prev.avatarKey]).catch(() => undefined);
     }
+    this.realtime.emitToWorkspace(
+      membership.workspaceId,
+      'projects',
+      projectId,
+    );
     return this.get(projectId, membership.userId);
   }
 

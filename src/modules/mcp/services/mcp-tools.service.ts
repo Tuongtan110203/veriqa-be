@@ -5,16 +5,39 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { z } from 'zod';
 import { AppException } from '../../../common/app.exception';
-import { priority, testResult } from '../../../db/schema';
+import {
+  bugResolution,
+  bugStatus,
+  caseStatus,
+  environment,
+  healStatus,
+  priority,
+  testResult,
+} from '../../../db/schema';
 import type { AuthenticatedApiToken } from '../../api-tokens/services/api-tokens.service';
+import { ScriptsService } from '../../automation/services/scripts.service';
+import { CreateBugDto, UpdateBugDto } from '../../bugs/dto/bugs.dto';
+import { BugsService } from '../../bugs/services/bugs.service';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
 import { ResultsService } from '../../executions/services/results.service';
 import { RunsService } from '../../executions/services/runs.service';
 import { FailureAnalysisService } from '../../failure-analysis/services/failure-analysis.service';
+import { ExplorerService } from '../../explorer/services/explorer.service';
+import { HealingService } from '../../healing/services/healing.service';
+import { PrImpactService } from '../../pr-impact/services/pr-impact.service';
+import { CreateProjectDto } from '../../projects/dto/projects.dto';
 import { ProjectErrors } from '../../projects/projects.errors';
 import { ProjectsService } from '../../projects/services/projects.service';
-import { CreateTestCaseDto } from '../../test-management/dto/test-cases.dto';
+import { RequirementsService } from '../../requirements/services/requirements.service';
+import { Roles, type ProjectRole } from '../../workspaces/roles';
+import { WorkspaceErrors } from '../../workspaces/workspaces.errors';
+import {
+  CreateTestCaseDto,
+  UpdateTestCaseDto,
+} from '../../test-management/dto/test-cases.dto';
+import { SuitesService } from '../../test-management/services/suites.service';
 import { TestCasesService } from '../../test-management/services/test-cases.service';
+import { VisualService } from '../../visual/services/visual.service';
 import type { Membership } from '../../workspaces/roles';
 import {
   MCP_TOOLS,
@@ -73,7 +96,15 @@ export class McpToolsService {
 
   constructor(
     private readonly projects: ProjectsService,
+    private readonly suites: SuitesService,
     private readonly cases: TestCasesService,
+    private readonly requirements: RequirementsService,
+    private readonly bugs: BugsService,
+    private readonly scripts: ScriptsService,
+    private readonly healing: HealingService,
+    private readonly visual: VisualService,
+    private readonly prImpact: PrImpactService,
+    private readonly explorer: ExplorerService,
     private readonly runs: RunsService,
     private readonly results: ResultsService,
     private readonly failures: FailureAnalysisService,
@@ -283,9 +314,14 @@ export class McpToolsService {
           codeNumber(a.failure),
         );
         // Calling the AI spends the workspace budget, so reading alone never triggers it.
-        if (!cluster.aiJobId && permits(ctx.permission, 'run'))
+        if (
+          !cluster.aiJobId &&
+          permits(ctx.permission, 'run') &&
+          p.myRole !== 'none' &&
+          p.myRole !== 'viewer'
+        )
           cluster = await this.failures.analyzeCluster(
-            ctx.membership,
+            { ...ctx.membership, role: p.myRole },
             p.id,
             cluster.id,
           );
@@ -323,6 +359,7 @@ export class McpToolsService {
       },
       async (a) => {
         const p = await this.project(ctx, a.project);
+        this.writable(ctx, p);
         const out = await this.ci.trigger(
           p.id,
           { branch: a.branch?.trim() || undefined },
@@ -350,13 +387,442 @@ export class McpToolsService {
       async ({ project: ref, ...fields }) => {
         const p = await this.project(ctx, ref);
         const created = await this.cases.create(
-          ctx.membership,
+          this.writable(ctx, p),
           p.id,
-          await this.caseDto({ ...fields, status: 'draft' }),
+          await this.validateDto(CreateTestCaseDto, {
+            ...fields,
+            status: 'draft',
+          }),
         );
         return {
           data: { code: created.code, title: created.title, status: 'draft' },
           detail: `${created.code} created`,
+        };
+      },
+    );
+
+    add(
+      'update_test_case',
+      {
+        project,
+        code: z.string().min(1).max(32).describe('Case code, e.g. "PAY-12"'),
+        title: z.string().optional(),
+        preconditions: z.string().optional(),
+        priority: z.enum(priority.enumValues).optional(),
+        status: z.enum(caseStatus.enumValues).optional(),
+        tags: z.array(z.string()).optional(),
+        steps: z
+          .array(z.object({ action: z.string(), expected: z.string() }))
+          .optional(),
+      },
+      async ({ project: ref, code, ...fields }) => {
+        const p = await this.project(ctx, ref);
+        const m = this.writable(ctx, p);
+        const existing = await this.cases.getByNumber(p.id, codeNumber(code));
+        const updated = await this.cases.update(
+          m,
+          p.id,
+          existing.id,
+          await this.validateDto(UpdateTestCaseDto, fields),
+        );
+        return {
+          data: {
+            code: updated.code,
+            title: updated.title,
+            status: updated.status,
+            priority: updated.priority,
+          },
+          detail: `${updated.code} updated`,
+        };
+      },
+    );
+
+    add(
+      'create_project',
+      {
+        key: z
+          .string()
+          .min(2)
+          .max(10)
+          .describe('2-10 letters/digits, starts with a letter, e.g. "PAY"'),
+        name: z.string().min(2).max(80),
+        description: z.string().max(500).optional(),
+        defaultEnvironment: z.enum(environment.enumValues).optional(),
+      },
+      async (input) => {
+        if (ctx.token.projectId) {
+          throw WorkspaceErrors.insufficientRole('admin');
+        }
+        if (!Roles.atLeast(ctx.membership.role, 'admin')) {
+          throw WorkspaceErrors.insufficientRole('admin');
+        }
+        const created = await this.projects.create(
+          ctx.membership,
+          await this.validateDto(CreateProjectDto, input),
+        );
+        return {
+          data: { id: created.id, key: created.key, name: created.name },
+          detail: `${created.key} created`,
+        };
+      },
+    );
+
+    add('list_requirements', { project }, async (a) => {
+      const p = await this.project(ctx, a.project);
+      const list = await this.requirements.list(p.id);
+      return {
+        data: list.map((r) => ({
+          id: r.id,
+          code: r.code,
+          title: r.title,
+          source: r.source,
+          status: r.status,
+          criteriaCount: r.criteriaCount,
+          coveredCount: r.coveredCount,
+        })),
+        detail: `${p.key}: ${list.length} requirements`,
+      };
+    });
+
+    add(
+      'get_requirement',
+      {
+        project,
+        requirement: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe('Requirement code (e.g. "REQ-1") or id'),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const id = await this.resolveRequirementId(p.id, a.requirement);
+        const req = await this.requirements.get(p.id, id);
+        return {
+          data: {
+            id: req.id,
+            code: req.code,
+            title: req.title,
+            source: req.source,
+            status: req.status,
+            summary: req.summary,
+            criteria: req.criteria,
+            linkedCases: req.linkedCases,
+          },
+          detail: `${p.key} ${req.code}`,
+        };
+      },
+    );
+
+    add(
+      'list_bugs',
+      {
+        project,
+        query: z.string().max(100).optional(),
+        status: z.array(z.enum(bugStatus.enumValues)).optional(),
+        severity: z.enum(priority.enumValues).optional(),
+        limit,
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const res = await this.bugs.list(ctx.membership, p.id, {
+          q: a.query?.trim() || undefined,
+          status: a.status,
+          severity: a.severity,
+          pageSize: a.limit ?? 20,
+        });
+        return {
+          data: {
+            total: res.meta?.total,
+            bugs: res.data.map((b) => ({
+              id: b.id,
+              code: b.code,
+              title: b.title,
+              status: b.status,
+              severity: b.severity,
+              priority: b.priority,
+            })),
+          },
+          detail: `${p.key}: ${res.data.length} bugs`,
+        };
+      },
+    );
+
+    add(
+      'get_bug',
+      {
+        project,
+        bug: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe('Bug code (e.g. "BUG-4") or id'),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const id = await this.resolveBugId(p.id, a.bug, ctx.membership);
+        const b = await this.bugs.get(p.id, id);
+        return {
+          data: {
+            id: b.id,
+            code: b.code,
+            title: b.title,
+            status: b.status,
+            severity: b.severity,
+            priority: b.priority,
+            environment: b.environment,
+            description: b.description,
+            stepsToReproduce: b.stepsToReproduce,
+            expectedResult: b.expectedResult,
+            actualResult: b.actualResult,
+            comments: b.comments,
+          },
+          detail: `${p.key} ${b.code}`,
+        };
+      },
+    );
+
+    add(
+      'create_bug',
+      {
+        project,
+        title: z.string().min(3).max(300),
+        description: z.string().max(20_000).optional(),
+        severity: z.enum(priority.enumValues).optional(),
+        priority: z.enum(priority.enumValues).optional(),
+        environment: z.string().max(80).optional(),
+        stepsToReproduce: z.string().max(10_000).optional(),
+        expectedResult: z.string().max(5_000).optional(),
+        actualResult: z.string().max(5_000).optional(),
+      },
+      async ({ project: ref, ...fields }) => {
+        const p = await this.project(ctx, ref);
+        const m = this.writable(ctx, p);
+        const created = await this.bugs.create(
+          m,
+          p.id,
+          await this.validateDto(CreateBugDto, fields),
+        );
+        return {
+          data: {
+            id: created.id,
+            code: created.code,
+            title: created.title,
+            status: created.status,
+            severity: created.severity,
+          },
+          detail: `${created.code} created`,
+        };
+      },
+    );
+
+    add(
+      'update_bug_status',
+      {
+        project,
+        bug: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe('Bug code (e.g. "BUG-4") or id'),
+        status: z.enum(bugStatus.enumValues),
+        resolution: z.enum(bugResolution.enumValues).optional(),
+      },
+      async ({ project: ref, bug, ...fields }) => {
+        const p = await this.project(ctx, ref);
+        const m = this.writable(ctx, p);
+        const id = await this.resolveBugId(p.id, bug, ctx.membership);
+        const updated = await this.bugs.update(
+          m,
+          p.id,
+          id,
+          await this.validateDto(UpdateBugDto, fields),
+        );
+        return {
+          data: {
+            id: updated.id,
+            code: updated.code,
+            status: updated.status,
+            resolution: updated.resolution,
+          },
+          detail: `${updated.code} → ${updated.status}`,
+        };
+      },
+    );
+
+    add('list_scripts', { project }, async (a) => {
+      const p = await this.project(ctx, a.project);
+      const list = await this.scripts.list(p.id);
+      return {
+        data: list.map((s) => ({
+          id: s.id,
+          path: s.path,
+          status: s.status,
+          testCases: s.testCases,
+        })),
+        detail: `${p.key}: ${list.length} scripts`,
+      };
+    });
+
+    add(
+      'list_heal_events',
+      {
+        project,
+        status: z.array(z.enum(healStatus.enumValues)).optional(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const res = await this.healing.list(p.id, a.status);
+        return {
+          data: {
+            counts: res.counts,
+            events: res.items.map((e) => ({
+              id: e.id,
+              status: e.status,
+              brokenLocator: e.brokenLocator,
+              topConfidence: e.topConfidence,
+            })),
+          },
+          detail: `${p.key}: ${res.items.length} heal events`,
+        };
+      },
+    );
+
+    add(
+      'get_heal_event',
+      {
+        project,
+        healEventId: z.string().uuid(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const h = await this.healing.get(p.id, a.healEventId);
+        return {
+          data: {
+            ...h,
+            snapshot: h.snapshot ? h.snapshot.slice(0, 4000) : null,
+          },
+          detail: `${p.key}: heal ${a.healEventId}`,
+        };
+      },
+    );
+
+    add('list_suites', { project }, async (a) => {
+      const p = await this.project(ctx, a.project);
+      const list = await this.suites.list(p.id);
+      return {
+        data: list,
+        detail: `${p.key}: ${list.length} suites`,
+      };
+    });
+
+    add(
+      'get_script',
+      {
+        project,
+        scriptId: z.string().uuid(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const script = await this.scripts.get(p.id, a.scriptId);
+        return {
+          data: script,
+          detail: `${p.key}: ${script.path}`,
+        };
+      },
+    );
+
+    add(
+      'list_visual_checks',
+      {
+        project,
+        filter: z
+          .enum(['review', 'rejected', 'approved', 'passed', 'all'])
+          .optional(),
+        limit,
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const res = await this.visual.list(p.id, {
+          filter: a.filter,
+          pageSize: a.limit ?? 20,
+        });
+        return {
+          data: { total: res.meta?.total, items: res.data },
+          detail: `${p.key}: ${res.data.length} visual checks`,
+        };
+      },
+    );
+
+    add(
+      'get_visual_check',
+      {
+        project,
+        snapshotId: z.string().uuid(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const snap = await this.visual.get(p.id, a.snapshotId);
+        return {
+          data: snap,
+          detail: `${p.key}: ${snap.name}`,
+        };
+      },
+    );
+
+    add(
+      'list_pull_requests',
+      {
+        project,
+        openOnly: z.boolean().optional(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const res = await this.prImpact.list(p.id, a.openOnly ?? true);
+        return {
+          data: res,
+          detail: `${p.key}: ${res.items.length} PRs`,
+        };
+      },
+    );
+
+    add(
+      'get_pull_request',
+      {
+        project,
+        pullRequestId: z.string().uuid(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const pr = await this.prImpact.get(p.id, a.pullRequestId);
+        return {
+          data: pr,
+          detail: `${p.key} PR #${pr.number}`,
+        };
+      },
+    );
+
+    add('list_explorations', { project }, async (a) => {
+      const p = await this.project(ctx, a.project);
+      const list = await this.explorer.list(p.id);
+      return {
+        data: list,
+        detail: `${p.key}: ${list.length} explorations`,
+      };
+    });
+
+    add(
+      'get_exploration',
+      {
+        project,
+        sessionId: z.string().uuid(),
+      },
+      async (a) => {
+        const p = await this.project(ctx, a.project);
+        const session = await this.explorer.get(p.id, a.sessionId);
+        return {
+          data: session,
+          detail: `${p.key}: exploration ${a.sessionId}`,
         };
       },
     );
@@ -415,6 +881,13 @@ export class McpToolsService {
     return found;
   }
 
+  /** The token creator's role in that project; viewers there cannot change anything. */
+  private writable(ctx: McpContext, p: { myRole: ProjectRole }) {
+    if (p.myRole === 'none') throw ProjectErrors.notFound();
+    if (p.myRole === 'viewer') throw WorkspaceErrors.insufficientRole('member');
+    return { ...ctx.membership, role: p.myRole };
+  }
+
   private runSummary(r: Awaited<ReturnType<RunsService['get']>>) {
     return {
       run: r.number,
@@ -436,9 +909,46 @@ export class McpToolsService {
     };
   }
 
-  /** Same rules (trimming, lengths, unique tags) as POST /projects/:projectId/test-cases. */
-  private async caseDto(input: object) {
-    const dto = plainToInstance(CreateTestCaseDto, input);
+  private async resolveRequirementId(projectId: string, ref: string) {
+    const trimmed = ref.trim();
+    if (/^[0-9a-f-]{36}$/i.test(trimmed)) return trimmed;
+    const num = codeNumber(trimmed);
+    const list = await this.requirements.list(projectId);
+    const found = list.find((r) => r.number === num);
+    if (!found) {
+      throw new AppException(
+        404,
+        'REQUIREMENT_NOT_FOUND',
+        'Requirement not found.',
+      );
+    }
+    return found.id;
+  }
+
+  private async resolveBugId(
+    projectId: string,
+    ref: string,
+    membership: Membership,
+  ) {
+    const trimmed = ref.trim();
+    if (/^[0-9a-f-]{36}$/i.test(trimmed)) return trimmed;
+    const num = codeNumber(trimmed);
+    const { data } = await this.bugs.list(membership, projectId, {
+      pageSize: 100,
+    });
+    const found = data.find((b) => b.number === num);
+    if (!found) {
+      throw new AppException(404, 'BUG_NOT_FOUND', 'Bug not found.');
+    }
+    return found.id;
+  }
+
+  /** Validate input against the same REST DTO rules. */
+  private async validateDto<T extends object>(
+    cls: new () => T,
+    input: object,
+  ): Promise<T> {
+    const dto = plainToInstance(cls, input);
     const errors = await validate(dto, {
       whitelist: true,
       forbidNonWhitelisted: true,

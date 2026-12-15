@@ -61,6 +61,7 @@ export type ResultPatch = Partial<
   Pick<
     typeof testResults.$inferInsert,
     | 'status'
+    | 'customStatus'
     | 'actualResult'
     | 'assigneeId'
     | 'durationMs'
@@ -106,6 +107,7 @@ export class ResultsRepository {
       suiteName: t.suiteName,
       priority: t.priority,
       status: t.status,
+      customStatus: t.customStatus,
       browser: t.browser,
       filePath: t.filePath,
       assignee: { id: assignee.id, name: assignee.name, color: assignee.color },

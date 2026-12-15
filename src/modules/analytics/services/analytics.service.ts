@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ProjectErrors } from '../../projects/projects.errors';
+import { ProjectMembersService } from '../../projects/services/project-members.service';
 import { ProjectsService } from '../../projects/services/projects.service';
+import { type Membership, Roles } from '../../workspaces/roles';
 import type {
   AnalyticsOverviewQuery,
   QualityPreset,
@@ -31,27 +33,44 @@ export class AnalyticsService {
   constructor(
     private readonly repo: AnalyticsRepository,
     private readonly projects: ProjectsService,
+    private readonly projectMembers: ProjectMembersService,
   ) {}
 
-  async overview(workspaceId: string, q: AnalyticsOverviewQuery) {
+  async overview(membership: Membership, q: AnalyticsOverviewQuery) {
+    const workspaceId = membership.workspaceId;
     if (q.projectId) {
       const p = await this.projects.findById(q.projectId);
       if (!p || p.workspaceId !== workspaceId || p.archivedAt !== null) {
         throw ProjectErrors.notFound();
       }
+      const role = await this.projectMembers.roleIn(
+        q.projectId,
+        membership.userId,
+        membership.role,
+      );
+      if (role === 'none') throw ProjectErrors.notFound();
     }
+
+    const visibleToUserId = Roles.atLeast(membership.role, 'admin')
+      ? undefined
+      : membership.userId;
 
     const days = q.days ?? 30;
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
 
     const [cases, runSum, liveRuns, recentRuns, rawTrends, rawProjects] =
       await Promise.all([
-        this.repo.caseStats(workspaceId, q.projectId),
-        this.repo.runSummary(workspaceId, since, q.projectId),
-        this.repo.liveRuns(workspaceId, q.projectId),
-        this.repo.recentRuns(workspaceId, q.projectId),
-        this.repo.dailyTrends(workspaceId, since, q.projectId),
-        this.repo.projectBreakdown(workspaceId, since, q.projectId),
+        this.repo.caseStats(workspaceId, q.projectId, visibleToUserId),
+        this.repo.runSummary(workspaceId, since, q.projectId, visibleToUserId),
+        this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
+        this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
+        this.repo.dailyTrends(workspaceId, since, q.projectId, visibleToUserId),
+        this.repo.projectBreakdown(
+          workspaceId,
+          since,
+          q.projectId,
+          visibleToUserId,
+        ),
       ]);
 
     const executed =

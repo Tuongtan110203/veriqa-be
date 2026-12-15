@@ -97,10 +97,17 @@ export class ResultsService {
     await this.inOpenRun(projectId, runId, async (tx) => {
       const row = await this.results.findRow(runId, resultId, tx);
       if (!row) throw ExecutionErrors.resultNotFound();
+      const customStatusPatch =
+        dto.customStatus !== undefined
+          ? { customStatus: dto.customStatus }
+          : dto.status !== undefined && dto.status !== row.status
+            ? { customStatus: null }
+            : {};
       await this.results.update(
         [resultId],
         {
           ...this.statusPatch(m, dto.status),
+          ...customStatusPatch,
           actualResult: dto.actualResult,
           assigneeId: dto.assigneeId,
           durationMs: dto.durationMs,

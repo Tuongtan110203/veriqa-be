@@ -27,10 +27,14 @@ export class HealingAutoScanService implements OnModuleInit {
   async afterRun({ projectId, failed }: FinishedRun) {
     if (!failed || this.scanning.has(projectId)) return;
     const owner = await this.repo.autoScanOwner(projectId);
-    if (!owner || !Roles.atLeast(owner.role, 'admin')) return;
+    if (!owner || owner.role === 'none' || !Roles.atLeast(owner.role, 'admin'))
+      return;
     this.scanning.add(projectId);
     try {
-      const result = await this.healing.scan(owner, projectId);
+      const result = await this.healing.scan(
+        { ...owner, role: owner.role },
+        projectId,
+      );
       if (result.created)
         await this.notifications.send({
           projectId,

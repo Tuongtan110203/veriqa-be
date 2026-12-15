@@ -44,5 +44,6 @@ import { TestGenerationService } from './services/test-generation.service';
     TestGenerationService,
     { provide: NotionClient, useClass: FetchNotionClient },
   ],
+  exports: [RequirementsService],
 })
 export class RequirementsModule {}

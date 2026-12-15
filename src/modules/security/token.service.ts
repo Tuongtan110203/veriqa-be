@@ -11,7 +11,16 @@ import { authConfig, type AuthConfig } from '../../config/auth.config';
 
 /** Where a stored hash is used — part of the HMAC input so a hash from one scope can't match another. */
 export type TokenScope =
-  'session' | 'otp' | 'reset' | 'invite' | 'api_token' | 'oauth_state';
+  | 'session'
+  | 'otp'
+  | 'reset'
+  | 'invite'
+  | 'api_token'
+  | 'oauth_state'
+  | 'oauth_code'
+  | 'oauth_refresh'
+  | 'sso_state'
+  | 'run_share';
 
 /**
  * Random secrets + keyed hashing + symmetric encryption for stored credentials.

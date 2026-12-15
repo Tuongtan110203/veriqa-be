@@ -25,7 +25,11 @@ import {
   type Membership,
   RequireRole,
 } from '../../workspaces/roles';
-import { ApproveHealDto, UpdateHealingPolicyDto } from '../dto/healing.dto';
+import {
+  ApproveHealDto,
+  UpdateHealingPolicyDto,
+  VerifyHealDto,
+} from '../dto/healing.dto';
 import { HealErrors } from '../healing.errors';
 import type { HealStatus } from '../repositories/healing.repository';
 import { HealingService } from '../services/healing.service';
@@ -162,7 +166,8 @@ export class HealingController {
     @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('id', healId) id: string,
+    @Body() dto: VerifyHealDto,
   ) {
-    return this.healing.verify(projectId, id, m.userId);
+    return this.healing.verify(projectId, id, m.userId, dto.browser);
   }
 }

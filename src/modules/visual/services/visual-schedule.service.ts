@@ -46,9 +46,14 @@ export class VisualScheduleService
       // claiming moves the time on, so two servers or two ticks never start the same one
       for (const due of await this.repo.claimDueSchedules()) {
         const owner = await this.repo.scheduleOwner(due.projectId, due.userId);
-        if (!owner || !Roles.atLeast(owner.role, 'member')) continue;
+        if (
+          !owner ||
+          owner.role === 'none' ||
+          !Roles.atLeast(owner.role, 'member')
+        )
+          continue;
         await this.checks
-          .start(owner, due.projectId)
+          .start({ ...owner, role: owner.role }, due.projectId)
           .catch((e: unknown) =>
             this.log.warn(
               `Scheduled check of ${due.projectId} did not start — ${String(e)}`,

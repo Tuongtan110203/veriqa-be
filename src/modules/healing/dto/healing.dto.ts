@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsUUID,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -38,6 +39,18 @@ export class UpdateHealingPolicyDto {
   @IsOptional()
   @IsBoolean()
   autoScan?: boolean;
+}
+
+export class VerifyHealDto {
+  @ApiPropertyOptional({
+    description:
+      'Playwright project (browser) to run; needs a `project` input on the workflow',
+    example: 'firefox',
+  })
+  @IsOptional()
+  // reaches the customer's workflow: plain names only
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,49}$/)
+  browser?: string;
 }
 
 export class ApproveHealDto {

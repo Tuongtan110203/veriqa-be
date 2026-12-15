@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { type Database, InjectDb } from '../../../db/database.module';
 import { projects, prWebhooks, workspaceMembers } from '../../../db/schema';
+import { effectiveRole } from '../../projects/effective-role';
 
 @Injectable()
 export class PrWebhooksRepository {
@@ -40,7 +41,7 @@ export class PrWebhooksRepository {
       .select({
         workspaceId: workspaceMembers.workspaceId,
         userId: workspaceMembers.userId,
-        role: workspaceMembers.role,
+        role: effectiveRole,
       })
       .from(prWebhooks)
       .innerJoin(projects, eq(projects.id, prWebhooks.projectId))

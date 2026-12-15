@@ -72,6 +72,7 @@ class FakeRepo extends GithubRepoClient {
     this.check(r);
     return Promise.resolve([]);
   }
+  setStatus = () => Promise.resolve();
   addComment(r: RepoRef) {
     this.check(r);
     return Promise.resolve('1');
