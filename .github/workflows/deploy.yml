@@ -51,7 +51,7 @@ jobs:
             set -e
             cd /var/www/veriqa-be
             git pull origin main
-            npm ci
+            npm ci --include=dev
             npm run build
-            npm run db:migrate
+            npm run db:migrate -- --phase 99
             pm2 restart veriqa-be
