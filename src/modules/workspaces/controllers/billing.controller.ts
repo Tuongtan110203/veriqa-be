@@ -81,6 +81,19 @@ export class BillingController {
   ) {
     return this.billing.syncOrder(membership, orderCode, dto.simulate ?? false);
   }
+
+  @Post('orders/:orderCode/cancel')
+  @RequireRole('admin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Cancel a pending billing order (admin+)',
+  })
+  cancelOrder(
+    @CurrentMembership() membership: Membership,
+    @Param('orderCode', ParseIntPipe) orderCode: number,
+  ) {
+    return this.billing.cancelOrder(membership, orderCode);
+  }
 }
 
 @ApiTags('webhooks')

@@ -221,6 +221,26 @@ export class BillingService {
     return order;
   }
 
+  async cancelOrder(m: Membership, orderCode: number) {
+    const order = await this.billing.findOrder(m.workspaceId, orderCode);
+    if (!order) {
+      throw new AppException(
+        404,
+        'BILLING_ORDER_NOT_FOUND',
+        'Billing order not found.',
+      );
+    }
+    if (order.status !== 'pending') {
+      throw new AppException(
+        409,
+        'ORDER_NOT_PENDING',
+        'Only pending orders can be cancelled.',
+      );
+    }
+    await this.billing.cancelPendingOrder(m.workspaceId, orderCode);
+    return this.overview(m);
+  }
+
   async handleSepayWebhook(
     authHeader: string | undefined,
     payload: SepayWebhookPayload,

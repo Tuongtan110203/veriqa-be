@@ -241,6 +241,25 @@ export class BillingRepository {
       .limit(limit);
   }
 
+  async cancelPendingOrder(
+    workspaceId: string,
+    orderCode: number,
+    db: Executor = this.db,
+  ) {
+    const [updated] = await db
+      .update(billingOrders)
+      .set({ status: 'cancelled' })
+      .where(
+        and(
+          eq(billingOrders.workspaceId, workspaceId),
+          eq(billingOrders.orderCode, orderCode),
+          eq(billingOrders.status, 'pending'),
+        ),
+      )
+      .returning();
+    return updated;
+  }
+
   async markOrderPaidAndActivatePlan(
     orderCode: number,
     expiresAt: string,
