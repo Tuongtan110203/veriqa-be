@@ -93,7 +93,6 @@ export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
     name: 'Business',
     monthlyPriceVnd: 2_000,
     annualMonthlyPriceVnd: 1_667,
-    minEditors: 5,
     limits: {
       editors: null,
       projects: null,
