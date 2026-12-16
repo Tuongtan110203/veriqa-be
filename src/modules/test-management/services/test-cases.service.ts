@@ -589,13 +589,17 @@ export class TestCasesService {
             lines.push(`- **Preconditions:** ${r.preconditions.replace(/\n/g, ' ')}`);
           }
           if (r.steps.length) {
-            lines.push('');
+            lines.push('', '#### Steps');
             r.steps.forEach((s, idx) => {
               const action = s.data ? `${s.action} [${s.data}]` : s.action;
-              lines.push(
-                s.expected ? `${idx + 1}. ${action} -> ${s.expected}` : `${idx + 1}. ${action}`,
-              );
+              lines.push(`${idx + 1}. ${action}`);
             });
+            const expLines = r.steps
+              .map((s, idx) => (s.expected ? `${idx + 1}. ${s.expected}` : ''))
+              .filter(Boolean);
+            if (expLines.length) {
+              lines.push('', '#### Expected Result', ...expLines);
+            }
           } else if (r.stepsText) {
             lines.push('', r.stepsText);
           }
