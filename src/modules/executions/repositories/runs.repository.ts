@@ -45,6 +45,7 @@ export type RunInsert = Pick<
   | 'apiTokenId'
   | 'triggeredBy'
   | 'rerunOfId'
+  | 'runGroupId'
   | 'startedAt'
 >;
 export type RunPatch = Partial<
@@ -55,6 +56,7 @@ export type RunPatch = Partial<
     | 'environment'
     | 'build'
     | 'browsers'
+    | 'runGroupId'
     | 'status'
     | 'finishedAt'
     | 'durationMs'
@@ -64,6 +66,7 @@ export type RunFilters = {
   kind?: RunRow['kind'];
   status?: RunRow['status'][];
   environment?: RunRow['environment'];
+  runGroupId?: string;
   q?: string;
 };
 /** A test case copied into a manual run. */
@@ -105,6 +108,7 @@ export class RunsRepository {
       ciUrl: r.ciUrl,
       browsers: r.browsers,
       rerunOfId: r.rerunOfId,
+      runGroupId: r.runGroupId,
       createdBy: { id: users.id, name: users.name, color: users.color },
       total: r.total,
       passed: r.passed,
@@ -133,6 +137,8 @@ export class RunsRepository {
     if (f.kind) w.push(eq(r.kind, f.kind));
     if (f.status?.length) w.push(inArray(r.status, f.status));
     if (f.environment) w.push(eq(r.environment, f.environment));
+    if (f.runGroupId === 'none') w.push(sql`${r.runGroupId} is null`);
+    else if (f.runGroupId) w.push(eq(r.runGroupId, f.runGroupId));
     if (f.q) {
       const like = escapeLike(f.q.replace(/^#/, ''));
       w.push(

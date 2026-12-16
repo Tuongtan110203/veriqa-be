@@ -143,6 +143,18 @@ export const ExecutionErrors = {
       'NOT_YOUR_ATTACHMENT',
       'Only the person who uploaded the file or an admin can delete it.',
     ),
+  runGroupNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'RUN_GROUP_NOT_FOUND',
+      'Run group not found.',
+    ),
+  runGroupCycle: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RUN_GROUP_CYCLE',
+      'A run group cannot be moved inside itself or its own subgroup.',
+    ),
   notYourComment: () =>
     new AppException(
       HttpStatus.FORBIDDEN,

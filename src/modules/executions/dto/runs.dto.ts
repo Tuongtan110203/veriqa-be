@@ -85,6 +85,12 @@ export class ListRunsQuery {
   @MaxLength(200)
   q?: string;
 
+  @ApiPropertyOptional({ description: 'Filter by run group UUID or "none" for ungrouped' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  runGroupId?: string;
+
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
   @Type(() => Number)
@@ -166,6 +172,16 @@ export class CreateRunDto {
   @ValidateIf((_, v) => v !== null)
   @IsUUID()
   assigneeId?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'Optional run group / subgroup to place this run in',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  runGroupId?: string | null;
 }
 
 class RunFieldsDto {
@@ -191,6 +207,12 @@ class RunFieldsDto {
   @IsString()
   @MaxLength(100)
   build!: string | null;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  runGroupId?: string | null;
 }
 
 export class UpdateRunDto extends PartialType(RunFieldsDto) {}

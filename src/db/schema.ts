@@ -137,6 +137,28 @@ export const apiTokens = pgTable("api_tokens", {
 	unique("api_tokens_token_hash_key").on(table.tokenHash),
 ]);
 
+export const runGroups = pgTable("run_groups", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	parentId: uuid("parent_id"),
+	name: text().notNull(),
+	position: integer().default(0).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("run_groups_project_parent_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.parentId.asc().nullsLast().op("uuid_ops"), table.position.asc().nullsLast().op("int4_ops")),
+	foreignKey({
+			columns: [table.parentId],
+			foreignColumns: [table.id],
+			name: "run_groups_parent_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "run_groups_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const testRuns = pgTable("test_runs", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -171,8 +193,10 @@ export const testRuns = pgTable("test_runs", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	testPlanId: uuid("test_plan_id"),
+	runGroupId: uuid("run_group_id"),
 }, (table) => [
 	index("test_runs_active_idx").using("btree", table.status.asc().nullsLast().op("enum_ops")).where(sql`(status = ANY (ARRAY['queued'::run_status, 'running'::run_status]))`),
+	index("test_runs_group_idx").using("btree", table.runGroupId.asc().nullsLast().op("uuid_ops")).where(sql`(run_group_id IS NOT NULL)`),
 	index("test_runs_plan_idx").using("btree", table.testPlanId.asc().nullsLast().op("uuid_ops")).where(sql`(test_plan_id IS NOT NULL)`),
 	index("test_runs_project_time_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
 	index("test_runs_rerun_idx").using("btree", table.rerunOfId.asc().nullsLast().op("uuid_ops")).where(sql`(rerun_of_id IS NOT NULL)`),
@@ -190,6 +214,11 @@ export const testRuns = pgTable("test_runs", {
 			columns: [table.rerunOfId],
 			foreignColumns: [table.id],
 			name: "test_runs_rerun_of_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.runGroupId],
+			foreignColumns: [runGroups.id],
+			name: "test_runs_run_group_id_fkey"
 		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.testPlanId],

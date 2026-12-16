@@ -1,0 +1,77 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
+import { RequireRole } from '../../workspaces/roles';
+import {
+  CreateRunGroupDto,
+  UpdateRunGroupDto,
+} from '../dto/run-groups.dto';
+import { ExecutionErrors } from '../executions.errors';
+import { RunGroupsService } from '../services/run-groups.service';
+
+const groupIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => ExecutionErrors.runGroupNotFound(),
+});
+
+@ApiTags('runs')
+@ApiCookieAuth()
+@ApiParam({ name: 'projectId', format: 'uuid' })
+@UseGuards(ProjectAccessGuard)
+@Controller('projects/:projectId/run-groups')
+export class RunGroupsController {
+  constructor(private readonly groups: RunGroupsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List run groups and subgroups for a project' })
+  list(@Param('projectId') projectId: string) {
+    return this.groups.list(projectId);
+  }
+
+  @Post()
+  @RequireRole('member')
+  @ApiOperation({ summary: 'Create a run group or subgroup (member+)' })
+  create(
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateRunGroupDto,
+  ) {
+    return this.groups.create(projectId, dto);
+  }
+
+  @Patch(':groupId')
+  @RequireRole('member')
+  @ApiOperation({ summary: 'Rename, reorder, or move a run group (member+)' })
+  update(
+    @Param('projectId') projectId: string,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body() dto: UpdateRunGroupDto,
+  ) {
+    return this.groups.update(projectId, groupId, dto);
+  }
+
+  @Delete(':groupId')
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Delete a run group and its subgroups (runs remain ungrouped)',
+  })
+  remove(
+    @Param('projectId') projectId: string,
+    @Param('groupId', groupIdPipe) groupId: string,
+  ) {
+    return this.groups.remove(projectId, groupId);
+  }
+}

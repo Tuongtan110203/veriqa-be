@@ -14,6 +14,7 @@ import {
 } from './controllers/github-connection.controller';
 import { IngestController } from './controllers/ingest.controller';
 import { ResultsController } from './controllers/results.controller';
+import { RunGroupsController } from './controllers/run-groups.controller';
 import {
   PublicRunsController,
   RunsController,
@@ -24,6 +25,7 @@ import { AttachmentsRepository } from './repositories/attachments.repository';
 import { CiConnectionsRepository } from './repositories/ci-connections.repository';
 import { CommentsRepository } from './repositories/comments.repository';
 import { ResultsRepository } from './repositories/results.repository';
+import { RunGroupsRepository } from './repositories/run-groups.repository';
 import { RunsRepository } from './repositories/runs.repository';
 import { WorkspaceGithubRepository } from './repositories/workspace-github.repository';
 import { CiConnectionsService } from './services/ci-connections.service';
@@ -34,6 +36,7 @@ import { GithubConnectionService } from './services/github-connection.service';
 import { IngestService } from './services/ingest.service';
 import { ReportService } from './services/report.service';
 import { ResultsService } from './services/results.service';
+import { RunGroupsService } from './services/run-groups.service';
 import { RunsService } from './services/runs.service';
 
 /** Phase 3 — test runs under /projects/:projectId (manual 3a, GitHub CI & ingest 3b). */
@@ -50,6 +53,7 @@ import { RunsService } from './services/runs.service';
   ],
   controllers: [
     RunsController,
+    RunGroupsController,
     PublicRunsController,
     ResultsController,
     IngestController,
@@ -60,12 +64,14 @@ import { RunsService } from './services/runs.service';
   providers: [
     RunEvents,
     RunsRepository,
+    RunGroupsRepository,
     ResultsRepository,
     AttachmentsRepository,
     CommentsRepository,
     CiConnectionsRepository,
     WorkspaceGithubRepository,
     RunsService,
+    RunGroupsService,
     ResultsService,
     EvidenceService,
     ReportService,
@@ -79,6 +85,7 @@ import { RunsService } from './services/runs.service';
   // The MCP server (phase 5) reads runs/results and triggers CI.
   exports: [
     RunsService,
+    RunGroupsService,
     ResultsService,
     CiConnectionsService,
     CaseCoverageService,

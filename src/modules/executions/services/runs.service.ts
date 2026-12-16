@@ -23,6 +23,7 @@ import {
   ResultsRepository,
   type StepInsert,
 } from '../repositories/results.repository';
+import { RunGroupsRepository } from '../repositories/run-groups.repository';
 import { type RunRow, RunsRepository } from '../repositories/runs.repository';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
@@ -37,6 +38,7 @@ export class RunsService {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly runs: RunsRepository,
+    private readonly runGroups: RunGroupsRepository,
     private readonly results: ResultsRepository,
     private readonly attachments: AttachmentsRepository,
     private readonly storage: FileStorage,
@@ -54,7 +56,13 @@ export class RunsService {
     const pageSize = q.pageSize ?? 25;
     const { items, total } = await this.runs.list(
       projectId,
-      { kind: q.kind, status: q.status, environment: q.environment, q: q.q },
+      {
+        kind: q.kind,
+        status: q.status,
+        environment: q.environment,
+        runGroupId: q.runGroupId,
+        q: q.q,
+      },
       { page, pageSize },
     );
     return new WithMeta(items, { page, pageSize, total });
@@ -76,6 +84,10 @@ export class RunsService {
   async create(m: Membership, projectId: string, dto: CreateRunDto) {
     if (!dto.all && !dto.caseIds?.length && !dto.suiteIds?.length)
       throw ExecutionErrors.noCases();
+    if (dto.runGroupId) {
+      const grp = await this.runGroups.find(projectId, dto.runGroupId);
+      if (!grp) throw ExecutionErrors.runGroupNotFound();
+    }
     await this.assertAssignee(m, dto.assigneeId);
     const cases = await this.runs.pickCases(projectId, dto);
     if (!cases.length) throw ExecutionErrors.noCases();
@@ -94,6 +106,7 @@ export class RunsService {
           trigger: 'manual',
           environment: dto.environment,
           build: dto.build || null,
+          runGroupId: dto.runGroupId ?? null,
           triggeredBy: m.userId,
           startedAt: new Date().toISOString(),
         },
@@ -148,12 +161,25 @@ export class RunsService {
   }
 
   async update(projectId: string, runId: string, dto: UpdateRunDto) {
-    const run = await this.requireManual(projectId, runId);
+    const hasNonGroupFields =
+      dto.name !== undefined ||
+      dto.description !== undefined ||
+      dto.environment !== undefined ||
+      dto.build !== undefined;
+    const run = hasNonGroupFields
+      ? await this.requireManual(projectId, runId)
+      : await this.runs.find(projectId, runId);
+    if (!run) throw ExecutionErrors.runNotFound();
+    if (dto.runGroupId) {
+      const grp = await this.runGroups.find(projectId, dto.runGroupId);
+      if (!grp) throw ExecutionErrors.runGroupNotFound();
+    }
     await this.runs.update(run.id, {
       name: dto.name,
       description: dto.description,
       environment: dto.environment,
       build: dto.build === '' ? null : dto.build,
+      runGroupId: dto.runGroupId,
     });
     return this.get(projectId, runId);
   }
