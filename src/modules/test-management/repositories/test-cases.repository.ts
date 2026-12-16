@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import {
   and,
   asc,
@@ -103,7 +104,7 @@ export class TestCasesRepository {
       id: c.id,
       projectId: c.projectId,
       number: c.number,
-      code: sql<string>`${projects.key} || '-' || ${c.number}`,
+      code: sql<string>`${projects.key} || ${c.number}`,
       title: c.title,
       module: c.module,
       suite: { id: suites.id, name: suites.name },
@@ -147,7 +148,7 @@ export class TestCasesRepository {
         or(
           ilike(c.title, like),
           ilike(c.module, like),
-          sql`(${projects.key} || '-' || ${c.number}) ilike ${like}`,
+          sql`(${projects.key} || ${c.number}) ilike ${like}`,
         ),
       );
     }
@@ -494,19 +495,37 @@ export class TestCasesRepository {
     return rows.map((r) => r.id);
   }
 
+  /** Allocates a unique 6-digit random test case number (100000-999999) within the project. */
+  private async nextRandomNumber(
+    projectId: string,
+    db: Executor = this.db,
+  ): Promise<number> {
+    for (let i = 0; i < 25; i++) {
+      const candidate = randomInt(100_000, 1_000_000);
+      const [existing] = await db
+        .select({ id: c.id })
+        .from(c)
+        .where(and(eq(c.projectId, projectId), eq(c.number, candidate)))
+        .limit(1);
+      if (!existing) return candidate;
+    }
+    throw new Error('Could not allocate a unique 6-digit test case number');
+  }
+
   async create(
     projectId: string,
     data: TestCaseFields,
     createdBy: string,
     db: Executor = this.db,
   ): Promise<TestCaseRow> {
+    const number = await this.nextRandomNumber(projectId, db);
     const [row] = await db
       .insert(c)
       .values({
         ...data,
         projectId,
         createdBy,
-        number: sql`next_project_number(${projectId}::uuid, 'test_case')`,
+        number,
       })
       .returning();
     return row;

@@ -17,7 +17,7 @@ import {
 } from '../../../db/schema';
 
 const s = scripts;
-const caseCode = sql<string>`${projects.key} || '-' || ${testCases.number}`;
+const caseCode = sql<string>`${projects.key} || ${testCases.number}`;
 
 @Injectable()
 export class ScriptsRepository {

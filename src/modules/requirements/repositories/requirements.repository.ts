@@ -342,7 +342,7 @@ export class RequirementsRepository {
     return db
       .select({
         id: testCases.id,
-        code: sql<string>`${projects.key} || '-' || ${testCases.number}`,
+        code: sql<string>`${projects.key} || ${testCases.number}`,
         title: testCases.title,
         priority: testCases.priority,
         status: testCases.status,

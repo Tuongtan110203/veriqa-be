@@ -306,7 +306,7 @@ export class RunsRepository {
     return db
       .select({
         id: c.id,
-        code: sql<string>`${projects.key} || '-' || ${c.number}`,
+        code: sql<string>`${projects.key} || ${c.number}`,
         title: c.title,
         suiteName: suites.name,
         priority: c.priority,

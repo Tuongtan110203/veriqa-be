@@ -116,7 +116,7 @@ export class HealingRepository {
         testTitle: testResults.title,
         caseCode: sql<
           string | null
-        >`(select p.key || '-' || tc.number from test_cases tc join projects p on p.id = tc.project_id where tc.id = ${e.testCaseId})`,
+        >`(select p.key || tc.number from test_cases tc join projects p on p.id = tc.project_id where tc.id = ${e.testCaseId})`,
         runId: testResults.runId,
         resultId: e.resultId,
         topLocator: sql<
@@ -162,7 +162,7 @@ export class HealingRepository {
         runId: testResults.runId,
         caseCode: sql<
           string | null
-        >`(select p.key || '-' || tc.number from test_cases tc join projects p on p.id = tc.project_id where tc.id = ${e.testCaseId})`,
+        >`(select p.key || tc.number from test_cases tc join projects p on p.id = tc.project_id where tc.id = ${e.testCaseId})`,
         pullNumber: pullRequests.number,
         pullUrl: pullRequests.url,
         pullState: pullRequests.state,

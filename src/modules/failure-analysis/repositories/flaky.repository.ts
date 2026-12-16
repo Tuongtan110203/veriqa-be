@@ -133,7 +133,7 @@ export class FlakyRepository {
         .select({
           id: testCases.id,
           number: testCases.number,
-          code: sql<string>`${projects.key} || '-' || ${testCases.number}`,
+          code: sql<string>`${projects.key} || ${testCases.number}`,
           title: testCases.title,
           priority: testCases.priority,
           lastResult: testCases.lastResult,

@@ -76,7 +76,7 @@ export class BugsRepository {
       testCaseId: b.testCaseId,
       testCaseCode: sql<
         string | null
-      >`case when ${testCases.number} is null then null else ${projects.key} || '-' || ${testCases.number} end`,
+      >`case when ${testCases.number} is null then null else ${projects.key} || ${testCases.number} end`,
       runId: b.runId,
       runNumber: testRuns.number,
       resultId: b.resultId,

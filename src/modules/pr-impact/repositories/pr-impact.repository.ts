@@ -149,7 +149,7 @@ export class PrImpactRepository {
     return db
       .select({
         testCaseId: t.testCaseId,
-        code: sql<string>`${projects.key} || '-' || ${testCases.number}`,
+        code: sql<string>`${projects.key} || ${testCases.number}`,
         title: testCases.title,
         automated: testCases.automated,
         hasScript: sql<boolean>`exists (select 1 from script_test_cases j where j.test_case_id = ${testCases.id})`,
@@ -346,7 +346,7 @@ export class PrImpactRepository {
     return rows.map((r) => ({
       id: r.id,
       key: r.key,
-      code: `${r.key}-${r.number}`,
+      code: `${r.key}${r.number}`,
       title: r.title,
       module: r.module,
       suite: r.suite,

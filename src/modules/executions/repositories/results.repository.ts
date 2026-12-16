@@ -413,7 +413,7 @@ export class ResultsRepository {
     const conds: SQL[] = [];
     if (upperCodes.length) {
       conds.push(
-        sql`upper(${projects.key} || '-' || ${testCases.number}) in (${sql.join(
+        sql`upper(${projects.key} || ${testCases.number}) in (${sql.join(
           upperCodes.map((c) => sql`${c}`),
           sql`, `,
         )})`,
@@ -426,7 +426,7 @@ export class ResultsRepository {
     const rows = await db
       .select({
         id: testCases.id,
-        code: sql<string>`${projects.key} || '-' || ${testCases.number}`,
+        code: sql<string>`${projects.key} || ${testCases.number}`,
         priority: testCases.priority,
       })
       .from(testCases)
