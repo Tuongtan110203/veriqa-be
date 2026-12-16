@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { WithMeta } from '../../../common/http/api-response';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
 import { RealtimeService } from '../../realtime/realtime.service';
@@ -9,6 +10,7 @@ import type {
   BulkPatchDto,
   CreateTagDto,
   CreateTestCaseDto,
+  ExportTestCasesDto,
   ImportTestCasesDto,
   ListTestCasesQuery,
   UpdateTagDto,
@@ -470,5 +472,62 @@ export class TestCasesService {
       steps: d.steps,
       tags: d.tags,
     };
+  }
+
+  async exportXlsx(projectId: string, dto: ExportTestCasesDto) {
+    const all: Awaited<ReturnType<TestCasesRepository['list']>>['items'] = [];
+    for (let page = 1; page <= 25; page++) {
+      const res = await this.cases.list(
+        projectId,
+        {},
+        { by: 'number', dir: 'asc' },
+        { page, pageSize: 200 },
+      );
+      all.push(...res.items);
+      if (page * 200 >= res.total) break;
+    }
+    const idSet = dto.ids?.length ? new Set(dto.ids) : null;
+    const rows = idSet ? all.filter((r) => idSet.has(r.id)) : all;
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Test Cases');
+    ws.columns = [
+      { header: 'ID', key: 'code', width: 14 },
+      { header: 'Title', key: 'title', width: 44 },
+      { header: 'Suite', key: 'suite', width: 22 },
+      { header: 'Module', key: 'module', width: 18 },
+      { header: 'Priority', key: 'priority', width: 12 },
+      { header: 'Type', key: 'type', width: 14 },
+      { header: 'Status', key: 'status', width: 12 },
+      { header: 'Last Result', key: 'lastResult', width: 14 },
+      { header: 'Automated', key: 'automated', width: 12 },
+      { header: 'Owner', key: 'owner', width: 20 },
+      { header: 'Tags', key: 'tags', width: 24 },
+      { header: 'Updated', key: 'updatedAt', width: 22 },
+    ];
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    for (const r of rows) {
+      ws.addRow({
+        code: r.code,
+        title: r.title,
+        suite: r.suite?.name ?? '',
+        module: r.module,
+        priority: r.priority,
+        type: r.type,
+        status: r.status,
+        lastResult: r.lastResult ?? 'not_run',
+        automated: r.automated ? 'Yes' : 'No',
+        owner: r.owner?.name ?? '',
+        tags: r.tags.join(', '),
+        updatedAt: r.updatedAt,
+      });
+    }
+
+    const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    const key = (dto.projectKey ?? 'veriqa').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const fileName = `veriqa-${key}-test-cases-${rows.length}.xlsx`;
+    return { buffer, fileName };
   }
 }

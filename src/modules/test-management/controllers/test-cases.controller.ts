@@ -10,6 +10,7 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -30,6 +31,7 @@ import {
   CaseIdsDto,
   CreateTagDto,
   CreateTestCaseDto,
+  ExportTestCasesDto,
   ImportTestCasesDto,
   ListTestCasesQuery,
   UpdateTagDto,
@@ -99,6 +101,21 @@ export class TestCasesController {
     @Body() dto: ImportTestCasesDto,
   ) {
     return this.cases.import(m, projectId, dto);
+  }
+
+  @Post('test-cases/export')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Export test cases to Excel (.xlsx)' })
+  async exportXlsx(
+    @Param('projectId') projectId: string,
+    @Body() dto: ExportTestCasesDto,
+  ) {
+    const f = await this.cases.exportXlsx(projectId, dto);
+    return new StreamableFile(f.buffer, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      disposition: `attachment; filename="${f.fileName}"; filename*=UTF-8''${encodeURIComponent(f.fileName)}`,
+      length: f.buffer.length,
+    });
   }
 
   @Post('test-cases/bulk')

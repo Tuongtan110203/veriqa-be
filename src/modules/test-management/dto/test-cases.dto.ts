@@ -430,3 +430,19 @@ export class UpdateTagDto {
   @IsBoolean()
   enabled?: boolean;
 }
+
+export class ExportTestCasesDto {
+  @ApiPropertyOptional({ type: [String], description: 'Optional subset of case UUIDs to export' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5000)
+  @IsUUID('all', { each: true })
+  ids?: string[];
+
+  @ApiPropertyOptional({ example: 'VPW' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(32)
+  projectKey?: string;
+}
