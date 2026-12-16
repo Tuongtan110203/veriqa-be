@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -9,7 +10,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { trim } from './runs.dto';
+import { RUN_KINDS, trim } from './runs.dto';
 
 export class CreateRunGroupDto {
   @ApiProperty({ example: 'Release: BC' })
@@ -17,6 +18,11 @@ export class CreateRunGroupDto {
   @IsString()
   @Length(1, 120)
   name!: string;
+
+  @ApiPropertyOptional({ enum: RUN_KINDS, default: 'manual' })
+  @IsOptional()
+  @IsIn(RUN_KINDS)
+  kind?: (typeof RUN_KINDS)[number];
 
   @ApiPropertyOptional({ format: 'uuid', nullable: true })
   @IsOptional()

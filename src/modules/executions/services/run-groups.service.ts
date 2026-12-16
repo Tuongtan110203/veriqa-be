@@ -10,20 +10,23 @@ import { RunGroupsRepository } from '../repositories/run-groups.repository';
 export class RunGroupsService {
   constructor(private readonly groups: RunGroupsRepository) {}
 
-  list(projectId: string) {
-    return this.groups.list(projectId);
+  list(projectId: string, kind?: 'manual' | 'automated') {
+    return this.groups.list(projectId, kind);
   }
 
   async create(projectId: string, dto: CreateRunGroupDto) {
     const parentId = dto.parentId ?? null;
+    let kind: 'manual' | 'automated' = dto.kind ?? 'manual';
     if (parentId) {
       const parent = await this.groups.find(projectId, parentId);
       if (!parent) throw ExecutionErrors.runGroupNotFound();
+      kind = parent.kind;
     }
     const position =
       dto.position ?? (await this.groups.nextPosition(projectId, parentId));
     const created = await this.groups.create(projectId, {
       name: dto.name,
+      kind,
       parentId,
       position,
     });

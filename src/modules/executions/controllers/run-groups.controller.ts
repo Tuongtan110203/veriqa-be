@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -38,8 +39,13 @@ export class RunGroupsController {
 
   @Get()
   @ApiOperation({ summary: 'List run groups and subgroups for a project' })
-  list(@Param('projectId') projectId: string) {
-    return this.groups.list(projectId);
+  list(
+    @Param('projectId') projectId: string,
+    @Query('kind') kind?: 'manual' | 'automated',
+  ) {
+    const validKind =
+      kind === 'manual' || kind === 'automated' ? kind : undefined;
+    return this.groups.list(projectId, validKind);
   }
 
   @Post()

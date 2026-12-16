@@ -16,19 +16,26 @@ const r = testRuns;
 export class RunGroupsRepository {
   constructor(@InjectDb() private readonly db: Database) {}
 
-  async list(projectId: string, db: Executor = this.db) {
+  async list(
+    projectId: string,
+    kind?: RunGroupRow['kind'],
+    db: Executor = this.db,
+  ) {
     const groups = await db
       .select({
         id: g.id,
         projectId: g.projectId,
         parentId: g.parentId,
+        kind: g.kind,
         name: g.name,
         position: g.position,
         createdAt: g.createdAt,
         updatedAt: g.updatedAt,
       })
       .from(g)
-      .where(eq(g.projectId, projectId))
+      .where(
+        kind ? and(eq(g.projectId, projectId), eq(g.kind, kind)) : eq(g.projectId, projectId),
+      )
       .orderBy(asc(g.position), asc(g.createdAt), asc(g.name));
 
     const stats = await db
@@ -79,7 +86,12 @@ export class RunGroupsRepository {
 
   async create(
     projectId: string,
-    data: { name: string; parentId: string | null; position: number },
+    data: {
+      name: string;
+      kind: RunGroupRow['kind'];
+      parentId: string | null;
+      position: number;
+    },
     db: Executor = this.db,
   ) {
     const [row] = await db
@@ -87,6 +99,7 @@ export class RunGroupsRepository {
       .values({
         projectId,
         name: data.name,
+        kind: data.kind,
         parentId: data.parentId,
         position: data.position,
       })

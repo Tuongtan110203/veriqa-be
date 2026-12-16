@@ -141,6 +141,7 @@ export const runGroups = pgTable("run_groups", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
 	parentId: uuid("parent_id"),
+	kind: runKind().default('manual').notNull(),
 	name: text().notNull(),
 	position: integer().default(0).notNull(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
