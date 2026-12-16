@@ -59,7 +59,7 @@ describe('SePay VietQR Billing (e2e)', () => {
       status: string;
     };
     expect(order.status).toBe('pending');
-    expect(order.amountVnd).toBe(199_000);
+    expect(order.amountVnd).toBe(1_000);
 
     const synced = await ctx
       .http()
@@ -138,7 +138,7 @@ describe('SePay VietQR Billing (e2e)', () => {
       qrCode: string;
     };
     expect(order.editorsBilled).toBe(5);
-    expect(order.amountVnd).toBe(399_000 * 10 * 5);
+    expect(order.amountVnd).toBe(2_000 * 10 * 5);
     expect(order.qrCode).toContain(
       'https://img.vietqr.io/image/TPB-01234567890',
     );

@@ -10,7 +10,7 @@ export const sepayConfig = registerAs('sepay', () => ({
     /\/$/,
     '',
   ),
-  allowSandbox: process.env.NODE_ENV !== 'production',
+  allowSandbox: process.env.SEPAY_ALLOW_SANDBOX === 'true',
 }));
 
 export type SepayConfig = ReturnType<typeof sepayConfig>;

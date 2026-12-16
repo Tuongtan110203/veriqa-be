@@ -64,8 +64,8 @@ export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
   team: {
     id: 'team',
     name: 'Team',
-    monthlyPriceVnd: 199_000,
-    annualMonthlyPriceVnd: 165_833,
+    monthlyPriceVnd: 1_000,
+    annualMonthlyPriceVnd: 833,
     limits: {
       editors: null,
       projects: 10,
@@ -91,8 +91,8 @@ export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
   business: {
     id: 'business',
     name: 'Business',
-    monthlyPriceVnd: 399_000,
-    annualMonthlyPriceVnd: 332_500,
+    monthlyPriceVnd: 2_000,
+    annualMonthlyPriceVnd: 1_667,
     minEditors: 5,
     limits: {
       editors: null,
