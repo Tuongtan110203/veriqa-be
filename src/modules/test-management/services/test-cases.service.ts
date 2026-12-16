@@ -474,7 +474,7 @@ export class TestCasesService {
     };
   }
 
-  async exportXlsx(projectId: string, dto: ExportTestCasesDto) {
+  async exportCases(projectId: string, dto: ExportTestCasesDto) {
     const all: Awaited<ReturnType<TestCasesRepository['list']>>['items'] = [];
     for (let page = 1; page <= 25; page++) {
       const res = await this.cases.list(
@@ -488,6 +488,126 @@ export class TestCasesService {
     }
     const idSet = dto.ids?.length ? new Set(dto.ids) : null;
     const rows = idSet ? all.filter((r) => idSet.has(r.id)) : all;
+    const { metaByCase, stepsByCase } = await this.cases.listDetailsForExport(
+      rows.map((r) => r.id),
+    );
+
+    const key = (dto.projectKey ?? 'veriqa')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
+    const fmt = dto.format ?? 'xlsx';
+
+    const enriched = rows.map((r) => {
+      const meta = metaByCase.get(r.id);
+      const steps = stepsByCase.get(r.id) ?? [];
+      const stepsText = steps.length
+        ? steps
+            .map((s) => (s.data ? `${s.action} [${s.data}]` : s.action))
+            .join('\n')
+        : (meta?.body ?? '');
+      const expectedText = steps
+        .map((s) => s.expected)
+        .filter((e) => e.trim() !== '')
+        .join('\n');
+      return {
+        ...r,
+        preconditions: meta?.preconditions ?? '',
+        steps,
+        stepsText,
+        expectedText,
+      };
+    });
+
+    if (fmt === 'csv') {
+      const header = [
+        'ID',
+        'Title',
+        'Suite',
+        'Module',
+        'Priority',
+        'Type',
+        'Status',
+        'Last result',
+        'Preconditions',
+        'Steps',
+        'Expected',
+        'Automated',
+        'Owner',
+        'Tags',
+        'Updated',
+      ];
+      const body = enriched.map((r) => [
+        r.code,
+        r.title,
+        r.suite?.name ?? '',
+        r.module,
+        r.priority,
+        r.type,
+        r.status,
+        r.lastResult ?? 'not_run',
+        r.preconditions,
+        r.stepsText,
+        r.expectedText,
+        r.automated ? 'Yes' : 'No',
+        r.owner?.name ?? '',
+        r.tags.join(', '),
+        r.updatedAt,
+      ]);
+      const csv = [header, ...body]
+        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+        .join('\n');
+      return {
+        buffer: Buffer.from('\uFEFF' + csv, 'utf8'),
+        contentType: 'text/csv;charset=utf-8',
+        fileName: `veriqa-${key}-test-cases-${rows.length}.csv`,
+      };
+    }
+
+    if (fmt === 'md') {
+      const bySuite = new Map<string, typeof enriched>();
+      for (const r of enriched) {
+        const suiteKey = r.suite?.name || 'General';
+        const list = bySuite.get(suiteKey) ?? [];
+        list.push(r);
+        bySuite.set(suiteKey, list);
+      }
+      const lines: string[] = [
+        `# ${(dto.projectKey ?? 'Veriqa').toUpperCase()} — Test Cases`,
+        '',
+      ];
+      for (const [suite, list] of bySuite.entries()) {
+        lines.push(`## ${suite}`, '');
+        for (const r of list) {
+          lines.push(`### [${r.code}] ${r.title}`);
+          lines.push(`- **Priority:** ${r.priority}`);
+          lines.push(`- **Type:** ${r.type}`);
+          lines.push(`- **Status:** ${r.status}`);
+          if (r.module) lines.push(`- **Module:** ${r.module}`);
+          if (r.tags.length) lines.push(`- **Tags:** ${r.tags.join(', ')}`);
+          lines.push(`- **Automated:** ${r.automated ? 'Yes' : 'No'}`);
+          if (r.preconditions) {
+            lines.push(`- **Preconditions:** ${r.preconditions.replace(/\n/g, ' ')}`);
+          }
+          if (r.steps.length) {
+            lines.push('');
+            r.steps.forEach((s, idx) => {
+              const action = s.data ? `${s.action} [${s.data}]` : s.action;
+              lines.push(
+                s.expected ? `${idx + 1}. ${action} -> ${s.expected}` : `${idx + 1}. ${action}`,
+              );
+            });
+          } else if (r.stepsText) {
+            lines.push('', r.stepsText);
+          }
+          lines.push('');
+        }
+      }
+      return {
+        buffer: Buffer.from(lines.join('\n'), 'utf8'),
+        contentType: 'text/markdown;charset=utf-8',
+        fileName: `veriqa-${key}-test-cases-${rows.length}.md`,
+      };
+    }
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Test Cases');
@@ -500,6 +620,9 @@ export class TestCasesService {
       { header: 'Type', key: 'type', width: 14 },
       { header: 'Status', key: 'status', width: 12 },
       { header: 'Last Result', key: 'lastResult', width: 14 },
+      { header: 'Preconditions', key: 'preconditions', width: 32 },
+      { header: 'Steps', key: 'steps', width: 44 },
+      { header: 'Expected Result', key: 'expected', width: 40 },
       { header: 'Automated', key: 'automated', width: 12 },
       { header: 'Owner', key: 'owner', width: 20 },
       { header: 'Tags', key: 'tags', width: 24 },
@@ -508,8 +631,8 @@ export class TestCasesService {
     ws.getRow(1).font = { bold: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
 
-    for (const r of rows) {
-      ws.addRow({
+    for (const r of enriched) {
+      const row = ws.addRow({
         code: r.code,
         title: r.title,
         suite: r.suite?.name ?? '',
@@ -518,16 +641,28 @@ export class TestCasesService {
         type: r.type,
         status: r.status,
         lastResult: r.lastResult ?? 'not_run',
+        preconditions: r.preconditions,
+        steps: r.steps
+          .map((s, i) => `${i + 1}. ${s.data ? `${s.action} [${s.data}]` : s.action}`)
+          .join('\n') || r.stepsText,
+        expected: r.steps
+          .map((s, i) => (s.expected ? `${i + 1}. ${s.expected}` : ''))
+          .filter(Boolean)
+          .join('\n'),
         automated: r.automated ? 'Yes' : 'No',
         owner: r.owner?.name ?? '',
         tags: r.tags.join(', '),
         updatedAt: r.updatedAt,
       });
+      row.alignment = { vertical: 'top', wrapText: true };
     }
 
     const buffer = Buffer.from(await wb.xlsx.writeBuffer());
-    const key = (dto.projectKey ?? 'veriqa').toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    const fileName = `veriqa-${key}-test-cases-${rows.length}.xlsx`;
-    return { buffer, fileName };
+    return {
+      buffer,
+      contentType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileName: `veriqa-${key}-test-cases-${rows.length}.xlsx`,
+    };
   }
 }

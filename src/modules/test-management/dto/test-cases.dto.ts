@@ -445,4 +445,9 @@ export class ExportTestCasesDto {
   @IsString()
   @MaxLength(32)
   projectKey?: string;
+
+  @ApiPropertyOptional({ enum: ['xlsx', 'csv', 'md'], default: 'xlsx' })
+  @IsOptional()
+  @IsIn(['xlsx', 'csv', 'md'])
+  format?: 'xlsx' | 'csv' | 'md';
 }

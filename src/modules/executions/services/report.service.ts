@@ -183,15 +183,35 @@ export class ReportService {
       { header: 'Suite', key: 'suite', width: 18 },
       { header: 'Priority', key: 'priority', width: 9 },
       { header: 'Status', key: 'status', width: 10 },
+      { header: 'Preconditions', key: 'preconditions', width: 28 },
+      { header: 'Steps', key: 'steps', width: 40 },
+      { header: 'Expected result', key: 'expected', width: 38 },
+      { header: 'Actual result', key: 'actual', width: 40 },
       { header: 'Assignee', key: 'assignee', width: 16 },
       { header: 'Executed by', key: 'by', width: 16 },
       { header: 'Executed at', key: 'at', width: 17 },
-      { header: 'Actual result', key: 'actual', width: 40 },
       { header: 'Failed / blocked steps', key: 'bad', width: 40 },
       { header: 'Comments', key: 'comments', width: 40 },
       { header: 'Evidence', key: 'files', width: 26 },
     ];
     for (const x of d.results) {
+      const stepsText = x.steps
+        .map(
+          (st) =>
+            `${st.position}. ${st.data ? `${st.action} [${st.data}]` : st.action}`,
+        )
+        .join('\n');
+      const expectedText = x.steps
+        .map((st) => (st.expected ? `${st.position}. ${st.expected}` : ''))
+        .filter(Boolean)
+        .join('\n');
+      const stepActuals = x.steps
+        .map((st) => (st.actual ? `${st.position}. ${st.actual}` : ''))
+        .filter(Boolean)
+        .join('\n');
+      const actualCombined = [x.actualResult?.trim(), stepActuals]
+        .filter(Boolean)
+        .join('\n');
       const bad = x.steps
         .filter((st) => st.status === 'failed' || st.status === 'blocked')
         .map(
@@ -208,10 +228,13 @@ export class ReportService {
           ? x.priority[0].toUpperCase() + x.priority.slice(1)
           : '',
         status: STATUS_LABEL[x.status] ?? x.status,
+        preconditions: x.preconditions ?? '',
+        steps: stepsText,
+        expected: expectedText,
+        actual: actualCombined,
         assignee: x.assignee ?? '',
         by: x.executedBy ?? '',
         at: formatInZone(x.executedAt, tz),
-        actual: x.actualResult,
         bad,
         comments: x.comments
           .map((c) => `${c.author ?? 'Deleted user'}: ${c.body}`)
@@ -226,7 +249,7 @@ export class ReportService {
       };
     }
     r.getRow(1).font = bold;
-    r.autoFilter = { from: 'A1', to: 'M1' };
+    r.autoFilter = { from: 'A1', to: 'P1' };
 
     // ---- Steps ----
     const st = wb.addWorksheet('Steps', {

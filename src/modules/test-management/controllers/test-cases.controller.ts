@@ -105,14 +105,14 @@ export class TestCasesController {
 
   @Post('test-cases/export')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Export test cases to Excel (.xlsx)' })
-  async exportXlsx(
+  @ApiOperation({ summary: 'Export test cases (xlsx, csv, or md) with preconditions, steps, and expected results' })
+  async exportCases(
     @Param('projectId') projectId: string,
     @Body() dto: ExportTestCasesDto,
   ) {
-    const f = await this.cases.exportXlsx(projectId, dto);
+    const f = await this.cases.exportCases(projectId, dto);
     return new StreamableFile(f.buffer, {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      type: f.contentType,
       disposition: `attachment; filename="${f.fileName}"; filename*=UTF-8''${encodeURIComponent(f.fileName)}`,
       length: f.buffer.length,
     });

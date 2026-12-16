@@ -433,6 +433,51 @@ export class TestCasesRepository {
       .orderBy(asc(testSteps.position));
   }
 
+  /** Load preconditions, body, and ordered steps for a batch of case IDs (for full exports). */
+  async listDetailsForExport(caseIds: string[], db: Executor = this.db) {
+    if (!caseIds.length) {
+      return {
+        metaByCase: new Map<string, { preconditions: string; body: string | null; format: string }>(),
+        stepsByCase: new Map<string, { position: number; action: string; data: string | null; expected: string }[]>(),
+      };
+    }
+    const [caseRows, stepRows] = await Promise.all([
+      db
+        .select({
+          id: c.id,
+          preconditions: c.preconditions,
+          body: c.body,
+          format: c.format,
+        })
+        .from(c)
+        .where(inArray(c.id, caseIds)),
+      db
+        .select({
+          testCaseId: testSteps.testCaseId,
+          position: testSteps.position,
+          action: testSteps.action,
+          data: testSteps.data,
+          expected: testSteps.expected,
+        })
+        .from(testSteps)
+        .where(inArray(testSteps.testCaseId, caseIds))
+        .orderBy(asc(testSteps.testCaseId), asc(testSteps.position)),
+    ]);
+    const metaByCase = new Map(
+      caseRows.map((r) => [r.id, { preconditions: r.preconditions, body: r.body, format: r.format }]),
+    );
+    const stepsByCase = new Map<
+      string,
+      { position: number; action: string; data: string | null; expected: string }[]
+    >();
+    for (const s of stepRows) {
+      const list = stepsByCase.get(s.testCaseId) ?? [];
+      list.push({ position: s.position, action: s.action, data: s.data, expected: s.expected });
+      stepsByCase.set(s.testCaseId, list);
+    }
+    return { metaByCase, stepsByCase };
+  }
+
   /** Ids of live cases among `ids` that belong to the project (drops foreign/unknown ids). */
   async liveIds(projectId: string, ids: string[], db: Executor = this.db) {
     if (!ids.length) return [];
