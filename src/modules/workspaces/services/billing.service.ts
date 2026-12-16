@@ -299,7 +299,18 @@ export class BillingService {
         'Billing order not found.',
       );
     }
-    const expires = new Date();
+    const state = await this.billing.workspaceBillingState(
+      existing.workspaceId,
+    );
+    const activeSamePlan =
+      state &&
+      state.plan === existing.plan &&
+      state.planCycle !== 'trial' &&
+      state.planExpiresAt &&
+      new Date(state.planExpiresAt).getTime() > Date.now();
+    const expires = activeSamePlan
+      ? new Date(state.planExpiresAt!)
+      : new Date();
     if (existing.cycle === 'annual') {
       expires.setFullYear(expires.getFullYear() + 1);
     } else {
