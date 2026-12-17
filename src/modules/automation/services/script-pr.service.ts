@@ -90,8 +90,16 @@ export class ScriptPrService {
       );
       await this.scripts.update(scriptId, { lastRunId: started.runId });
     } catch (e) {
-      if (e instanceof AppException && /unexpected inputs/i.test(e.message))
-        throw AutomationErrors.workflowNoSpecInput();
+      if (e instanceof Error && /unexpected inputs/i.test(e.message)) {
+        // Fallback for repositories whose workflow_dispatch does not declare `spec` yet.
+        const started = await this.connections.trigger(
+          projectId,
+          { branch },
+          userId,
+        );
+        await this.scripts.update(scriptId, { lastRunId: started.runId });
+        return this.service.get(projectId, scriptId);
+      }
       throw e;
     }
     return this.service.get(projectId, scriptId);
