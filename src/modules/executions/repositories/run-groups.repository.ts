@@ -188,6 +188,25 @@ export class RunGroupsRepository {
     return cache;
   }
 
+  /**
+   * Strips redundant parent prefix from a child suite name, e.g.
+   * ["authentication", "authentication - login"] -> ["authentication", "login"].
+   */
+  private stripParentPrefix(segments: string[]): string[] {
+    if (segments.length < 2) return segments;
+    return segments.map((seg, i) => {
+      if (i === 0) return seg;
+      const prev = segments[i - 1];
+      for (const sep of [' - ', ': ', ' / ', '_']) {
+        if (seg.startsWith(prev + sep)) {
+          const rest = seg.slice((prev + sep).length).trim();
+          if (rest) return rest;
+        }
+      }
+      return seg;
+    });
+  }
+
   /** Matches a normalized segment path against automated run groups (exact path first, then unique leaf). */
   private matchAutomatedSegments(
     groups: Array<{ id: string; parentId: string | null; name: string }>,
@@ -196,19 +215,29 @@ export class RunGroupsRepository {
   ): string | null {
     if (!segments.length || !groups.length) return null;
     const paths = this.buildPaths(groups);
-    const targetKey = segments.join('\u0000');
+    const variants = [segments];
+    const stripped = this.stripParentPrefix(segments);
+    if (stripped.join('\u0000') !== segments.join('\u0000')) {
+      variants.push(stripped);
+    }
 
-    const exact = groups.filter(
-      (grp) => (paths.get(grp.id) ?? []).join('\u0000') === targetKey,
-    );
-    if (exact.length === 1) return exact[0].id;
+    for (const variant of variants) {
+      const targetKey = variant.join('\u0000');
+      const exact = groups.filter(
+        (grp) => (paths.get(grp.id) ?? []).join('\u0000') === targetKey,
+      );
+      if (exact.length === 1) return exact[0].id;
+    }
     if (!allowLeafFallback) return null;
 
-    const leaf = segments[segments.length - 1];
-    const byLeaf = groups.filter(
-      (grp) => grp.name.trim().toLowerCase() === leaf,
-    );
-    return byLeaf.length === 1 ? byLeaf[0].id : null;
+    for (const variant of variants) {
+      const leaf = variant[variant.length - 1];
+      const byLeaf = groups.filter(
+        (grp) => grp.name.trim().toLowerCase() === leaf,
+      );
+      if (byLeaf.length === 1) return byLeaf[0].id;
+    }
+    return null;
   }
 
   /** Resolves an automated run group by explicit path (e.g. "Authentication/Login"). */
