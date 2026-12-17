@@ -20,6 +20,7 @@ import type {
 } from '../dto/ingest.dto';
 import { ExecutionErrors } from '../executions.errors';
 import { ResultsRepository } from '../repositories/results.repository';
+import { RunGroupsRepository } from '../repositories/run-groups.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { EvidenceService, type UploadedFile } from './evidence.service';
 import { RunEvents } from '../run-events';
@@ -36,6 +37,7 @@ export class IngestService {
     private readonly events: RunEvents,
     private readonly uow: UnitOfWork,
     private readonly runs: RunsRepository,
+    private readonly runGroups: RunGroupsRepository,
     private readonly results: ResultsRepository,
     private readonly evidence: EvidenceService,
     private readonly projects: ProjectsService,
@@ -58,6 +60,17 @@ export class IngestService {
 
     const startedAt = dto.startedAt ?? new Date().toISOString();
     const environment = dto.environment ?? project.defaultEnvironment;
+    let runGroupId: string | null = null;
+    if (dto.runGroupId) {
+      const grp = await this.runGroups.find(projectId, dto.runGroupId);
+      if (grp?.kind === 'automated') runGroupId = grp.id;
+    } else if (dto.runGroup) {
+      runGroupId = await this.runGroups.resolveAutomatedGroupByPath(
+        projectId,
+        dto.runGroup,
+      );
+    }
+
     const claimedId = await this.runs.claimQueuedCiRun(
       projectId,
       dto.branch ?? null,
@@ -73,6 +86,7 @@ export class IngestService {
         browsers: dto.browsers ?? [],
         apiTokenId: token.id,
         startedAt,
+        ...(runGroupId ? { runGroupId } : {}),
       },
     );
 
@@ -95,6 +109,7 @@ export class IngestService {
         apiTokenId: token.id,
         triggeredBy: null,
         rerunOfId: null,
+        runGroupId,
         startedAt,
       }));
 
@@ -304,12 +319,21 @@ export class IngestService {
         );
       }
 
+      const inferredGroupId = !run.runGroupId
+        ? await this.runGroups.resolveAutomatedGroupForRun(
+            projectId,
+            runId,
+            tx,
+          )
+        : null;
+
       await this.runs.update(
         runId,
         {
           status,
           finishedAt,
           durationMs: durationMs ?? current.durationMs ?? 0,
+          ...(inferredGroupId ? { runGroupId: inferredGroupId } : {}),
         },
         tx,
       );

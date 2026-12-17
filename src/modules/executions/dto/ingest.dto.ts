@@ -113,6 +113,23 @@ export class StartIngestRunDto {
   @IsOptional()
   @IsISO8601()
   startedAt?: string;
+
+  @ApiPropertyOptional({
+    description: 'Explicit automated run group UUID',
+  })
+  @IsOptional()
+  @IsUUID()
+  runGroupId?: string;
+
+  @ApiPropertyOptional({
+    example: 'Authentication / Login',
+    description: 'Automated run group path/name to match against existing groups',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  runGroup?: string;
 }
 
 export const INGEST_STEP_STATUSES = ['passed', 'failed', 'skipped'] as const;
