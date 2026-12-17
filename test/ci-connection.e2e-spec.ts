@@ -113,6 +113,20 @@ class FakeGithubCiClient extends GithubCiClient {
   listRuns(): Promise<GithubWorkflowRun[]> {
     return Promise.resolve(this.runs);
   }
+
+  createWorkflowPullRequest(opts: {
+    repoOwner: string;
+    repoName: string;
+    baseBranch: string;
+    workflowFile: string;
+  }) {
+    return Promise.resolve({
+      number: 1,
+      url: `https://github.com/${opts.repoOwner}/${opts.repoName}/pull/1`,
+      branch: 'veriqa/setup-workflow-test',
+      path: `.github/workflows/${opts.workflowFile}`,
+    });
+  }
 }
 
 describe('GitHub CI Connection (e2e)', () => {

@@ -143,6 +143,74 @@ export class CiConnectionsService {
     };
   }
 
+  /** Creates a pull request adding/updating `.github/workflows/<workflow>.yml` on the connected repo. */
+  async setupWorkflowPr(projectId: string) {
+    const { row, token } = await this.requireSecretAndToken(projectId);
+    const workflowFile =
+      row.workflowId &&
+      (row.workflowId.endsWith('.yml') || row.workflowId.endsWith('.yaml'))
+        ? row.workflowId.split('/').pop()!
+        : 'playwright.yml';
+
+    const content = `name: Playwright Tests
+
+on:
+  push:
+    branches: [${row.defaultBranch}]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: "Run only this spec file"
+        required: false
+        default: ""
+      grep:
+        description: "Filter tests by tag or title (e.g. SD123587)"
+        required: false
+        default: ""
+      project:
+        description: "Run only this Playwright project (browser)"
+        required: false
+        default: ""
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run Playwright tests
+        env:
+          CI: "true"
+          SPEC: \${{ inputs.spec }}
+          GREP: \${{ inputs.grep }}
+          PROJECT: \${{ inputs.project }}
+          VERIQA_API_URL: \${{ secrets.VERIQA_API_URL }}
+          VERIQA_API_TOKEN: \${{ secrets.VERIQA_API_TOKEN }}
+          VERIQA_PROJECT_ID: \${{ secrets.VERIQA_PROJECT_ID }}
+        run: |
+          npx playwright test \\
+            \${SPEC:+"$SPEC"} \\
+            \${PROJECT:+--project="$PROJECT"} \\
+            \${GREP:+--grep "$GREP"}
+`;
+
+    return this.github.createWorkflowPullRequest({
+      repoOwner: row.repoOwner,
+      repoName: row.repoName,
+      baseBranch: row.defaultBranch,
+      workflowFile,
+      content,
+      token,
+    });
+  }
+
   /** The connected repository with a usable token, or null (scripts → pull requests). */
   async repoAccess(projectId: string) {
     if (!(await this.repo.findSecret(projectId))) return null;

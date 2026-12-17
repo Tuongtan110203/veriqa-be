@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { ExecutionErrors } from './executions.errors';
 
 export type GithubViewer = {
@@ -78,6 +79,20 @@ export abstract class GithubCiClient {
     workflowId: string,
     token: string,
   ): Promise<GithubWorkflowRun[]>;
+
+  abstract createWorkflowPullRequest(opts: {
+    repoOwner: string;
+    repoName: string;
+    baseBranch: string;
+    workflowFile: string;
+    content: string;
+    token: string;
+  }): Promise<{
+    number: number;
+    url: string;
+    branch: string;
+    path: string;
+  }>;
 }
 
 @Injectable()
@@ -255,6 +270,90 @@ export class FetchGithubCiClient extends GithubCiClient {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
+  }
+
+  async createWorkflowPullRequest(opts: {
+    repoOwner: string;
+    repoName: string;
+    baseBranch: string;
+    workflowFile: string;
+    content: string;
+    token: string;
+  }) {
+    const owner = encodeURIComponent(opts.repoOwner);
+    const repo = encodeURIComponent(opts.repoName);
+    const filePath = `.github/workflows/${opts.workflowFile}`;
+
+    const ref = await this.gh<{ object: { sha: string } }>(
+      `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(opts.baseBranch)}`,
+      opts.token,
+    );
+
+    let existingSha: string | undefined;
+    try {
+      const existing = await this.gh<{ sha?: string }>(
+        `/repos/${owner}/${repo}/contents/${filePath}?ref=${encodeURIComponent(opts.baseBranch)}`,
+        opts.token,
+      );
+      existingSha = existing.sha;
+    } catch {
+      existingSha = undefined;
+    }
+
+    const branch = `veriqa/setup-workflow-${randomBytes(3).toString('hex')}`;
+    await this.gh(`/repos/${owner}/${repo}/git/refs`, opts.token, {
+      method: 'POST',
+      body: JSON.stringify({
+        ref: `refs/heads/${branch}`,
+        sha: ref.object.sha,
+      }),
+    });
+
+    await this.gh(
+      `/repos/${owner}/${repo}/contents/${filePath}`,
+      opts.token,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          message: existingSha
+            ? `ci: update ${filePath} for Veriqa CI`
+            : `ci: add ${filePath} for Veriqa CI`,
+          content: Buffer.from(opts.content, 'utf8').toString('base64'),
+          branch,
+          ...(existingSha ? { sha: existingSha } : {}),
+        }),
+      },
+    );
+
+    const pr = await this.gh<{ number: number; html_url: string }>(
+      `/repos/${owner}/${repo}/pulls`,
+      opts.token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: existingSha
+            ? `ci: update ${opts.workflowFile} for Veriqa CI`
+            : `ci: setup ${opts.workflowFile} for Veriqa CI`,
+          head: branch,
+          base: opts.baseBranch,
+          body: [
+            'Sets up the GitHub Actions workflow for **Veriqa CI** (`workflow_dispatch` with `spec`, `grep`, and `project` inputs).',
+            '',
+            'Make sure your repository **Actions secrets** include:',
+            '- `VERIQA_API_URL`',
+            '- `VERIQA_API_TOKEN`',
+            '- `VERIQA_PROJECT_ID`',
+          ].join('\n'),
+        }),
+      },
+    );
+
+    return {
+      number: pr.number,
+      url: pr.html_url,
+      branch,
+      path: filePath,
+    };
   }
 
   private async gh<T>(

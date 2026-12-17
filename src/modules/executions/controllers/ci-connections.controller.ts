@@ -102,4 +102,17 @@ export class CiConnectionsController {
   ) {
     return this.service.trigger(projectId, dto, m.userId);
   }
+
+  @Post('setup-workflow')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('admin')
+  @ApiOperation({
+    summary:
+      'Open a GitHub Pull Request adding/updating the Veriqa Playwright workflow (admin+)',
+  })
+  @ApiResponse({ status: 404, description: 'CI_NOT_CONNECTED' })
+  @ApiResponse({ status: 502, description: 'GITHUB_API_ERROR' })
+  setupWorkflow(@Param('projectId') projectId: string) {
+    return this.service.setupWorkflowPr(projectId);
+  }
 }
