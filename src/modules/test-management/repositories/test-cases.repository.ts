@@ -66,6 +66,7 @@ export type CaseFilters = {
   lastResult?: TestCaseRow['lastResult'][];
   tags?: string[];
   automated?: boolean;
+  unautomated?: boolean;
   ownerId?: string;
 };
 export const CASE_SORTS = [
@@ -167,6 +168,15 @@ export class TestCasesRepository {
     if (f.type?.length) w.push(inArray(c.type, f.type));
     if (f.lastResult?.length) w.push(inArray(c.lastResult, f.lastResult));
     if (f.automated !== undefined) w.push(eq(c.automated, f.automated));
+    if (f.unautomated) {
+      w.push(eq(c.automated, false));
+      w.push(
+        sql`not exists (select 1 from ${scriptTestCases} j where j.test_case_id = ${c.id})`,
+      );
+      w.push(
+        sql`not exists (select 1 from test_results tr join test_runs run on run.id = tr.run_id where tr.test_case_id = ${c.id} and run.kind = 'automated' and tr.status = 'passed')`,
+      );
+    }
     if (f.ownerId) w.push(eq(c.ownerId, f.ownerId));
     if (f.tags?.length)
       w.push(

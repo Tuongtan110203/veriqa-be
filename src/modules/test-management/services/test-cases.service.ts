@@ -67,6 +67,7 @@ export class TestCasesService {
       lastResult: q.lastResult,
       tags: q.tags,
       automated: q.automated,
+      unautomated: q.unautomated,
       ownerId: q.ownerId,
     };
     if (q.suiteId === 'none') filters.suiteIds = [null];

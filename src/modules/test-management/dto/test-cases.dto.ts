@@ -262,6 +262,21 @@ export class ListTestCasesQuery {
   @IsBoolean()
   automated?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      'Exclude cases that are already automated, linked to a script, or passed in an automated run',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' || value === true
+      ? true
+      : value === 'false' || value === false
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  unautomated?: boolean;
+
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()

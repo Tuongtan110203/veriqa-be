@@ -360,6 +360,7 @@ export class ResultsRepository {
       .set({
         lastResult: sql`coalesce((select x.status from ${t} x where x.test_case_id = "test_cases"."id" and x.executed_at is not null order by x.executed_at desc limit 1), 'not_run')`,
         lastRunAt: sql`(select max(x.executed_at) from ${t} x where x.test_case_id = "test_cases"."id")`,
+        automated: sql`${testCases.automated} or exists (select 1 from ${t} x join test_runs tr on tr.id = x.run_id where x.test_case_id = "test_cases"."id" and tr.kind = 'automated' and x.status = 'passed')`,
       })
       .where(inArray(testCases.id, caseIds));
   }
