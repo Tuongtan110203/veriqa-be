@@ -123,6 +123,12 @@ describe('Analytics Overview (e2e)', () => {
     expect(days.reduce((n, d) => n + d.automated.runs, 0)).toBe(1);
     expect(days.reduce((n, d) => n + d.automated.passed, 0)).toBe(2);
     expect(days.reduce((n, d) => n + d.manual.runs, 0)).toBe(0);
+    // every day of the 30-day window is listed (31 calendar dates at most), days without runs included
+    expect(days.length).toBeGreaterThanOrEqual(30);
+    expect(days.length).toBeLessThanOrEqual(31);
+    expect(afterOverview.body.data.trends).toHaveLength(days.length);
+    const dates = (afterOverview.body.data.trends as Array<{ date: string }>).map((d) => d.date);
+    expect([...dates].sort()).toEqual(dates);
     expect(afterOverview.body.data.topFlaky).toEqual([]);
     expect(afterOverview.body.data).not.toHaveProperty('caseStatus');
 

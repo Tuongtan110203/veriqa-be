@@ -28,6 +28,18 @@ function roundPct(part: number, total: number): number {
   return Math.round((part / total) * 100);
 }
 
+/** Every UTC day from the window start to today, so charts cover the whole range, days without runs included. */
+function windowDays(sinceIso: string): string[] {
+  const out: string[] = [];
+  const day = new Date(sinceIso);
+  day.setUTCHours(0, 0, 0, 0);
+  const today = new Date().toISOString().slice(0, 10);
+  for (let d = day; d.toISOString().slice(0, 10) <= today; d = new Date(d.getTime() + 86_400_000)) {
+    out.push(d.toISOString().slice(0, 10));
+  }
+  return out;
+}
+
 /** Pass and flaky rate over executed results (same definition as the overview). */
 function rates(c: {
   passed: number;
@@ -100,7 +112,8 @@ export class AnalyticsService {
       ),
     ]);
 
-    // Per day, manual and automated side by side (days without runs are left out).
+    // Per day, manual and automated side by side; days without runs are zero, so the axis spans the window.
+    const calendar = windowDays(since);
     const emptyDay = () => ({ runs: 0, passed: 0, failed: 0, flaky: 0, blocked: 0, skipped: 0 });
     const byDay = new Map<string, { manual: ReturnType<typeof emptyDay>; automated: ReturnType<typeof emptyDay> }>();
     for (const r of rawKindDaily) {
@@ -115,13 +128,14 @@ export class AnalyticsService {
       };
       byDay.set(r.date, day);
     }
-    const dailyByKind = [...byDay.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, v]) => ({
+    const dailyByKind = calendar.map((date) => {
+      const v = byDay.get(date) ?? { manual: emptyDay(), automated: emptyDay() };
+      return {
         date,
         manual: { ...v.manual, ...rates(v.manual) },
         automated: { ...v.automated, ...rates(v.automated) },
-      }));
+      };
+    });
 
     const topFlaky = rawFlaky.map((f) => ({
       title: f.title,
@@ -165,7 +179,17 @@ export class AnalyticsService {
     };
     const byKind = { manual: kindStats('manual'), automated: kindStats('automated') };
 
-    const trends = rawTrends.map((d) => {
+    const trendByDay = new Map(rawTrends.map((d) => [d.date, d]));
+    const trends = calendar.map((date) => {
+      const d = trendByDay.get(date) ?? {
+        date,
+        runs: 0,
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        flaky: 0,
+        avgDurationMs: 0,
+      };
       const dayExec = d.passed + d.failed + d.flaky;
       return {
         ...d,
