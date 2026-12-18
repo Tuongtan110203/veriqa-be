@@ -9,6 +9,7 @@ import {
   projectMembers,
   projects,
   testCases,
+  testResults,
   testRuns,
 } from '../../../db/schema';
 
@@ -242,6 +243,104 @@ export class AnalyticsRepository {
       .where(and(...filters))
       .groupBy(dayExpr)
       .orderBy(dayExpr);
+  }
+
+  /** Runs and results per day, split by run kind (manual vs automated). */
+  dailyTrendsByKind(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      gte(testRuns.createdAt, sinceIso),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
+
+    const dayExpr = sql<string>`to_char(${testRuns.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+
+    return db
+      .select({
+        date: dayExpr,
+        kind: testRuns.kind,
+        runs: sql<number>`count(*)::int`,
+        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters))
+      .groupBy(dayExpr, testRuns.kind)
+      .orderBy(dayExpr);
+  }
+
+  /** Tests that came out flaky in the window, most flaky first. */
+  topFlaky(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    visibleToUserId?: string,
+    limit = 10,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      gte(testResults.executedAt, sinceIso),
+    ];
+    if (projectId) filters.push(eq(testResults.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
+
+    const flakyCount = sql`count(*) filter (where ${testResults.status} = 'flaky')`;
+    return db
+      .select({
+        title: testResults.title,
+        caseCode: testResults.caseCode,
+        projectKey: projects.key,
+        projectName: projects.name,
+        executed: sql<number>`count(*) filter (where ${testResults.status} <> 'not_run')::int`,
+        flaky: sql<number>`${flakyCount}::int`,
+      })
+      .from(testResults)
+      .innerJoin(projects, eq(projects.id, testResults.projectId))
+      .where(and(...filters))
+      .groupBy(testResults.title, testResults.caseCode, projects.key, projects.name)
+      .having(sql`${flakyCount} > 0`)
+      .orderBy(desc(sql`${flakyCount}`), testResults.title)
+      .limit(limit);
+  }
+
+  /** How many test cases sit at each latest result (the "test case health" view). */
+  caseLastResults(
+    workspaceId: string,
+    projectId?: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      isNull(testCases.deletedAt),
+    ];
+    if (projectId) filters.push(eq(testCases.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
+
+    return db
+      .select({
+        lastResult: testCases.lastResult,
+        cases: sql<number>`count(*)::int`,
+      })
+      .from(testCases)
+      .innerJoin(projects, eq(projects.id, testCases.projectId))
+      .where(and(...filters))
+      .groupBy(testCases.lastResult);
   }
 
   projectBreakdown(

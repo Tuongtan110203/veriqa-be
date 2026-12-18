@@ -115,6 +115,21 @@ describe('Analytics Overview (e2e)', () => {
     expect(byKind.manual.executed).toBe(0);
     expect(byKind.manual.passRate).toBeNull();
 
+    // Per-day split, flaky ranking and test case health
+    const days = afterOverview.body.data.dailyByKind as Array<{
+      manual: { runs: number };
+      automated: { runs: number; passed: number };
+    }>;
+    expect(days.reduce((n, d) => n + d.automated.runs, 0)).toBe(1);
+    expect(days.reduce((n, d) => n + d.automated.passed, 0)).toBe(2);
+    expect(days.reduce((n, d) => n + d.manual.runs, 0)).toBe(0);
+    expect(afterOverview.body.data.topFlaky).toEqual([]);
+    const health = afterOverview.body.data.caseStatus;
+    expect(health.total).toBe(2);
+    expect(health.total).toBe(
+      health.passed + health.failed + health.flaky + health.blocked + health.retest + health.skipped + health.notRun,
+    );
+
     // Cross-workspace projectId -> 404
     const outsider = await signUp('Outsider', 'outsider@veriqa.test', 'Other');
     const otherProj = await http

@@ -28,6 +28,21 @@ function roundPct(part: number, total: number): number {
   return Math.round((part / total) * 100);
 }
 
+/** Pass and flaky rate over executed results (same definition as the overview). */
+function rates(c: {
+  passed: number;
+  failed: number;
+  flaky: number;
+  blocked: number;
+}) {
+  const executed = c.passed + c.failed + c.flaky + c.blocked;
+  return {
+    executed,
+    passRate: pct(c.passed, executed),
+    flakyRate: pct(c.flaky, executed),
+  };
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -58,21 +73,85 @@ export class AnalyticsService {
     const days = q.days ?? 30;
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
 
-    const [cases, runSum, rawKinds, liveRuns, recentRuns, rawTrends, rawProjects] =
-      await Promise.all([
-        this.repo.caseStats(workspaceId, q.projectId, visibleToUserId),
-        this.repo.runSummary(workspaceId, since, q.projectId, visibleToUserId),
-        this.repo.runSummaryByKind(workspaceId, since, q.projectId, visibleToUserId),
-        this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
-        this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
-        this.repo.dailyTrends(workspaceId, since, q.projectId, visibleToUserId),
-        this.repo.projectBreakdown(
-          workspaceId,
-          since,
-          q.projectId,
-          visibleToUserId,
-        ),
-      ]);
+    const [
+      cases,
+      runSum,
+      rawKinds,
+      rawKindDaily,
+      rawFlaky,
+      rawCaseResults,
+      liveRuns,
+      recentRuns,
+      rawTrends,
+      rawProjects,
+    ] = await Promise.all([
+      this.repo.caseStats(workspaceId, q.projectId, visibleToUserId),
+      this.repo.runSummary(workspaceId, since, q.projectId, visibleToUserId),
+      this.repo.runSummaryByKind(workspaceId, since, q.projectId, visibleToUserId),
+      this.repo.dailyTrendsByKind(workspaceId, since, q.projectId, visibleToUserId),
+      this.repo.topFlaky(workspaceId, since, q.projectId, visibleToUserId, 10),
+      this.repo.caseLastResults(workspaceId, q.projectId, visibleToUserId),
+      this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
+      this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
+      this.repo.dailyTrends(workspaceId, since, q.projectId, visibleToUserId),
+      this.repo.projectBreakdown(
+        workspaceId,
+        since,
+        q.projectId,
+        visibleToUserId,
+      ),
+    ]);
+
+    // Per day, manual and automated side by side (days without runs are left out).
+    const emptyDay = () => ({ runs: 0, passed: 0, failed: 0, flaky: 0, blocked: 0, skipped: 0 });
+    const byDay = new Map<string, { manual: ReturnType<typeof emptyDay>; automated: ReturnType<typeof emptyDay> }>();
+    for (const r of rawKindDaily) {
+      const day = byDay.get(r.date) ?? { manual: emptyDay(), automated: emptyDay() };
+      day[r.kind] = {
+        runs: r.runs,
+        passed: r.passed,
+        failed: r.failed,
+        flaky: r.flaky,
+        blocked: r.blocked,
+        skipped: r.skipped,
+      };
+      byDay.set(r.date, day);
+    }
+    const dailyByKind = [...byDay.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, v]) => ({
+        date,
+        manual: { ...v.manual, ...rates(v.manual) },
+        automated: { ...v.automated, ...rates(v.automated) },
+      }));
+
+    const topFlaky = rawFlaky.map((f) => ({
+      title: f.title,
+      caseCode: f.caseCode,
+      projectKey: f.projectKey,
+      projectName: f.projectName,
+      executed: f.executed,
+      flaky: f.flaky,
+      flakyRate: pct(f.flaky, f.executed) ?? 0,
+    }));
+
+    const caseStatus = {
+      total: 0,
+      passed: 0,
+      failed: 0,
+      flaky: 0,
+      blocked: 0,
+      retest: 0,
+      skipped: 0,
+      notRun: 0,
+    };
+    for (const row of rawCaseResults) {
+      caseStatus.total += row.cases;
+      if (row.lastResult === 'not_run') caseStatus.notRun += row.cases;
+      else if (row.lastResult in caseStatus) {
+        caseStatus[row.lastResult as keyof typeof caseStatus] += row.cases;
+      }
+    }
 
     const executed =
       (runSum?.passed ?? 0) +
@@ -187,6 +266,9 @@ export class AnalyticsService {
       },
       qualityScore,
       byKind,
+      dailyByKind,
+      topFlaky,
+      caseStatus,
       distribution: {
         executedTotal,
         passed,
