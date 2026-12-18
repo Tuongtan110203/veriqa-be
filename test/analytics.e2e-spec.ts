@@ -115,7 +115,7 @@ describe('Analytics Overview (e2e)', () => {
     expect(byKind.manual.executed).toBe(0);
     expect(byKind.manual.passRate).toBeNull();
 
-    // Per-day split, flaky ranking and test case health
+    // Per-day split and flaky ranking
     const days = afterOverview.body.data.dailyByKind as Array<{
       manual: { runs: number };
       automated: { runs: number; passed: number };
@@ -124,11 +124,7 @@ describe('Analytics Overview (e2e)', () => {
     expect(days.reduce((n, d) => n + d.automated.passed, 0)).toBe(2);
     expect(days.reduce((n, d) => n + d.manual.runs, 0)).toBe(0);
     expect(afterOverview.body.data.topFlaky).toEqual([]);
-    const health = afterOverview.body.data.caseStatus;
-    expect(health.total).toBe(2);
-    expect(health.total).toBe(
-      health.passed + health.failed + health.flaky + health.blocked + health.retest + health.skipped + health.notRun,
-    );
+    expect(afterOverview.body.data).not.toHaveProperty('caseStatus');
 
     // Cross-workspace projectId -> 404
     const outsider = await signUp('Outsider', 'outsider@veriqa.test', 'Other');

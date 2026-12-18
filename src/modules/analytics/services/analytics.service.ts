@@ -79,7 +79,6 @@ export class AnalyticsService {
       rawKinds,
       rawKindDaily,
       rawFlaky,
-      rawCaseResults,
       liveRuns,
       recentRuns,
       rawTrends,
@@ -90,7 +89,6 @@ export class AnalyticsService {
       this.repo.runSummaryByKind(workspaceId, since, q.projectId, visibleToUserId),
       this.repo.dailyTrendsByKind(workspaceId, since, q.projectId, visibleToUserId),
       this.repo.topFlaky(workspaceId, since, q.projectId, visibleToUserId, 10),
-      this.repo.caseLastResults(workspaceId, q.projectId, visibleToUserId),
       this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
       this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
       this.repo.dailyTrends(workspaceId, since, q.projectId, visibleToUserId),
@@ -134,24 +132,6 @@ export class AnalyticsService {
       flaky: f.flaky,
       flakyRate: pct(f.flaky, f.executed) ?? 0,
     }));
-
-    const caseStatus = {
-      total: 0,
-      passed: 0,
-      failed: 0,
-      flaky: 0,
-      blocked: 0,
-      retest: 0,
-      skipped: 0,
-      notRun: 0,
-    };
-    for (const row of rawCaseResults) {
-      caseStatus.total += row.cases;
-      if (row.lastResult === 'not_run') caseStatus.notRun += row.cases;
-      else if (row.lastResult in caseStatus) {
-        caseStatus[row.lastResult as keyof typeof caseStatus] += row.cases;
-      }
-    }
 
     const executed =
       (runSum?.passed ?? 0) +
@@ -268,7 +248,6 @@ export class AnalyticsService {
       byKind,
       dailyByKind,
       topFlaky,
-      caseStatus,
       distribution: {
         executedTotal,
         passed,

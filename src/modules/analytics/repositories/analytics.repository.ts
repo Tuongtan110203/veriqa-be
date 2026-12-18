@@ -317,32 +317,6 @@ export class AnalyticsRepository {
       .limit(limit);
   }
 
-  /** How many test cases sit at each latest result (the "test case health" view). */
-  caseLastResults(
-    workspaceId: string,
-    projectId?: string,
-    visibleToUserId?: string,
-    db: Executor = this.db,
-  ) {
-    const filters = [
-      eq(projects.workspaceId, workspaceId),
-      isNull(projects.archivedAt),
-      isNull(testCases.deletedAt),
-    ];
-    if (projectId) filters.push(eq(testCases.projectId, projectId));
-    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
-
-    return db
-      .select({
-        lastResult: testCases.lastResult,
-        cases: sql<number>`count(*)::int`,
-      })
-      .from(testCases)
-      .innerJoin(projects, eq(projects.id, testCases.projectId))
-      .where(and(...filters))
-      .groupBy(testCases.lastResult);
-  }
-
   projectBreakdown(
     workspaceId: string,
     sinceIso: string,
