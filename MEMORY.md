@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-18 — **Settings "Your data" removed from the FE** (user's call: no export/delete-account screen). The API
+  routes `GET /me/export` and `DELETE /me` still exist; the Privacy text still says "email us" for both — revisit before launch.
+  Environment presets can be edited in the FE (`PATCH …/environments/:envId`, already in the API). Toasts moved to top-right.
 - 2026-12-11 — **No Testomat import** (user's call). Phase 5 is complete; next is phase 6 (Automation Scripts).
 
 - 2026-11-28 — **EN/VI interface + per-user time zone + table density** (user's call). FE `lib/i18n`: `t("English source")`
