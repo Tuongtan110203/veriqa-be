@@ -199,6 +199,14 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-18 — **Application code repo may differ from the tests repo** (user's call, "option a"). `project_ci_connections.source_*`
+  (`0022`, applied to the **test DB only**; dev and prod still lack 0018–0022). `repoAccess(projectId, 'source')` is what PR Impact
+  reads, comments on and sets statuses with; Automation, workflow runs and Self-Healing keep the tests repo (`'tests'`, default).
+  Source empty = same repo as before. "Run tests" on a PR: separate repos → workflow on the tests repo's **default branch**
+  (`onPullBranch: false`, so it tests what is already deployed, not the unmerged PR); same repo → the PR branch as before.
+  Per-PR preview URLs (option b) not built. `PUT …/ci-connection` takes `source` (omit = keep, `null` = clear).
+- 2026-12-18 — Analytics ranges now include 1D/3D/5D (FE: Analytics page and the Dashboard trend chart; the API already allowed 1–90).
+  `trends` and `dailyByKind` list **every** day of the window (empty days zero, `passRate` null) — filter `runs > 0` for sparklines.
 - 2026-12-18 — **Settings "Your data" removed from the FE** (user's call: no export/delete-account screen). The API
   routes `GET /me/export` and `DELETE /me` still exist; the Privacy text still says "email us" for both — revisit before launch.
   Environment presets can be edited in the FE (`PATCH …/environments/:envId`, already in the API). Toasts moved to top-right.
@@ -346,6 +354,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Gotchas
 
+- `npm run db:pull` orders tables by the DB it reads, so pulling from the test DB reorders all of `src/db/schema.ts` (a 2,000-line
+  diff). After a migration, splice in only the changed table's block (checked 2026-12-18); never pull from a DB that lacks
+  migrations the code already has — the dev DB lacks 0018–0022, so a pull from it would delete those columns.
+- Known failing e2e (they also fail with no change of 2026-12-18): 5 tests in `pr-impact` expect case codes like `PAY-1`, but
+  migration `0020` made numbers random (`PAY515530`) — verified. The flaky-score test in `failure-analysis` also fails (empty
+  flaky list), cause not found. Fix these before trusting those suites.
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

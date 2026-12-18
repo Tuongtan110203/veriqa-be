@@ -30,7 +30,12 @@ export class PrActionsService {
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
   ) {}
 
-  /** Runs the scripts of the affected tests on the pull request's branch (one CI run). */
+  /**
+   * Runs the scripts of the affected tests in CI (one run).
+   * Same repository for code and tests: on the pull request's branch, which carries the new code.
+   * Separate repositories: the pull request's branch does not exist in the tests repository, so the
+   * workflow runs on the tests repository's default branch, against whatever the workflow tests.
+   */
   async run(projectId: string, id: string, userId: string) {
     const pr = await this.prs.require(projectId, id);
     const analysis = await this.repo.latestAnalysis(id);
@@ -46,15 +51,21 @@ export class PrActionsService {
     const paths = [...new Set(scripts.map((s) => s.path))];
     if (!paths.length) throw PrErrors.noScripts();
     await this.prs.access(projectId);
+    const separate = await this.connections.hasSeparateSource(projectId);
     // Playwright reads each argument as a pattern for the file path: one argument can name several files
     const started = await this.prs.onGithub(() =>
-      this.connections.trigger(projectId, { branch: pr.branch }, userId, {
-        spec: paths.map(escapeRegex).join('|'),
-      }),
+      this.connections.trigger(
+        projectId,
+        separate ? {} : { branch: pr.branch },
+        userId,
+        { spec: paths.map(escapeRegex).join('|') },
+      ),
     );
     const covered = new Set(scripts.map((s) => s.caseId));
     return {
       triggered: true,
+      /** false: the tests ran on the tests repository's default branch, not on the pull request's code */
+      onPullBranch: !separate,
       scripts: paths.length,
       testsWithoutScript: tests.filter((t) => !covered.has(t.testCaseId))
         .length,

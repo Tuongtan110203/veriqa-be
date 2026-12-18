@@ -42,26 +42,36 @@ class FakeGithub extends GithubRepoClient {
   private ok() {
     if (this.fail) throw new GithubRepoError(this.fail, 401);
   }
-  listOpenPulls() {
+  /** Every repository a call went to, as owner/name */
+  seen: string[] = [];
+  private visit(r: RepoRef) {
+    this.seen.push(`${r.owner}/${r.repo}`);
+  }
+  listOpenPulls(r: RepoRef) {
     this.ok();
+    this.visit(r);
     return Promise.resolve(
       [...this.pulls.values()].filter((p) => p.state === 'open'),
     );
   }
-  getPull(_: RepoRef, number: number) {
+  getPull(r: RepoRef, number: number) {
     this.ok();
+    this.visit(r);
     return Promise.resolve(this.pulls.get(number)!);
   }
-  pullFiles(_: RepoRef, number: number) {
+  pullFiles(r: RepoRef, number: number) {
+    this.visit(r);
     return Promise.resolve(this.pulls.get(number)!.files);
   }
   statuses: (CommitStatus & { sha: string })[] = [];
-  setStatus(_: RepoRef, sha: string, status: CommitStatus) {
+  setStatus(r: RepoRef, sha: string, status: CommitStatus) {
     this.ok();
+    this.visit(r);
     this.statuses.push({ sha, ...status });
     return Promise.resolve();
   }
-  addComment(_: RepoRef, number: number, body: string) {
+  addComment(r: RepoRef, number: number, body: string) {
+    this.visit(r);
     const id = String(100 + this.comments.length);
     this.comments.push({ id, number, body });
     return Promise.resolve(id);
@@ -621,6 +631,43 @@ describe('Pull request impact (e2e)', () => {
       ref: 'feature/9',
       inputs: { spec: 'tests/auth/login\\.spec\\.ts' },
     });
+  });
+
+  it('reads the code repository, and runs the tests of the tests repository on its default branch', async () => {
+    const c = await setup();
+    // the application code lives in acme/shop-app; acme/web stays the tests repository
+    await t.db.execute(
+      sql`update project_ci_connections set source_repo_owner = 'acme', source_repo_name = 'shop-app' where project_id = ${c.projectId}`,
+    );
+    github.seen.length = 0;
+    await call(c, 'post', '/sync').expect(200);
+    const login = await pullId(c, 9);
+    await call(c, 'post', `/${login}/analyze`).expect(200);
+    await call(c, 'post', `/${login}/comment`).expect(200);
+    // listing, reading the diff and commenting all went to the code repository, never to the tests repository
+    expect(github.seen.length).toBeGreaterThan(0);
+    expect(new Set(github.seen)).toEqual(new Set(['acme/shop-app']));
+
+    await t.db.execute(sql`
+      with s as (insert into scripts (project_id, path, content) values (${c.projectId}, 'tests/auth/login.spec.ts', 'x') returning id)
+      insert into script_test_cases select s.id, ${c.ids.login} from s`);
+    const run = await call(c, 'post', `/${login}/run`).expect(200);
+    expect(run.body.data).toMatchObject({
+      triggered: true,
+      onPullBranch: false,
+    });
+    // feature/9 exists only in the code repository: the workflow runs on the tests repository's default branch
+    expect(dispatched[0]).toEqual({
+      ref: 'main',
+      inputs: { spec: 'tests/auth/login\\.spec\\.ts' },
+    });
+  });
+
+  it('reads the tests repository when no separate code repository is set', async () => {
+    const c = await setup();
+    github.seen.length = 0;
+    await call(c, 'post', '/sync').expect(200);
+    expect(new Set(github.seen)).toEqual(new Set(['acme/web']));
   });
 
   it('writes one comment on the pull request and edits it afterwards', async () => {

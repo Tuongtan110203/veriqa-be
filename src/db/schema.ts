@@ -710,6 +710,11 @@ export const projectCiConnections = pgTable("project_ci_connections", {
 	connectedBy: uuid("connected_by"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	sourceRepoOwner: text("source_repo_owner"),
+	sourceRepoName: text("source_repo_name"),
+	sourceDefaultBranch: text("source_default_branch").default('main').notNull(),
+	sourceTokenEncrypted: text("source_token_encrypted"),
+	sourceTokenLast4: text("source_token_last4"),
 }, (table) => [
 	foreignKey({
 			columns: [table.connectedBy],
@@ -722,6 +727,7 @@ export const projectCiConnections = pgTable("project_ci_connections", {
 			name: "project_ci_connections_project_id_fkey"
 		}).onDelete("cascade"),
 	unique("project_ci_connections_project_id_key").on(table.projectId),
+	check("project_ci_connections_source_pair", sql`(source_repo_owner IS NULL) = (source_repo_name IS NULL)`),
 ]);
 
 export const workspaceGithubConnections = pgTable("workspace_github_connections", {

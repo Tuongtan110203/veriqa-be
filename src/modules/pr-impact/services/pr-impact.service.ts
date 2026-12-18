@@ -35,7 +35,7 @@ export class PrImpactService {
   ) {}
 
   async access(projectId: string): Promise<Access> {
-    const access = await this.connections.repoAccess(projectId);
+    const access = await this.connections.repoAccess(projectId, 'source');
     if (!access) throw PrErrors.repoNotConnected();
     return access;
   }
@@ -81,7 +81,7 @@ export class PrImpactService {
   }
 
   async list(projectId: string, openOnly: boolean) {
-    const access = await this.connections.repoAccess(projectId);
+    const access = await this.connections.repoAccess(projectId, 'source');
     if (!access) return { connected: false as const, items: [] };
     const items = await this.repo.list(
       projectId,
