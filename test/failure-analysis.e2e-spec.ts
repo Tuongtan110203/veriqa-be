@@ -426,6 +426,34 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .expect(200);
     expect(convDetail.body.data.messages).toHaveLength(2);
 
+    // Delete: a member cannot delete someone else's conversation (404), the owner can
+    await ctx
+      .http()
+      .delete(`/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`)
+      .set('Cookie', mate.cookie)
+      .expect(404);
+    await ctx
+      .http()
+      .delete(`/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    const left = await ctx
+      .http()
+      .get(`/workspaces/${owner.workspaceId}/assistant/conversations`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(left.body.data).toHaveLength(0);
+    await ctx
+      .http()
+      .get(`/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`)
+      .set('Cookie', owner.cookie)
+      .expect(404);
+    // its messages are removed with it
+    const orphans = await ctx.db.execute(
+      sql`select count(*)::int as n from assistant_messages where conversation_id = ${convId}`,
+    );
+    expect(orphans.rows[0]).toEqual({ n: 0 });
+
     // Unauthenticated -> 401
     await ctx
       .http()

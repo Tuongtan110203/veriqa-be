@@ -48,6 +48,18 @@ export class AssistantService {
     return { conversation: conv, messages };
   }
 
+  /** The caller deletes one of their own conversations; a conversation of someone else is "not found". */
+  async deleteConversation(m: Membership, conversationId: string) {
+    const conv = await this.assistant.findConversation(
+      m.workspaceId,
+      m.userId,
+      conversationId,
+    );
+    if (!conv) throw FailureAnalysisErrors.conversationNotFound();
+    await this.assistant.deleteConversation(conv.id);
+    return { deleted: true };
+  }
+
   async feedback(
     m: Membership,
     messageId: string,

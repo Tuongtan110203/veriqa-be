@@ -87,6 +87,13 @@ export class AssistantRepository {
     return row;
   }
 
+  /** Its messages go with it (ON DELETE CASCADE). The caller must own the conversation already. */
+  async deleteConversation(conversationId: string, db: Executor = this.db) {
+    await db
+      .delete(assistantConversations)
+      .where(eq(assistantConversations.id, conversationId));
+  }
+
   async listMessages(conversationId: string, db: Executor = this.db) {
     return db
       .select({

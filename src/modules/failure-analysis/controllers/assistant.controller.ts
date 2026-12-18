@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -65,6 +66,21 @@ export class AssistantController {
     @Param('conversationId', conversationIdPipe) conversationId: string,
   ) {
     return this.assistant.getConversation(m, conversationId);
+  }
+
+  @Delete('conversations/:conversationId')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'conversationId', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Delete one of your own assistant conversations, with its messages (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
+  deleteConversation(
+    @CurrentMembership() m: Membership,
+    @Param('conversationId', conversationIdPipe) conversationId: string,
+  ) {
+    return this.assistant.deleteConversation(m, conversationId);
   }
 
   @Get('feedback')
