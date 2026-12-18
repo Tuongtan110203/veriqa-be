@@ -82,6 +82,42 @@ export class AnalyticsRepository {
     return row;
   }
 
+  /** Same window as runSummary, split by run kind (manual vs automated). */
+  runSummaryByKind(
+    workspaceId: string,
+    sinceIso: string,
+    projectId?: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
+    const filters = [
+      eq(projects.workspaceId, workspaceId),
+      isNull(projects.archivedAt),
+      gte(testRuns.createdAt, sinceIso),
+    ];
+    if (projectId) filters.push(eq(testRuns.projectId, projectId));
+    if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
+
+    return db
+      .select({
+        kind: testRuns.kind,
+        totalRuns: sql<number>`count(*)::int`,
+        passedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'passed')::int`,
+        failedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'failed')::int`,
+        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        retest: sql<number>`coalesce(sum(${testRuns.retest}), 0)::int`,
+        avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
+      })
+      .from(testRuns)
+      .innerJoin(projects, eq(projects.id, testRuns.projectId))
+      .where(and(...filters))
+      .groupBy(testRuns.kind);
+  }
+
   liveRuns(
     workspaceId: string,
     projectId?: string,

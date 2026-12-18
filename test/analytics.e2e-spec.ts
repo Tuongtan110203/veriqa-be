@@ -104,6 +104,17 @@ describe('Analytics Overview (e2e)', () => {
     expect(afterOverview.body.data.distribution.passed).toBe(2);
     expect(afterOverview.body.data.distribution.failed).toBe(1);
 
+    // The CI run is an automated run; manual runs are reported apart and stay empty here
+    const byKind = afterOverview.body.data.byKind;
+    expect(byKind.automated.totalRuns).toBe(1);
+    expect(byKind.automated.passed).toBe(2);
+    expect(byKind.automated.failed).toBe(1);
+    expect(byKind.automated.passRate).toBe(66.7);
+    expect(byKind.automated.flakyRate).toBe(0);
+    expect(byKind.manual.totalRuns).toBe(0);
+    expect(byKind.manual.executed).toBe(0);
+    expect(byKind.manual.passRate).toBeNull();
+
     // Cross-workspace projectId -> 404
     const outsider = await signUp('Outsider', 'outsider@veriqa.test', 'Other');
     const otherProj = await http

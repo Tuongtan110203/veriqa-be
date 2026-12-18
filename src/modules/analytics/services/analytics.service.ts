@@ -58,10 +58,11 @@ export class AnalyticsService {
     const days = q.days ?? 30;
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
 
-    const [cases, runSum, liveRuns, recentRuns, rawTrends, rawProjects] =
+    const [cases, runSum, rawKinds, liveRuns, recentRuns, rawTrends, rawProjects] =
       await Promise.all([
         this.repo.caseStats(workspaceId, q.projectId, visibleToUserId),
         this.repo.runSummary(workspaceId, since, q.projectId, visibleToUserId),
+        this.repo.runSummaryByKind(workspaceId, since, q.projectId, visibleToUserId),
         this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
         this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
         this.repo.dailyTrends(workspaceId, since, q.projectId, visibleToUserId),
@@ -78,6 +79,32 @@ export class AnalyticsService {
       (runSum?.failed ?? 0) +
       (runSum?.flaky ?? 0) +
       (runSum?.blocked ?? 0);
+
+    // Manual and automated runs are reported apart, so one kind's numbers never hide the other's.
+    const kindStats = (kind: 'manual' | 'automated') => {
+      const r = rawKinds.find((k) => k.kind === kind);
+      const kPassed = r?.passed ?? 0;
+      const kFailed = r?.failed ?? 0;
+      const kFlaky = r?.flaky ?? 0;
+      const kBlocked = r?.blocked ?? 0;
+      const kExecuted = kPassed + kFailed + kFlaky + kBlocked;
+      return {
+        totalRuns: r?.totalRuns ?? 0,
+        passedRuns: r?.passedRuns ?? 0,
+        failedRuns: r?.failedRuns ?? 0,
+        passed: kPassed,
+        failed: kFailed,
+        skipped: r?.skipped ?? 0,
+        flaky: kFlaky,
+        blocked: kBlocked,
+        retest: r?.retest ?? 0,
+        executed: kExecuted,
+        passRate: pct(kPassed, kExecuted),
+        flakyRate: pct(kFlaky, kExecuted),
+        avgDurationMs: r?.avgDurationMs ?? 0,
+      };
+    };
+    const byKind = { manual: kindStats('manual'), automated: kindStats('automated') };
 
     const trends = rawTrends.map((d) => {
       const dayExec = d.passed + d.failed + d.flaky;
@@ -159,6 +186,7 @@ export class AnalyticsService {
         avgDurationMs: runSum?.avgDurationMs ?? 0,
       },
       qualityScore,
+      byKind,
       distribution: {
         executedTotal,
         passed,
