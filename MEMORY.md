@@ -199,6 +199,18 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-19 — **PR Impact reads many repositories: project services + a declared dependency graph** (user's call, "bước 1 +
+  graph khai báo tay"). `0023_project_services.sql` (dev + test): `project_services` (name, repo, monorepo `path_prefix`,
+  own token or CI/workspace token) and `service_dependencies` (from depends on to; `calls|library|contract|event`). It moved the
+  0022 `source_*` columns into a first service and **dropped them** (`PUT …/ci-connection` no longer takes `source`; the CI
+  connection is the tests repo only). Routes `/projects/:id/services` (+ `/dependencies`, `/suggestions` from package.json;
+  admin writes). No service = the tests repo is read, as before. A file belongs to the service with the longest matching folder;
+  tests are linked by tag `service:<name>` (or a tag equal to the name). Graph walk ≤ 3 steps: changed/dependent services'
+  tests are **indirect** (not run, "related"), except depth-1 dependents over `contract|event` when the PR changes a contract
+  file (OpenAPI/proto/GraphQL…) → **direct**. `selectedTests`/smart duration now count direct tests only. Coverage file may
+  say `repo` or `repos: {slug|service: [...]}`; `case_source_files.repo` ('' = any). Webhook matches the PR by
+  `repository.full_name`. Sync goes on when one repo fails (`failed[]`). Not built: tracing (OpenTelemetry) to discover the
+  graph, grouping one feature's PRs across repos, editing a service in the FE (API has PATCH).
 - 2026-12-19 — **Documentation (/docs) rewritten**: 24 guides in FE `lib/docs/portal-articles.ts`, each text written once as [EN, VI]; real
   screenshots in FE `public/docs/*.jpg` with highlight boxes in `lib/docs/shots.ts`. Regenerate after UI changes: copy FE
   `scripts/docs-screenshots.mjs` into Veriqa-BE (it has playwright-core) and run with `FE_ROOT=<FE path>` against a seeded stack.
@@ -369,12 +381,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Gotchas
 
-- `npm run db:pull` orders tables by the DB it reads, so pulling from the test DB reorders all of `src/db/schema.ts` (a 2,000-line
-  diff). After a migration, splice in only the changed table's block (checked 2026-12-18); never pull from a DB that lacks
-  migrations the code already has — the dev DB lacks 0018–0022, so a pull from it would delete those columns.
-- Known failing e2e (they also fail with no change of 2026-12-18): 5 tests in `pr-impact` expect case codes like `PAY-1`, but
-  migration `0020` made numbers random (`PAY515530`) — verified. The flaky-score test in `failure-analysis` also fails (empty
-  flaky list), cause not found. Fix these before trusting those suites.
+- `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
+  diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
+  that lacks migrations the code already has. Dev and test both have 0000–0023 (2026-12-19).
+- Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
+  2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
+  `failure-analysis` also fails (empty flaky list), cause not found.
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

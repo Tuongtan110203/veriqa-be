@@ -23,10 +23,6 @@ export class CiConnectionsRepository {
       workflowId: t.workflowId,
       defaultBranch: t.defaultBranch,
       tokenLast4: t.tokenLast4,
-      sourceRepoOwner: t.sourceRepoOwner,
-      sourceRepoName: t.sourceRepoName,
-      sourceDefaultBranch: t.sourceDefaultBranch,
-      sourceTokenLast4: t.sourceTokenLast4,
       connectedBy: t.connectedBy,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
@@ -60,12 +56,6 @@ export class CiConnectionsRepository {
       defaultBranch: string;
       tokenEncrypted: string | null;
       tokenLast4: string | null;
-      /** The repository with the application code; null = the tests repository. */
-      sourceRepoOwner: string | null;
-      sourceRepoName: string | null;
-      sourceDefaultBranch: string;
-      sourceTokenEncrypted: string | null;
-      sourceTokenLast4: string | null;
       connectedBy: string;
     },
     db: Executor = this.db,
@@ -82,11 +72,6 @@ export class CiConnectionsRepository {
           defaultBranch: data.defaultBranch,
           tokenEncrypted: data.tokenEncrypted,
           tokenLast4: data.tokenLast4,
-          sourceRepoOwner: data.sourceRepoOwner,
-          sourceRepoName: data.sourceRepoName,
-          sourceDefaultBranch: data.sourceDefaultBranch,
-          sourceTokenEncrypted: data.sourceTokenEncrypted,
-          sourceTokenLast4: data.sourceTokenLast4,
           connectedBy: data.connectedBy,
         },
       });

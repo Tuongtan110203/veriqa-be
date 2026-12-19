@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, testRuns, testPlans, integrations, requirements, aiJobs, externalIssues, sessions, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectCiConnections, workspaceGithubConnections, acceptanceCriteria, auditLog, sharedSteps, testSteps, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, scripts, prProposedTests, assistantMessages, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
+import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, testRuns, testPlans, integrations, requirements, aiJobs, externalIssues, sessions, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, projectServices, serviceDependencies, projectCiConnections, workspaceGithubConnections, acceptanceCriteria, auditLog, sharedSteps, testSteps, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, scripts, prProposedTests, assistantMessages, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
 
 export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
 	testCase: one(testCases, {
@@ -84,6 +84,8 @@ export const usersRelations = relations(users, ({many}) => ({
 		relationName: "testCases_quarantinedBy_users_id"
 	}),
 	resultComments: many(resultComments),
+	projectServices: many(projectServices),
+	serviceDependencies: many(serviceDependencies),
 	projectCiConnections: many(projectCiConnections),
 	workspaceGithubConnections: many(workspaceGithubConnections),
 	auditLogs: many(auditLog),
@@ -186,6 +188,8 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 	}),
 	testCases: many(testCases),
 	suites: many(suites),
+	projectServices: many(projectServices),
+	serviceDependencies: many(serviceDependencies),
 	projectCiConnections: many(projectCiConnections),
 	tags: many(tags),
 	visualSchedules: many(visualSchedules),
@@ -476,6 +480,44 @@ export const resultCommentsRelations = relations(resultComments, ({one}) => ({
 	testResult: one(testResults, {
 		fields: [resultComments.resultId],
 		references: [testResults.id]
+	}),
+}));
+
+export const projectServicesRelations = relations(projectServices, ({one, many}) => ({
+	user: one(users, {
+		fields: [projectServices.createdBy],
+		references: [users.id]
+	}),
+	project: one(projects, {
+		fields: [projectServices.projectId],
+		references: [projects.id]
+	}),
+	serviceDependencies_fromServiceId: many(serviceDependencies, {
+		relationName: "serviceDependencies_fromServiceId_projectServices_id"
+	}),
+	serviceDependencies_toServiceId: many(serviceDependencies, {
+		relationName: "serviceDependencies_toServiceId_projectServices_id"
+	}),
+}));
+
+export const serviceDependenciesRelations = relations(serviceDependencies, ({one}) => ({
+	user: one(users, {
+		fields: [serviceDependencies.createdBy],
+		references: [users.id]
+	}),
+	projectService_fromServiceId: one(projectServices, {
+		fields: [serviceDependencies.fromServiceId],
+		references: [projectServices.id],
+		relationName: "serviceDependencies_fromServiceId_projectServices_id"
+	}),
+	project: one(projects, {
+		fields: [serviceDependencies.projectId],
+		references: [projects.id]
+	}),
+	projectService_toServiceId: one(projectServices, {
+		fields: [serviceDependencies.toServiceId],
+		references: [projectServices.id],
+		relationName: "serviceDependencies_toServiceId_projectServices_id"
 	}),
 }));
 

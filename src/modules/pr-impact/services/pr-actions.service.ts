@@ -32,9 +32,9 @@ export class PrActionsService {
 
   /**
    * Runs the scripts of the affected tests in CI (one run).
-   * Same repository for code and tests: on the pull request's branch, which carries the new code.
-   * Separate repositories: the pull request's branch does not exist in the tests repository, so the
-   * workflow runs on the tests repository's default branch, against whatever the workflow tests.
+   * Pull request of the tests repository: on its branch, which carries the new code.
+   * Pull request of another repository (a service's): its branch does not exist in the tests repository, so
+   * the workflow runs on the tests repository's default branch, against whatever the workflow tests.
    */
   async run(projectId: string, id: string, userId: string) {
     const pr = await this.prs.require(projectId, id);
@@ -50,8 +50,12 @@ export class PrActionsService {
     );
     const paths = [...new Set(scripts.map((s) => s.path))];
     if (!paths.length) throw PrErrors.noScripts();
-    await this.prs.access(projectId);
-    const separate = await this.connections.hasSeparateSource(projectId);
+    await this.prs.access(projectId, pr);
+    const testsRepo = await this.connections.repoAccess(projectId);
+    const separate =
+      !!testsRepo &&
+      `${testsRepo.owner}/${testsRepo.repo}`.toLowerCase() !==
+        pr.repo.toLowerCase();
     // Playwright reads each argument as a pattern for the file path: one argument can name several files
     const started = await this.prs.onGithub(() =>
       this.connections.trigger(
@@ -79,11 +83,12 @@ export class PrActionsService {
    * so it never reports failure.
    */
   async status(projectId: string, id: string) {
+    const pr = await this.prs.require(projectId, id);
     const detail = await this.prs.get(projectId, id);
     const analysis = await this.repo.latestAnalysis(id);
     if (!detail.analysis || !analysis) throw PrErrors.notAnalyzed();
     const a = detail.analysis;
-    const access = await this.prs.access(projectId);
+    const access = await this.prs.access(projectId, pr);
     const undecided = a.proposed.filter((p) => p.status === 'proposed').length;
     const state = undecided ? ('pending' as const) : ('success' as const);
     const description = [
@@ -111,7 +116,7 @@ export class PrActionsService {
     const analysis = await this.repo.latestAnalysis(id);
     if (!detail.analysis || !analysis) throw PrErrors.notAnalyzed();
     const a = detail.analysis;
-    const access = await this.prs.access(projectId);
+    const access = await this.prs.access(projectId, pr);
 
     const smart = minutes(a.smartDurationMs);
     const full = minutes(a.fullDurationMs);
@@ -146,7 +151,7 @@ export class PrActionsService {
         ),
       likely.length > 15 ? `- … and ${likely.length - 15} more` : '',
       a.tests.length > likely.length
-        ? `\n${a.tests.length - likely.length} more tests are in the same modules but the change does not mention them.`
+        ? `\n${a.tests.length - likely.length} more tests are related (same services, or services that depend on them) but the change does not mention them.`
         : '',
       a.proposed.filter((p) => p.status !== 'rejected').length
         ? `\n**${a.proposed.filter((p) => p.status !== 'rejected').length} new tests proposed for what no test covers**`

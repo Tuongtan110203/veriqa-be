@@ -251,7 +251,7 @@ export function areaOf(path: string): string {
   return base ?? 'root';
 }
 
-const level = (score: number) =>
+export const levelOf = (score: number): Analysis['level'] =>
   score >= 65 ? 'high' : score >= 35 ? 'medium' : 'low';
 
 /** How the reason of a measured match starts; the others are guesses from names. */
@@ -426,7 +426,7 @@ export function analyze(
     })),
     impacted: list,
     score,
-    level: level(score),
+    level: levelOf(score),
     factors: factors.length
       ? factors
       : [{ label: 'Small, low-risk change', weight: 0 }],
@@ -473,6 +473,6 @@ export function withCoverage(
       ? factors
       : [{ label: 'Small, low-risk change', weight: 0 }],
     score,
-    level: level(score),
+    level: levelOf(score),
   };
 }

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { coveredPaths, samePath } from '../coverage-file';
+import { coveredByRepo, samePath } from '../coverage-file';
 import { CaseCoverageRepository } from '../repositories/case-coverage.repository';
 
 const MAX_FILES_ASKED = 300;
@@ -10,16 +10,26 @@ export class CaseCoverageService {
   constructor(private readonly coverage: CaseCoverageRepository) {}
 
   async record(testCaseId: string, attachment: Buffer) {
-    const paths = coveredPaths(attachment);
-    if (paths.length) await this.coverage.save(testCaseId, paths);
+    const groups = coveredByRepo(attachment);
+    for (const g of groups)
+      await this.coverage.save(testCaseId, g.repo, g.paths);
+    if (groups.length) await this.coverage.forget(testCaseId);
   }
 
-  /** For each of the files: the test cases seen running it. Files nothing ran are left out. */
-  async casesRunning(projectId: string, files: string[]) {
+  /**
+   * For each of the files: the test cases seen running it. Files nothing ran are left out.
+   * `repos`: the names the coverage may give the files' repository (owner/name, its service names);
+   * coverage that names no repository counts for any.
+   */
+  async casesRunning(projectId: string, files: string[], repos: string[] = []) {
     const found = new Map<string, string[]>();
     const asked = files.slice(0, MAX_FILES_ASKED);
     if (!asked.length) return found;
-    const rows = await this.coverage.find(projectId, asked);
+    const rows = await this.coverage.find(
+      projectId,
+      asked,
+      repos.map((r) => r.toLowerCase()),
+    );
     for (const file of asked) {
       const ids = rows
         .filter((r) => samePath(r.path, file))

@@ -297,7 +297,7 @@ describe('GitHub CI Connection (e2e)', () => {
       .expect(204);
   });
 
-  it('keeps the code repository apart from the tests repository: set, keep, clear', async () => {
+  it('is the tests repository only: code repositories are project services now', async () => {
     const owner = await signUp('Owner', 'owner@veriqa.test');
     const proj = await http()
       .post(`/workspaces/${owner.workspaceId}/projects`)
@@ -311,60 +311,17 @@ describe('GitHub CI Connection (e2e)', () => {
         .set('Cookie', owner.cookie)
         .send({ repoOwner: 'acme', repoName: 'shop-tests', ...body });
 
-    // by default there is no separate code repository
     const first = await put({ githubToken: 'github_pat_tests_1111' }).expect(
       200,
     );
-    expect(first.body.data.connection).toMatchObject({
-      sourceRepoOwner: null,
-      sourceRepoName: null,
-      sourceTokenLast4: null,
-    });
-
-    // name the code repository, with its own token
-    const set = await put({
-      source: {
-        repoOwner: 'acme',
-        repoName: 'shop-app',
-        defaultBranch: 'develop',
-        token: 'github_pat_code_2222',
-      },
-    }).expect(200);
-    expect(set.body.data.connection).toMatchObject({
-      repoName: 'shop-tests',
-      sourceRepoOwner: 'acme',
-      sourceRepoName: 'shop-app',
-      sourceDefaultBranch: 'develop',
-      sourceTokenLast4: '2222',
-    });
-    expect(JSON.stringify(set.body)).not.toContain('github_pat_code');
-
-    // a later save that does not mention `source` leaves it alone
-    const kept = await put({ defaultBranch: 'main' }).expect(200);
-    expect(kept.body.data.connection).toMatchObject({
-      sourceRepoName: 'shop-app',
-      sourceTokenLast4: '2222',
-    });
-
-    // an incomplete or invalid source is refused
-    const bad = await put({ source: { repoOwner: 'acme' } }).expect(400);
-    expect((bad.body as ErrorBody).error.code).toBe('VALIDATION_FAILED');
-    await put({ source: { repoOwner: 'acme', repoName: 'bad name!' } }).expect(
-      400,
+    expect(Object.keys(first.body.data.connection as object)).not.toContain(
+      'sourceRepoOwner',
     );
-
-    // null puts it back to "same repository as the tests"
-    const cleared = await put({ source: null }).expect(200);
-    expect(cleared.body.data.connection).toMatchObject({
-      sourceRepoOwner: null,
-      sourceRepoName: null,
-      sourceTokenLast4: null,
-    });
-    const view = await http()
-      .get(`/projects/${projectId}/ci-connection`)
-      .set('Cookie', owner.cookie)
-      .expect(200);
-    expect(view.body.data.sourceRepoName).toBeNull();
+    // the old field is refused like any unknown one
+    const bad = await put({
+      source: { repoOwner: 'acme', repoName: 'shop-app' },
+    }).expect(400);
+    expect((bad.body as ErrorBody).error.code).toBe('VALIDATION_FAILED');
   });
 
   it('connects workspace GitHub account, lists repos/workflows/branches, and links project without per-project token', async () => {

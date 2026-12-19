@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, isNull, like, lt, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, lt, or, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -16,14 +16,23 @@ const KEPT_DAYS = 30;
 export class CaseCoverageRepository {
   constructor(@InjectDb() private readonly db: Database) {}
 
-  async save(testCaseId: string, paths: string[], db: Executor = this.db) {
+  /** `repo` is what the coverage file named ('' = not said). */
+  async save(
+    testCaseId: string,
+    repo: string,
+    paths: string[],
+    db: Executor = this.db,
+  ) {
     await db
       .insert(s)
-      .values(paths.map((path) => ({ testCaseId, path })))
+      .values(paths.map((path) => ({ testCaseId, repo, path })))
       .onConflictDoUpdate({
-        target: [s.testCaseId, s.path],
+        target: [s.testCaseId, s.repo, s.path],
         set: { seenAt: sql`now()` },
       });
+  }
+
+  async forget(testCaseId: string, db: Executor = this.db) {
     await db
       .delete(s)
       .where(
@@ -34,8 +43,16 @@ export class CaseCoverageRepository {
       );
   }
 
-  /** Rows of the project whose path is, or ends with, one of the given repository paths. */
-  find(projectId: string, paths: string[], db: Executor = this.db) {
+  /**
+   * Rows of the project whose path is, or ends with, one of the given repository paths, and whose repo is one
+   * of `repos` or was not said.
+   */
+  find(
+    projectId: string,
+    paths: string[],
+    repos: string[],
+    db: Executor = this.db,
+  ) {
     const escaped = (p: string) => p.replace(/[%_\\]/g, (c) => `\\${c}`);
     return db
       .select({ testCaseId: s.testCaseId, path: s.path })
@@ -45,6 +62,7 @@ export class CaseCoverageRepository {
         and(
           eq(testCases.projectId, projectId),
           isNull(testCases.deletedAt),
+          inArray(s.repo, ['', ...repos]),
           or(
             ...paths.flatMap((p) => [
               eq(s.path, p),

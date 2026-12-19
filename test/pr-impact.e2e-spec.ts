@@ -36,6 +36,13 @@ const file = (
 /** A GitHub with a few pull requests; it remembers the comments written on them. */
 class FakeGithub extends GithubRepoClient {
   pulls = new Map<number, FakePull>();
+  /** pull requests of other repositories (owner/name); a repository not listed here has `pulls` */
+  byRepo = new Map<string, Map<number, FakePull>>();
+  /** files readFile serves, by "owner/name:path" */
+  texts = new Map<string, string>();
+  private of(r: RepoRef) {
+    return this.byRepo.get(`${r.owner}/${r.repo}`) ?? this.pulls;
+  }
   comments: { id: string; number: number; body: string }[] = [];
   fail: string | null = null;
 
@@ -51,17 +58,17 @@ class FakeGithub extends GithubRepoClient {
     this.ok();
     this.visit(r);
     return Promise.resolve(
-      [...this.pulls.values()].filter((p) => p.state === 'open'),
+      [...this.of(r).values()].filter((p) => p.state === 'open'),
     );
   }
   getPull(r: RepoRef, number: number) {
     this.ok();
     this.visit(r);
-    return Promise.resolve(this.pulls.get(number)!);
+    return Promise.resolve(this.of(r).get(number)!);
   }
   pullFiles(r: RepoRef, number: number) {
     this.visit(r);
-    return Promise.resolve(this.pulls.get(number)!.files);
+    return Promise.resolve(this.of(r).get(number)!.files);
   }
   statuses: (CommitStatus & { sha: string })[] = [];
   setStatus(r: RepoRef, sha: string, status: CommitStatus) {
@@ -82,8 +89,17 @@ class FakeGithub extends GithubRepoClient {
   }
   // not used here
   listFiles = () => Promise.resolve([]);
-  readFile = () => Promise.resolve(null);
-  branchSha = () => Promise.resolve('x');
+  readFile(r: RepoRef, path: string) {
+    this.ok();
+    return Promise.resolve(
+      this.texts.get(`${r.owner}/${r.repo}:${path}`) ?? null,
+    );
+  }
+  branchSha(r: RepoRef) {
+    this.ok();
+    this.visit(r);
+    return Promise.resolve('x');
+  }
   createBranch = () => Promise.resolve();
   commitFile = () => Promise.resolve('x');
   openPull = () => Promise.reject(new Error('not used'));
@@ -136,6 +152,8 @@ describe('Pull request impact (e2e)', () => {
     dispatched.length = 0;
     github.comments.length = 0;
     github.fail = null;
+    github.byRepo.clear();
+    github.texts.clear();
     github.pulls = new Map([
       [
         7,
@@ -181,6 +199,8 @@ describe('Pull request impact (e2e)', () => {
       .expect(201);
     const projectId = project.body.data.id as string;
     const ids: Record<string, string> = {};
+    // case codes are random since 0020: read them back
+    const codes: Record<string, string> = {};
     const add = async (key: string, body: object) => {
       const res = await t
         .http()
@@ -189,6 +209,7 @@ describe('Pull request impact (e2e)', () => {
         .send({ steps: [{ action: 'Go', expected: 'Ok' }], ...body })
         .expect(201);
       ids[key] = res.body.data.id as string;
+      codes[key] = res.body.data.code as string;
     };
     await add('qr', {
       title: 'Pay merchant with QR payment code',
@@ -213,6 +234,7 @@ describe('Pull request impact (e2e)', () => {
       owner,
       projectId,
       ids,
+      codes,
       url: `/projects/${projectId}/pull-requests`,
     };
   }
@@ -287,7 +309,8 @@ describe('Pull request impact (e2e)', () => {
     const synced = await call(c, 'post', '/sync').expect(200);
     expect(synced.body.data).toMatchObject({
       connected: true,
-      repo: 'acme/web',
+      repos: ['acme/web'],
+      failed: [],
     });
     expect(
       items(synced)
@@ -321,7 +344,9 @@ describe('Pull request impact (e2e)', () => {
     const { d } = await analyzed(c, 7);
     const a = d.analysis!;
     // only the test the change talks about; the module's other tests are left out
-    expect(a.tests.map((x) => `${x.code}:${x.kind}`)).toEqual(['PAY-1:direct']);
+    expect(a.tests.map((x) => `${x.code}:${x.kind}`)).toEqual([
+      `${c.codes.qr}:direct`,
+    ]);
     expect(a.tests[0].reason).toContain(
       'qr-payment.service.ts mentions "payment"',
     );
@@ -352,7 +377,7 @@ describe('Pull request impact (e2e)', () => {
 
     // a script that changed brings its tests; the sensitive and config changes show in the score
     const login = (await analyzed(c, 9)).d.analysis!;
-    expect(login.tests.map((x) => x.code)).toContain('PAY-2');
+    expect(login.tests.map((x) => x.code)).toContain(c.codes.login);
     expect(login.files.map((f) => `${f.path}:${f.kind}`).sort()).toEqual([
       'package.json:config',
       'src/auth/session.service.ts:source',
@@ -447,7 +472,7 @@ describe('Pull request impact (e2e)', () => {
         covered: [
           {
             changeId: 'C1',
-            code: 'PAY-1',
+            code: c.codes.qr,
             reason: 'it pays by QR and checks the total',
           },
           {
@@ -473,9 +498,9 @@ describe('Pull request impact (e2e)', () => {
     expect(a.aiStatus).toBe('done');
     expect(a.summary).toBe('QR payments now add a service fee.');
     expect(a.changes).toHaveLength(1);
-    expect(a.changes[0].covered.map((x) => x.code)).toEqual(['PAY-1']);
+    expect(a.changes[0].covered.map((x) => x.code)).toEqual([c.codes.qr]);
     // the tests to run are the ones the AI named, with its reason
-    expect(a.tests.map((x) => x.code)).toEqual(['PAY-1']);
+    expect(a.tests.map((x) => x.code)).toEqual([c.codes.qr]);
     expect(a.tests[0].reason).toMatch(/^AI: A 1\.1% service fee/);
     expect(a.selectedTests).toBe(1);
     expect(a.files.every((f) => f.covered)).toBe(true);
@@ -494,7 +519,7 @@ describe('Pull request impact (e2e)', () => {
     const prompt = t.llm.calls.at(-1)!.user;
     expect(prompt).toContain('chargeQrPayment');
     expect(prompt).toContain(
-      'PAY-1 | Pay merchant with QR payment code | payments',
+      `${c.codes.qr} | Pay merchant with QR payment code | payments`,
     );
 
     // accept one: a real draft test case tagged "new"
@@ -620,7 +645,7 @@ describe('Pull request impact (e2e)', () => {
         data: { analysis: { tests: { code: string; hasScript: boolean }[] } };
       }
     ).data.analysis.tests;
-    expect(tests.find((x) => x.code === 'PAY-2')?.hasScript).toBe(true);
+    expect(tests.find((x) => x.code === c.codes.login)?.hasScript).toBe(true);
     const run = await call(c, 'post', `/${login}/run`).expect(200);
     expect(run.body.data).toMatchObject({
       triggered: true,
@@ -636,9 +661,12 @@ describe('Pull request impact (e2e)', () => {
   it('reads the code repository, and runs the tests of the tests repository on its default branch', async () => {
     const c = await setup();
     // the application code lives in acme/shop-app; acme/web stays the tests repository
-    await t.db.execute(
-      sql`update project_ci_connections set source_repo_owner = 'acme', source_repo_name = 'shop-app' where project_id = ${c.projectId}`,
-    );
+    await t
+      .http()
+      .post(`/projects/${c.projectId}/services`)
+      .set('Cookie', c.owner.cookie)
+      .send({ name: 'shop', repoOwner: 'acme', repoName: 'shop-app' })
+      .expect(201);
     github.seen.length = 0;
     await call(c, 'post', '/sync').expect(200);
     const login = await pullId(c, 9);
@@ -670,6 +698,484 @@ describe('Pull request impact (e2e)', () => {
     expect(new Set(github.seen)).toEqual(new Set(['acme/web']));
   });
 
+  describe('several services (microservices, monorepo folders) and their graph', () => {
+    type Service = { id: string; name: string; pathPrefix: string };
+    const svcUrl = (c: Ctx) => `/projects/${c.projectId}/services`;
+    const svc = (c: Ctx, body: object, cookie = c.owner.cookie) =>
+      t.http().post(svcUrl(c)).set('Cookie', cookie).send(body);
+    const dep = (c: Ctx, body: object, cookie = c.owner.cookie) =>
+      t
+        .http()
+        .post(`${svcUrl(c)}/dependencies`)
+        .set('Cookie', cookie)
+        .send(body);
+    const caseOf = async (c: Ctx, title: string, tags: string[]) => {
+      const res = await t
+        .http()
+        .post(`/projects/${c.projectId}/test-cases`)
+        .set('Cookie', c.owner.cookie)
+        .send({ title, tags, steps: [{ action: 'Go', expected: 'Ok' }] })
+        .expect(201);
+      return res.body.data as { id: string; code: string };
+    };
+
+    /** payment ← order (contract) ← checkout (calls); checkout and catalog share acme/platform */
+    async function shop() {
+      const c = await setup();
+      const add = async (body: object) =>
+        (await svc(c, body).expect(201)).body.data as Service;
+      const payment = await add({
+        name: 'payment',
+        repoOwner: 'acme',
+        repoName: 'payment-svc',
+        token: 'github_pat_payment_9999',
+      });
+      const order = await add({
+        name: 'order',
+        repoOwner: 'acme',
+        repoName: 'order-svc',
+      });
+      const checkout = await add({
+        name: 'checkout',
+        repoOwner: 'acme',
+        repoName: 'platform',
+        pathPrefix: '/services/checkout',
+      });
+      const catalog = await add({
+        name: 'catalog',
+        repoOwner: 'acme',
+        repoName: 'platform',
+        pathPrefix: 'services/catalog/',
+      });
+      await dep(c, {
+        fromServiceId: order.id,
+        toServiceId: payment.id,
+        kind: 'contract',
+      }).expect(201);
+      await dep(c, {
+        fromServiceId: checkout.id,
+        toServiceId: order.id,
+      }).expect(201);
+      const cases = {
+        charge: await caseOf(c, 'Refund a captured card', ['@service:payment']),
+        order: await caseOf(c, 'Place an order and see it confirmed', [
+          'service:order',
+        ]),
+        checkout: await caseOf(c, 'Checkout a basket of two items', [
+          'checkout',
+        ]),
+        catalog: await caseOf(c, 'Browse the catalog', ['service:catalog']),
+      };
+      // the same number in two repositories is two pull requests
+      github.byRepo.set(
+        'acme/payment-svc',
+        new Map([
+          [
+            1,
+            pull(1, 'Rename amount field', [
+              file(
+                'api/openapi.yaml',
+                4,
+                4,
+                '+      total_minor:\n-      amt:',
+              ),
+              file('src/capture.ts', 3, 1, '+const v = 1;'),
+            ]),
+          ],
+        ]),
+      );
+      github.byRepo.set('acme/order-svc', new Map());
+      github.byRepo.set(
+        'acme/platform',
+        new Map([
+          [
+            1,
+            pull(1, 'Cart tweaks', [
+              file('services/checkout/src/cart.ts', 2, 1, '+const v = 2;'),
+            ]),
+          ],
+        ]),
+      );
+      return { c, payment, order, checkout, catalog, cases };
+    }
+
+    const byRepo = async (c: Ctx, repo: string, number: number) =>
+      (
+        (await call(c, 'get', '').expect(200)).body.data.items as (Item & {
+          repo: string;
+        })[]
+      ).find((p) => p.repo === repo && p.number === number)!.id;
+
+    it('reads every repository once, and keeps same-numbered pull requests apart', async () => {
+      const { c } = await shop();
+      github.seen.length = 0;
+      const synced = await call(c, 'post', '/sync').expect(200);
+      const data = synced.body.data as {
+        repos: string[];
+        failed: unknown[];
+        items: { repo: string; number: number }[];
+      };
+      // the tests repository is not read once services are listed; acme/platform once for two services
+      expect(data.repos.sort()).toEqual([
+        'acme/order-svc',
+        'acme/payment-svc',
+        'acme/platform',
+      ]);
+      expect(github.seen.filter((x) => x === 'acme/platform')).toHaveLength(1);
+      expect(github.seen).not.toContain('acme/web');
+      expect(data.items.map((p) => `${p.repo}#${p.number}`).sort()).toEqual([
+        'acme/payment-svc#1',
+        'acme/platform#1',
+      ]);
+      expect(data.failed).toEqual([]);
+
+      // one repository refusing does not stop the others
+      github.byRepo.delete('acme/order-svc');
+      const original = github.listOpenPulls.bind(github);
+      github.listOpenPulls = (r: RepoRef) =>
+        r.repo === 'order-svc'
+          ? Promise.reject(new GithubRepoError('Not Found', 404))
+          : original(r);
+      try {
+        const partly = await call(c, 'post', '/sync').expect(200);
+        expect(partly.body.data.failed).toEqual([
+          { repo: 'acme/order-svc', message: 'Not Found' },
+        ]);
+      } finally {
+        github.listOpenPulls = original;
+      }
+    });
+
+    it('follows the graph: a changed contract picks the tests of the services that use it', async () => {
+      const { c, cases } = await shop();
+      await call(c, 'post', '/sync').expect(200);
+      const id = await byRepo(c, 'acme/payment-svc', 1);
+      const res = await call(c, 'post', `/${id}/analyze`).expect(200);
+      const a = (
+        res.body.data as {
+          repo: string;
+          analysis: Detail['analysis'] & {
+            services: {
+              name: string;
+              role: string;
+              depth: number;
+              via: string[];
+              kind: string | null;
+              files: number;
+            }[];
+          };
+        }
+      ).analysis;
+      expect(res.body.data.repo).toBe('acme/payment-svc');
+      expect(
+        a.services.map((s) => [
+          s.name,
+          s.role,
+          s.depth,
+          s.via.join('>'),
+          s.kind,
+        ]),
+      ).toEqual([
+        ['payment', 'changed', 0, 'payment', null],
+        ['order', 'dependent', 1, 'order>payment', 'contract'],
+        ['checkout', 'dependent', 2, 'checkout>order>payment', 'calls'],
+      ]);
+      const test = (code: string) => a.tests.find((x) => x.code === code);
+      // order reads payment's API: the contract changed, so its tests are likely affected
+      expect(test(cases.order.code)).toMatchObject({ kind: 'direct' });
+      expect(test(cases.order.code)!.reason).toContain('openapi.yaml');
+      // checkout only reaches payment through order, payment's own test only shares the service
+      expect(test(cases.checkout.code)).toMatchObject({ kind: 'indirect' });
+      expect(test(cases.checkout.code)!.reason).toContain(
+        'checkout → order → payment',
+      );
+      expect(test(cases.charge.code)).toMatchObject({ kind: 'indirect' });
+      // catalog lives next to checkout but nothing links it to payment
+      expect(test(cases.catalog.code)).toBeUndefined();
+      expect(a.factors.map((f) => f.label).join('\n')).toMatch(
+        /payment is used by 2 other services[\s\S]*Contract changed \(openapi\.yaml\)/,
+      );
+      expect(a.selectedTests).toBe(
+        a.tests.filter((x) => x.kind === 'direct').length,
+      );
+
+      // the monorepo folder decides the service
+      const cart = await byRepo(c, 'acme/platform', 1);
+      const other = await call(c, 'post', `/${cart}/analyze`).expect(200);
+      expect(
+        (
+          other.body.data as { analysis: { services: { name: string }[] } }
+        ).analysis.services.map((s) => s.name),
+      ).toEqual(['checkout']);
+      const list = await call(c, 'get', '').expect(200);
+      expect(
+        (
+          list.body.data.items as {
+            repo: string;
+            analysis: { services: string[] } | null;
+          }[]
+        ).find((p) => p.repo === 'acme/platform')!.analysis!.services,
+      ).toEqual(['checkout']);
+    });
+
+    it('matches coverage to the repository it was measured in', async () => {
+      const { c } = await shop();
+      await call(c, 'post', '/sync').expect(200);
+      // same path in two services: only the payment one counts for a payment pull request
+      await t.db
+        .execute(sql`insert into case_source_files (test_case_id, repo, path) values
+        (${c.ids.profile}, 'payment', 'src/capture.ts'),
+        (${c.ids.login}, 'acme/order-svc', 'src/capture.ts'),
+        (${c.ids.wallet}, '', 'src/capture.ts')`);
+      const id = await byRepo(c, 'acme/payment-svc', 1);
+      const res = await call(c, 'post', `/${id}/analyze`).expect(200);
+      const tests = (res.body.data as Detail).analysis!.tests;
+      const reasons = new Map(tests.map((x) => [x.code, x.reason]));
+      const code = async (caseId: string) =>
+        (
+          await t
+            .http()
+            .get(`/projects/${c.projectId}/test-cases/${caseId}`)
+            .set('Cookie', c.owner.cookie)
+            .expect(200)
+        ).body.data.code as string;
+      expect(reasons.get(await code(c.ids.profile))).toMatch(
+        /^coverage: it runs/,
+      );
+      // coverage that does not name its repository still counts, as before
+      expect(reasons.get(await code(c.ids.wallet))).toMatch(
+        /^coverage: it runs/,
+      );
+      expect(reasons.has(await code(c.ids.login))).toBe(false);
+    });
+
+    it('checks what is declared, and who may declare it', async () => {
+      const { c, payment, order, checkout } = await shop();
+      const err = (res: { body: unknown }) =>
+        (res.body as ErrorBody).error.code;
+      // the graph as the screen reads it; tokens never leave the server
+      const g = await t
+        .http()
+        .get(svcUrl(c))
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      expect(g.body.data.testsRepo).toBe('acme/web');
+      expect(
+        (g.body.data.services as Service[]).map(
+          (s) => `${s.name}:${s.pathPrefix}`,
+        ),
+      ).toEqual([
+        'catalog:services/catalog/',
+        'checkout:services/checkout/',
+        'order:',
+        'payment:',
+      ]);
+      expect(g.body.data.dependencies).toHaveLength(2);
+      expect(JSON.stringify(g.body)).not.toContain('github_pat_payment');
+      expect(JSON.stringify(g.body)).toContain('9999');
+
+      expect(
+        err(
+          await svc(c, {
+            name: 'Bad Name',
+            repoOwner: 'a',
+            repoName: 'b',
+          }).expect(400),
+        ),
+      ).toBe('VALIDATION_FAILED');
+      expect(
+        err(
+          await svc(c, {
+            name: 'order',
+            repoOwner: 'acme',
+            repoName: 'x',
+          }).expect(409),
+        ),
+      ).toBe('SERVICE_NAME_TAKEN');
+      expect(
+        err(
+          await svc(c, {
+            name: 'cart2',
+            repoOwner: 'ACME',
+            repoName: 'Platform',
+            pathPrefix: 'services/checkout',
+          }).expect(409),
+        ),
+      ).toBe('SERVICE_PLACE_TAKEN');
+      expect(
+        err(
+          await dep(c, {
+            fromServiceId: order.id,
+            toServiceId: order.id,
+          }).expect(400),
+        ),
+      ).toBe('DEPENDENCY_SELF');
+      expect(
+        err(
+          await dep(c, {
+            fromServiceId: order.id,
+            toServiceId: payment.id,
+            kind: 'contract',
+          }).expect(409),
+        ),
+      ).toBe('DEPENDENCY_EXISTS');
+      // another kind of link between the same two is a second edge
+      await dep(c, {
+        fromServiceId: order.id,
+        toServiceId: payment.id,
+        kind: 'event',
+      }).expect(201);
+      expect(
+        err(
+          await dep(c, {
+            fromServiceId: order.id,
+            toServiceId: '00000000-0000-4000-8000-000000000000',
+          }).expect(404),
+        ),
+      ).toBe('SERVICE_NOT_FOUND');
+      expect(
+        err(
+          await dep(c, {
+            fromServiceId: order.id,
+            toServiceId: payment.id,
+            kind: 'rpc',
+          }).expect(400),
+        ),
+      ).toBe('VALIDATION_FAILED');
+
+      // GitHub must let the token read the repository
+      github.fail = 'Bad credentials';
+      expect(
+        err(
+          await svc(c, {
+            name: 'late',
+            repoOwner: 'acme',
+            repoName: 'late',
+          }).expect(502),
+        ),
+      ).toBe('PR_GITHUB_FAILED');
+      github.fail = null;
+
+      // rename and move; a service of another project is not reachable
+      const renamed = await t
+        .http()
+        .patch(`${svcUrl(c)}/${checkout.id}`)
+        .set('Cookie', c.owner.cookie)
+        .send({ name: 'cart', description: 'Basket and checkout' })
+        .expect(200);
+      expect(renamed.body.data).toMatchObject({
+        name: 'cart',
+        pathPrefix: 'services/checkout/',
+      });
+      const other = await setup(true, 'other@veriqa.test');
+      await t
+        .http()
+        .patch(`/projects/${other.projectId}/services/${checkout.id}`)
+        .set('Cookie', other.owner.cookie)
+        .send({ name: 'x' })
+        .expect(404);
+      await t
+        .http()
+        .delete(`/projects/${other.projectId}/services/${checkout.id}`)
+        .set('Cookie', other.owner.cookie)
+        .expect(404);
+      await t
+        .http()
+        .get(svcUrl(c))
+        .set('Cookie', other.owner.cookie)
+        .expect(404);
+
+      // removing a service removes its edges
+      await t
+        .http()
+        .delete(`${svcUrl(c)}/${order.id}`)
+        .set('Cookie', c.owner.cookie)
+        .expect(204);
+      const after = await t
+        .http()
+        .get(svcUrl(c))
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      expect(after.body.data.dependencies).toEqual([]);
+      await t
+        .http()
+        .delete(`${svcUrl(c)}/${order.id}`)
+        .set('Cookie', c.owner.cookie)
+        .expect(404);
+
+      // viewers read, only admins change
+      await t
+        .http()
+        .post(`/workspaces/${c.owner.workspaceId}/invitations`)
+        .set('Cookie', c.owner.cookie)
+        .send({ email: 'member@veriqa.test', role: 'member' })
+        .expect(201);
+      const joined = await t
+        .http()
+        .post('/auth/register')
+        .send({
+          name: 'Member',
+          email: 'member@veriqa.test',
+          password: TEST_PASSWORD,
+          invitationToken: t.mailer.lastLinkToken('member@veriqa.test'),
+        })
+        .expect(201);
+      const member = sessionCookie(joined);
+      await t.http().get(svcUrl(c)).set('Cookie', member).expect(200);
+      await svc(c, { name: 'm', repoOwner: 'a', repoName: 'b' }, member).expect(
+        403,
+      );
+      await dep(
+        c,
+        { fromServiceId: checkout.id, toServiceId: payment.id },
+        member,
+      ).expect(403);
+      await t
+        .http()
+        .get(`${svcUrl(c)}/suggestions`)
+        .set('Cookie', member)
+        .expect(403);
+    });
+
+    it('suggests dependencies the package.json files show', async () => {
+      const { c, payment, checkout } = await shop();
+      github.texts.set(
+        'acme/payment-svc:package.json',
+        JSON.stringify({ name: '@acme/payment-client' }),
+      );
+      github.texts.set(
+        'acme/order-svc:package.json',
+        JSON.stringify({
+          name: '@acme/order',
+          dependencies: { '@acme/payment-client': '1' },
+        }),
+      );
+      github.texts.set(
+        'acme/platform:services/checkout/package.json',
+        JSON.stringify({ devDependencies: { '@acme/payment-client': '1' } }),
+      );
+      github.texts.set(
+        'acme/platform:services/catalog/package.json',
+        '{ not json',
+      );
+      const res = await t
+        .http()
+        .get(`/projects/${c.projectId}/services/suggestions`)
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      // order → payment is declared already
+      expect(res.body.data.items).toEqual([
+        {
+          fromServiceId: checkout.id,
+          toServiceId: payment.id,
+          kind: 'library',
+          reason: "checkout's package.json uses @acme/payment-client (payment)",
+        },
+      ]);
+      expect(res.body.data.unreadable).toEqual([]);
+    });
+  });
+
   it('writes one comment on the pull request and edits it afterwards', async () => {
     const c = await setup();
     await call(c, 'post', '/sync');
@@ -686,9 +1192,9 @@ describe('Pull request impact (e2e)', () => {
     expect(github.comments[0]).toMatchObject({ number: 7 });
     const body = github.comments[0].body;
     expect(body).toContain('Veriqa impact analysis');
-    expect(body).toContain('`PAY-1`');
+    expect(body).toContain(`\`${c.codes.qr}\``);
     expect(body).toMatch(/Run 1 of 5 tests/);
-    expect(body).not.toContain('PAY-5');
+    expect(body).not.toContain(c.codes.statement);
     expect(body).not.toContain('same modules');
     // no mention can reach a real GitHub user
     expect(body).not.toMatch(/@[a-z]/i);
@@ -746,11 +1252,15 @@ describe('Pull request impact (e2e)', () => {
       .send({ name: 'nightly', environment: 'staging' })
       .expect(201);
     const runId = (run.body as { data: { id: string } }).data.id;
-    // PAY-3 is "Update profile name": nothing in a payment change mentions it
+    // the profile test is "Update profile name": nothing in a payment change mentions it
     const sent = await ci(`/${runId}/results`)
       .send({
         results: [
-          { title: 'update profile', caseCode: 'PAY-3', status: 'passed' },
+          {
+            title: 'update profile',
+            caseCode: c.codes.profile,
+            status: 'passed',
+          },
         ],
       })
       .expect(201);
@@ -768,7 +1278,7 @@ describe('Pull request impact (e2e)', () => {
 
     await call(c, 'post', '/sync');
     const a = (await analyzed(c, 7)).d.analysis!;
-    const hit = a.tests.find((x) => x.code === 'PAY-3')!;
+    const hit = a.tests.find((x) => x.code === c.codes.profile)!;
     expect(hit).toMatchObject({
       kind: 'direct',
       reason: 'coverage: it runs fee.ts',
@@ -986,6 +1496,7 @@ describe('Pull request impact (e2e)', () => {
     const body = JSON.stringify({
       action: 'opened',
       pull_request: { number: 7 },
+      repository: { full_name: 'acme/web' },
       sender: { login: 'dev' },
     });
     const send = (sig: string, event = 'pull_request', text = body) =>

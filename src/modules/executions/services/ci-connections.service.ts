@@ -63,46 +63,6 @@ export class CiConnectionsService {
       rawToken,
     );
 
-    // The repository with the application code, which PR Impact reads. Omitted = keep, null = same as the tests repo.
-    let source = {
-      owner: existing?.sourceRepoOwner ?? null,
-      name: existing?.sourceRepoName ?? null,
-      defaultBranch: existing?.sourceDefaultBranch ?? 'main',
-      tokenEncrypted: existing?.sourceTokenEncrypted ?? null,
-      tokenLast4: existing?.sourceTokenLast4 ?? null,
-    };
-    if (dto.source === null) {
-      source = {
-        owner: null,
-        name: null,
-        defaultBranch: 'main',
-        tokenEncrypted: null,
-        tokenLast4: null,
-      };
-    } else if (dto.source) {
-      const ownToken = dto.source.token?.trim() || undefined;
-      const readWith =
-        ownToken ??
-        (source.tokenEncrypted
-          ? this.tokens.decrypt(source.tokenEncrypted)
-          : rawToken);
-      // the token must be able to read the code repository, or PR Impact could not list its pull requests
-      await this.github.listBranches(
-        dto.source.repoOwner,
-        dto.source.repoName,
-        readWith,
-      );
-      source = {
-        owner: dto.source.repoOwner,
-        name: dto.source.repoName,
-        defaultBranch: dto.source.defaultBranch ?? source.defaultBranch,
-        tokenEncrypted: ownToken
-          ? this.tokens.encrypt(ownToken)
-          : source.tokenEncrypted,
-        tokenLast4: ownToken ? ownToken.slice(-4) : source.tokenLast4,
-      };
-    }
-
     const conn = await this.repo.upsert({
       projectId,
       repoOwner: dto.repoOwner,
@@ -111,11 +71,6 @@ export class CiConnectionsService {
       defaultBranch: dto.defaultBranch ?? existing?.defaultBranch ?? 'main',
       tokenEncrypted,
       tokenLast4,
-      sourceRepoOwner: source.owner,
-      sourceRepoName: source.name,
-      sourceDefaultBranch: source.defaultBranch,
-      sourceTokenEncrypted: source.tokenEncrypted,
-      sourceTokenLast4: source.tokenLast4,
       connectedBy: m.userId,
     });
 
@@ -257,24 +212,12 @@ jobs:
   }
 
   /**
-   * A connected repository with a usable token, or null.
-   * `tests` (default) is the QA repository: scripts, workflow runs, self-healing.
-   * `source` is the repository with the application code, which PR Impact reads;
-   * it is the tests repository unless the project names another one.
+   * The tests repository (scripts, workflow runs, self-healing) with a usable token, or null when the
+   * project has no CI connection. The application code may live elsewhere: see the project services.
    */
-  async repoAccess(projectId: string, which: 'tests' | 'source' = 'tests') {
+  async repoAccess(projectId: string) {
     if (!(await this.repo.findSecret(projectId))) return null;
     const { row, token } = await this.requireSecretAndToken(projectId);
-    if (which === 'source' && row.sourceRepoOwner && row.sourceRepoName) {
-      return {
-        owner: row.sourceRepoOwner,
-        repo: row.sourceRepoName,
-        defaultBranch: row.sourceDefaultBranch,
-        token: row.sourceTokenEncrypted
-          ? this.tokens.decrypt(row.sourceTokenEncrypted)
-          : token,
-      };
-    }
     return {
       owner: row.repoOwner,
       repo: row.repoName,
@@ -283,14 +226,14 @@ jobs:
     };
   }
 
-  /** True when the application code lives in another repository than the tests. */
-  async hasSeparateSource(projectId: string) {
+  /** A token that can read the project's repositories: the CI connection's, else the workspace's GitHub. */
+  async tokenFor(projectId: string) {
     const row = await this.repo.findSecret(projectId);
-    if (!row?.sourceRepoOwner || !row.sourceRepoName) return false;
-    return (
-      `${row.sourceRepoOwner}/${row.sourceRepoName}`.toLowerCase() !==
-      `${row.repoOwner}/${row.repoName}`.toLowerCase()
-    );
+    if (row?.tokenEncrypted) return this.tokens.decrypt(row.tokenEncrypted);
+    const project = await this.projects.findById(projectId);
+    return project
+      ? this.githubConn.resolveTokenOrNull(project.workspaceId)
+      : null;
   }
 
   private async requireSecretAndToken(projectId: string) {

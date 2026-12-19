@@ -46,4 +46,46 @@ export const PrErrors = {
     ),
   aiFailed: (reason: string) =>
     new AppException(HttpStatus.BAD_GATEWAY, 'PR_AI_FAILED', reason),
+  serviceNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'SERVICE_NOT_FOUND',
+      'Service not found.',
+    ),
+  serviceNameTaken: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'SERVICE_NAME_TAKEN',
+      'Another service of this project has that name.',
+    ),
+  servicePlaceTaken: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'SERVICE_PLACE_TAKEN',
+      'Another service already uses this repository and folder.',
+    ),
+  serviceTokenRequired: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'SERVICE_TOKEN_REQUIRED',
+      'Give a token that can read this repository, or connect the workspace to GitHub.',
+    ),
+  dependencyNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'DEPENDENCY_NOT_FOUND',
+      'Dependency not found.',
+    ),
+  dependencyExists: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'DEPENDENCY_EXISTS',
+      'This dependency is already declared.',
+    ),
+  dependencySelf: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'DEPENDENCY_SELF',
+      'A service cannot depend on itself.',
+    ),
 };

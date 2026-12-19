@@ -58,7 +58,7 @@ veriqa-be/
 ├── .github/workflows/
 │   └── deploy.yml              # CI (typecheck, build, test) → CD (SSH deploy to VPS)
 ├── db/
-│   ├── migrations/             # Sequential SQL migrations (0000_foundation.sql → 0017_...)
+│   ├── migrations/             # Sequential SQL migrations (0000_foundation.sql → 0023_...)
 │   └── seed/                   # Sample seed datasets
 ├── deploy/                     # Production deployment configs (Caddyfile, etc.)
 ├── scripts/

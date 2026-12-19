@@ -17,6 +17,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type GithubPullEvent = {
   action?: string;
   pull_request?: { number?: number };
+  repository?: { full_name?: string };
 };
 
 /** What GitHub signs a call with: "sha256=<hex HMAC of the raw body>". */
@@ -85,21 +86,23 @@ export class PrWebhookService {
     await this.hooks.touch(projectId);
 
     const number = body.pull_request?.number;
+    const repo = body.repository?.full_name ?? '';
     if (
       event !== 'pull_request' ||
       !ACTIONS.includes(body.action ?? '') ||
-      !number
+      !number ||
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
     )
       return { accepted: false };
     // GitHub waits only a few seconds: answer now, work afterwards
-    void this.analyze(projectId, number).catch((e: unknown) =>
+    void this.analyze(projectId, repo, number).catch((e: unknown) =>
       this.log.warn(`PR #${number} of ${projectId}: ${String(e)}`),
     );
     return { accepted: true };
   }
 
-  private async analyze(projectId: string, number: number) {
-    const key = `${projectId}#${number}`;
+  private async analyze(projectId: string, repo: string, number: number) {
+    const key = `${projectId}:${repo.toLowerCase()}#${number}`;
     if (this.working.has(key)) return;
     this.working.add(key);
     try {
@@ -111,7 +114,8 @@ export class PrWebhookService {
       )
         return;
       await this.impact.sync(projectId);
-      const id = await this.pulls.idByNumber(projectId, number);
+      // a repository the project does not read is ignored
+      const id = await this.pulls.idByNumber(projectId, repo, number);
       if (!id) return;
       await this.impact.analyze({ ...owner, role: owner.role }, projectId, id);
       // the token may not be allowed to write statuses: the analysis still counts

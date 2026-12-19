@@ -31,7 +31,7 @@ export class PrImpactRepository {
 
   async list(
     projectId: string,
-    repo: string,
+    repos: string[],
     openOnly: boolean,
     db: Executor = this.db,
   ) {
@@ -41,7 +41,7 @@ export class PrImpactRepository {
       .where(
         and(
           eq(p.projectId, projectId),
-          eq(p.repo, repo),
+          inArray(p.repo, repos),
           openOnly ? eq(p.state, 'open') : undefined,
         ),
       )
@@ -57,6 +57,7 @@ export class PrImpactRepository {
         riskLevel: a.riskLevel,
         selectedTests: a.selectedTests,
         totalTests: a.totalTests,
+        services: a.services,
         createdAt: a.createdAt,
       })
       .from(a)
@@ -334,7 +335,7 @@ export class PrImpactRepository {
         quarantinedAt: testCases.quarantinedAt,
         tags: sql<
           string[]
-        >`coalesce((select array_agg(t.name) from test_case_tags j join tags t on t.id = j.tag_id where j.test_case_id = ${testCases.id}), '{}')`,
+        >`coalesce((select json_agg(t.name) from test_case_tags j join tags t on t.id = j.tag_id where j.test_case_id = ${testCases.id}), '[]'::json)`,
         key: projects.key,
       })
       .from(testCases)
@@ -413,13 +414,15 @@ export class PrImpactRepository {
     return rows;
   }
 
-  async idByNumber(projectId: string, number: number) {
+  /** `repo` as owner/name, any case. */
+  async idByNumber(projectId: string, repo: string, number: number) {
     const [row] = await this.db
       .select({ id: pullRequests.id })
       .from(pullRequests)
       .where(
         and(
           eq(pullRequests.projectId, projectId),
+          sql`lower(${pullRequests.repo}) = ${repo.toLowerCase()}`,
           eq(pullRequests.number, number),
         ),
       );
