@@ -98,15 +98,16 @@ Token chỉ lưu dạng HMAC, không lưu bản gốc.
 
 ## 3. Gói billing và chức năng của từng gói
 
-Nguồn: `src/modules/workspaces/plans.ts` + `BILLING.md`. Viewer miễn phí ở mọi gói; chỉ **editor** (member trở lên) bị tính.
+Nguồn: `src/modules/workspaces/plans.ts`. Từ 2026-12-19 giá **cố định cho cả workspace**, không nhân theo số editor (đơn hàng vẫn ghi số editor lúc mua, chỉ để tham khảo). Gói Free vẫn giới hạn 3 editor; viewer luôn miễn phí.
 
 | | Free | Team | Business | Enterprise |
 |---|---|---|---|---|
-| Giá đề xuất (BILLING.md), mỗi editor / tháng | 0 ₫ | 199.000 ₫ | 399.000 ₫ | liên hệ |
-| Số editor | tối đa 3 | không giới hạn | không giới hạn (đề xuất tối thiểu 5) | thoả thuận |
+| Giá / tháng, **cố định cho cả workspace** | 0 ₫ | 29.000 ₫ | 59.000 ₫ | liên hệ |
+| Giá trả theo năm (= 10 tháng) | — | 290.000 ₫ | 590.000 ₫ | liên hệ |
+| Số editor | tối đa 3 | không giới hạn | không giới hạn | không giới hạn |
 | Project | 1 | 10 | không giới hạn | không giới hạn |
 | Test case | 300 | 5.000 | không giới hạn | không giới hạn |
-| Lượt AI / tháng | 10 cả workspace | 30 mỗi editor | 80 mỗi editor | không giới hạn |
+| Lượt AI / tháng (cả workspace) | 10 | 300 | 1.000 | không giới hạn |
 | Lưu kết quả | 14 ngày | 90 ngày | 365 ngày | thoả thuận |
 | Dung lượng file | 1 GB | 20 GB | 100 GB | không giới hạn |
 | Test case, chạy tay, bug, reporter CI, import/export | ✓ | ✓ | ✓ | ✓ |
@@ -127,8 +128,6 @@ Gói trả phí hết hạn (`plan_expires_at`) tự coi như **Free**. Mỗi wo
 - **Chưa chặn**: các cờ tính năng (`integrations`, `automation`, `prImpact`, `selfHealing`, `visualRegression`,
   `aiExplorer`, `projectRoles`, `sso`) mới chỉ nằm trong bảng gói; không route nào kiểm tra. Workspace Free vẫn dùng được
   Self-Healing, Slack, v.v. Cần thêm một guard `@RequireFeature(...)` trước khi bán theo bảng trên.
-- **Giá trong code khác BILLING.md**: `plans.ts` đang để Team = 1.000 ₫ và Business = 2.000 ₫ mỗi editor / tháng
-  (giá thử cho cổng SePay), trong khi BILLING.md đề xuất 199.000 ₫ và 399.000 ₫. Phải sửa trước khi chạy thật.
 - `retentionDays` đã khai báo nhưng chưa có job xoá dữ liệu cũ.
 
 ## 4. Đăng nhập: JWT trong cookie httpOnly + kiểm tra phiên trong DB

@@ -112,11 +112,12 @@ export class BillingService {
     }
 
     const members = await this.billing.memberCounts(m.workspaceId);
-    const editorsBilled = Math.max(planDef.minEditors ?? 1, members.editors);
+    // Flat price per workspace; the editor count is kept on the order for the record only.
+    const editorsBilled = members.editors;
     const amountVnd =
       dto.cycle === 'annual'
-        ? (planDef.monthlyPriceVnd ?? 0) * 10 * editorsBilled
-        : (planDef.monthlyPriceVnd ?? 0) * editorsBilled;
+        ? (planDef.monthlyPriceVnd ?? 0) * 10
+        : (planDef.monthlyPriceVnd ?? 0);
 
     const orderCode = Number(
       `${String(Date.now()).slice(-8)}${randomInt(100, 999)}`,

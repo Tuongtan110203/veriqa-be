@@ -3,7 +3,9 @@ export type WorkspacePlanId = 'free' | 'team' | 'business' | 'enterprise';
 export interface PlanDefinition {
   id: WorkspacePlanId;
   name: string;
+  /** Flat price for the whole workspace per month (any number of editors). */
   monthlyPriceVnd: number | null;
+  /** Monthly equivalent when paid yearly (a year costs 10 months). */
   annualMonthlyPriceVnd: number | null;
   minEditors?: number;
   limits: {
@@ -32,7 +34,7 @@ export interface PlanDefinition {
 
 const GB = 1024 * 1024 * 1024;
 
-/** Draft plan definitions matching BILLING.md. */
+/** Plans: a flat price per workspace (not per editor), user's call 2026-12-19. */
 export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
   free: {
     id: 'free',
@@ -64,14 +66,14 @@ export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
   team: {
     id: 'team',
     name: 'Team',
-    monthlyPriceVnd: 1_000,
-    annualMonthlyPriceVnd: 833,
+    monthlyPriceVnd: 29_000,
+    annualMonthlyPriceVnd: 24_167,
     limits: {
       editors: null,
       projects: 10,
       testCases: 5_000,
-      aiTurnsPerMonth: 30,
-      aiTurnsPerEditor: true,
+      aiTurnsPerMonth: 300,
+      aiTurnsPerEditor: false,
       retentionDays: 90,
       storageBytes: 20 * GB,
     },
@@ -91,14 +93,14 @@ export const WORKSPACE_PLANS: Record<WorkspacePlanId, PlanDefinition> = {
   business: {
     id: 'business',
     name: 'Business',
-    monthlyPriceVnd: 2_000,
-    annualMonthlyPriceVnd: 1_667,
+    monthlyPriceVnd: 59_000,
+    annualMonthlyPriceVnd: 49_167,
     limits: {
       editors: null,
       projects: null,
       testCases: null,
-      aiTurnsPerMonth: 80,
-      aiTurnsPerEditor: true,
+      aiTurnsPerMonth: 1_000,
+      aiTurnsPerEditor: false,
       retentionDays: 365,
       storageBytes: 100 * GB,
     },

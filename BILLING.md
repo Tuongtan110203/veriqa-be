@@ -1,3 +1,7 @@
+> **Cập nhật 2026-12-19 (đã chốt, thay bảng giá bên dưới):** giá cố định cho cả workspace, không tính theo editor —
+> Team **29.000 ₫/tháng**, Business **59.000 ₫/tháng**, trả năm = 10 tháng; Team/Business không giới hạn editor; lượt AI
+> cho cả workspace: Free 10, Team 300, Business 1.000 mỗi tháng. Nguồn thật: `src/modules/workspaces/plans.ts`.
+
 # Veriqa — đề xuất gói và giá (bản nháp 14/12/2026)
 
 Tên 4 gói lấy theo cột `workspaces.plan` đã có trong database: `free`, `team`, `business`, `enterprise`.

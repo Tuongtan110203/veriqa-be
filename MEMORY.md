@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-19 — **Flat price per workspace** (user's call): Team 29.000 ₫, Business 59.000 ₫ a month (year = 10 months), unlimited editors;
+  AI turns per workspace (Free 10, Team 300, Business 1.000). `billing_orders.editors_billed` is kept for the record only.
+  Supersedes the per-editor prices in BILLING.md.
 - 2026-12-19 — **Session cookie is now a JWT** (user's call): HS256, claims sub+sid, `TokenService.signJwt/verifyJwt`; `SessionService` still checks `sid` in `sessions`
   (revocation + one session per account). Old opaque cookies stopped working (everyone signs in again). No FE change.
 - 2026-12-19 — **One account = one live session** (user's call): `SessionService.issue` deletes the user's other sessions, so a new sign-in
@@ -206,7 +209,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   reopen, result status/assignee/actual result, step result, bulk) writes `audit_log` rows (`entity_type = test_run`) with old → new values;
   `GET /projects/:id/runs/:runId/activity`, FE "Activity" button on the run page. The test case History tab now shows old → new text for
   preconditions/description and a per-step diff. Roles, plan features and why cookie sessions (not JWT) are in `docs/RBAC.md`.
-  Plan feature flags are **not enforced** by any route yet (only quotas are), and `plans.ts` still has test prices (1.000/2.000 ₫).
+  Plan feature flags are **not enforced** by any route yet (only quotas are).
 - 2026-12-18 — **Application code repo may differ from the tests repo** (user's call, "option a"). `project_ci_connections.source_*`
   (`0022`, applied to the **test DB only**; dev and prod still lack 0018–0022). `repoAccess(projectId, 'source')` is what PR Impact
   reads, comments on and sets statuses with; Automation, workflow runs and Self-Healing keep the tests repo (`'tests'`, default).

@@ -59,7 +59,7 @@ describe('SePay VietQR Billing (e2e)', () => {
       status: string;
     };
     expect(order.status).toBe('pending');
-    expect(order.amountVnd).toBe(1_000);
+    expect(order.amountVnd).toBe(29_000);
 
     const synced = await ctx
       .http()
@@ -137,8 +137,9 @@ describe('SePay VietQR Billing (e2e)', () => {
       amountVnd: number;
       qrCode: string;
     };
-    expect(order.editorsBilled).toBe(5);
-    expect(order.amountVnd).toBe(2_000 * 10 * 5);
+    expect(order.editorsBilled).toBe(2); // owner + member, recorded only
+    // flat per workspace: 5 editors pay the same as 1
+    expect(order.amountVnd).toBe(59_000 * 10);
     expect(order.qrCode).toContain(
       'https://img.vietqr.io/image/TPB-01234567890',
     );
