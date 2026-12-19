@@ -1,22 +1,41 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import {
+  prImpactConfig,
+  type PrImpactConfig,
+} from '../../../config/pr-impact.config';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
 import { TokenService } from '../../security/token.service';
 import { Roles } from '../../workspaces/roles';
 import { PrErrors } from '../pr-impact.errors';
-import { PrImpactRepository } from '../repositories/pr-impact.repository';
 import { PrWebhooksRepository } from '../repositories/pr-webhooks.repository';
 import { PrActionsService } from './pr-actions.service';
 import { PrImpactService } from './pr-impact.service';
 
-const ACTIONS = ['opened', 'reopened', 'synchronize'];
+/** Events that change what a pull request contains: analyzed (after a quiet moment). */
+const ANALYZE = ['opened', 'reopened', 'synchronize', 'ready_for_review'];
+/** Events that only change its state: saved at once, not analyzed. */
+const STATE = ['closed', 'edited'];
+/** People GitHub says belong to the repository; anyone else's pull request costs no AI and sends no code. */
+const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export type GithubPullEvent = {
   action?: string;
-  pull_request?: { number?: number };
+  pull_request?: {
+    number?: number;
+    title?: string;
+    author_association?: string;
+    head?: { repo?: { full_name?: string } | null };
+  };
   repository?: { full_name?: string };
 };
 
@@ -25,24 +44,30 @@ export const signature = (secret: string, body: Buffer) =>
   `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 
 @Injectable()
-export class PrWebhookService {
+export class PrWebhookService implements OnModuleDestroy {
   private readonly log = new Logger(PrWebhookService.name);
   private readonly working = new Set<string>();
+  /** a pull request waiting for its quiet moment, by project:repo#number */
+  private readonly waiting = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly hooks: PrWebhooksRepository,
-    private readonly pulls: PrImpactRepository,
     private readonly impact: PrImpactService,
     private readonly tokens: TokenService,
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+    @Inject(prImpactConfig.KEY) private readonly pr: PrImpactConfig,
     private readonly actions: PrActionsService,
   ) {}
 
+  onModuleDestroy() {
+    for (const t of this.waiting.values()) clearTimeout(t);
+    this.waiting.clear();
+  }
+
   private url(projectId: string) {
-    const api = process.env.API_URL ?? 'http://localhost:4000';
-    return `${api.replace(/\/$/, '')}/webhooks/github/${projectId}`;
+    return `${this.cfg.apiUrl.replace(/\/$/, '')}/webhooks/github/${projectId}`;
   }
 
   async get(projectId: string) {
@@ -85,26 +110,57 @@ export class PrWebhookService {
       throw PrErrors.badSignature();
     await this.hooks.touch(projectId);
 
-    const number = body.pull_request?.number;
+    const pull = body.pull_request;
+    const number = pull?.number;
     const repo = body.repository?.full_name ?? '';
+    const action = body.action ?? '';
     if (
       event !== 'pull_request' ||
-      !ACTIONS.includes(body.action ?? '') ||
+      ![...ANALYZE, ...STATE].includes(action) ||
       !number ||
-      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+      !SLUG.test(repo)
     )
       return { accepted: false };
-    // GitHub waits only a few seconds: answer now, work afterwards
-    void this.analyze(projectId, repo, number).catch((e: unknown) =>
-      this.log.warn(`PR #${number} of ${projectId}: ${String(e)}`),
-    );
+    // a fork's pull request runs code nobody here wrote: never sent to the AI
+    if (pull?.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase())
+      return { accepted: false, ignored: 'fork' };
+
+    const key = `${projectId}:${repo.toLowerCase()}#${number}`;
+    if (STATE.includes(action)) {
+      void this.impact
+        .syncPull(projectId, repo, number)
+        .then(() => this.realtime.emitForProject(projectId, 'pull_requests'))
+        .catch((e: unknown) =>
+          this.log.warn(`PR ${repo}#${number}: ${String(e)}`),
+        );
+      return { accepted: true };
+    }
+    if (!TRUSTED.includes(pull?.author_association ?? ''))
+      return { accepted: false, ignored: 'outside_contributor' };
+
+    // GitHub waits only a few seconds: answer now; analyze once the pushes stop for a moment
+    clearTimeout(this.waiting.get(key));
+    const timer = setTimeout(() => {
+      this.waiting.delete(key);
+      void this.analyze(projectId, repo, number, pull?.title).catch(
+        (e: unknown) => this.log.warn(`PR ${repo}#${number}: ${String(e)}`),
+      );
+    }, this.pr.webhookDelayMs);
+    timer.unref?.();
+    this.waiting.set(key, timer);
     return { accepted: true };
   }
 
-  private async analyze(projectId: string, repo: string, number: number) {
+  private async analyze(
+    projectId: string,
+    repo: string,
+    number: number,
+    title = '',
+  ) {
     const key = `${projectId}:${repo.toLowerCase()}#${number}`;
     if (this.working.has(key)) return;
     this.working.add(key);
+    const label = `${repo.split('/')[1]} #${number}${title ? ` ${title}` : ''}`;
     try {
       const owner = await this.hooks.owner(projectId);
       if (
@@ -113,25 +169,48 @@ export class PrWebhookService {
         !Roles.atLeast(owner.role, 'member')
       )
         return;
-      await this.impact.sync(projectId);
       // a repository the project does not read is ignored
-      const id = await this.pulls.idByNumber(projectId, repo, number);
+      const id = await this.impact.syncPull(projectId, repo, number);
       if (!id) return;
-      await this.impact.analyze({ ...owner, role: owner.role }, projectId, id);
-      // the token may not be allowed to write statuses: the analysis still counts
-      await this.actions
-        .status(projectId, id)
-        .catch((e: unknown) =>
-          this.log.warn(`Status of PR #${number} not written: ${String(e)}`),
+      try {
+        const done = await this.impact.analyze(
+          { ...owner, role: owner.role },
+          projectId,
+          id,
+          { reuse: true },
         );
-      await this.notifications.send({
-        projectId,
-        kind: 'ai',
-        event: 'ai_finished',
-        title: 'A pull request was analyzed',
-        body: `PR #${number} · impact analysis and risk score are ready`,
-        href: `/pull-requests?project=${projectId}`,
-      });
+        // the token may not be allowed to write statuses: the analysis still counts
+        await this.actions
+          .status(projectId, id)
+          .catch((e: unknown) =>
+            this.log.warn(`Status of ${label} not written: ${String(e)}`),
+          );
+        const a = done.analysis;
+        await this.notifications.send({
+          projectId,
+          kind: 'ai',
+          event: 'ai_finished',
+          title: 'A pull request was analyzed',
+          body: a
+            ? `${label} · ${a.riskLevel} risk ${a.riskScore}/100 · ${a.selectedTests} of ${a.totalTests} tests to run${a.proposed.some((p) => p.status === 'proposed') ? ` · ${a.proposed.filter((p) => p.status === 'proposed').length} new tests proposed` : ''}`
+            : label,
+          href: `/pull-requests?project=${projectId}&pr=${id}`,
+        });
+      } catch (e) {
+        // an automatic run that fails is told too, or nobody would know the pull request was not analyzed
+        await this.notifications.send({
+          projectId,
+          kind: 'ai',
+          event: 'ai_finished',
+          title: 'A pull request could not be analyzed',
+          body: `${label} · ${e instanceof Error ? e.message : String(e)}`.slice(
+            0,
+            400,
+          ),
+          href: `/pull-requests?project=${projectId}&pr=${id}`,
+        });
+        throw e;
+      }
       await this.realtime.emitForProject(projectId, 'pull_requests');
     } finally {
       this.working.delete(key);

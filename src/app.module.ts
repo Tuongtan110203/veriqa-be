@@ -9,6 +9,7 @@ import { notionConfig } from './config/notion.config';
 import { sepayConfig } from './config/sepay.config';
 import { storageConfig } from './config/storage.config';
 import { visualConfig } from './config/visual.config';
+import { prImpactConfig } from './config/pr-impact.config';
 import { DatabaseModule } from './db/database.module';
 import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -47,6 +48,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
         notionConfig,
         sepayConfig,
         visualConfig,
+        prImpactConfig,
       ],
     }),
     // Default 300 req/min/IP (an SPA screen like Test Cases issues ~5–8 calls per edit); auth routes

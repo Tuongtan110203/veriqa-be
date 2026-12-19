@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import {
   GithubRepoClient,
   GithubRepoError,
@@ -11,8 +12,9 @@ import {
   areaOf,
   COVERAGE_REASON,
   type Impacted,
+  coverFiles,
   kindOf,
-  levelOf,
+  riskOf,
   withCoverage,
 } from '../impact';
 import { graphImpact, type ServiceImpact } from '../service-graph';
@@ -77,6 +79,30 @@ export class PrImpactService {
         failed.map((f) => `${f.repo}: ${f.message}`).join('; '),
       );
     return { ...(await this.list(projectId, true)), failed };
+  }
+
+  /**
+   * One pull request, as a webhook names it: read from GitHub and saved. Null when the repository is not one
+   * the project reads.
+   */
+  async syncPull(projectId: string, repo: string, number: number) {
+    const access = (await this.services.repos(projectId)).find(
+      (r) => r.slug.toLowerCase() === repo.toLowerCase(),
+    );
+    if (!access) return null;
+    const pr = await this.github.getPull(access, number);
+    return this.repo.upsertPull({
+      projectId,
+      repo: access.slug,
+      number,
+      title: pr.title ?? `#${number}`,
+      branch: pr.branch ?? '',
+      baseBranch: pr.base ?? access.defaultBranch,
+      headSha: pr.headSha,
+      authorLogin: pr.author,
+      url: pr.url,
+      state: pr.state,
+    });
   }
 
   private async syncRepo(projectId: string, access: RepoAccess) {
@@ -205,8 +231,17 @@ export class PrImpactService {
     };
   }
 
-  /** Reads the changed files from GitHub and works out the impact. Replaces the analysis of this commit. */
-  async analyze(m: Membership, projectId: string, id: string) {
+  /**
+   * Reads the changed files from GitHub and works out the impact. Replaces the analysis of this commit.
+   * `reuse` (automatic runs): a new commit whose diff is the same as the one the AI last read (a rebase, an
+   * empty commit) moves that analysis to the new commit instead of asking the AI again.
+   */
+  async analyze(
+    m: Membership,
+    projectId: string,
+    id: string,
+    opts: { reuse?: boolean } = {},
+  ) {
     const pr = await this.require(projectId, id);
     const access = await this.access(projectId, pr);
     const fresh = await this.onGithub(() =>
@@ -222,6 +257,20 @@ export class PrImpactService {
       additions: fresh.additions ?? files.reduce((n, f) => n + f.additions, 0),
       deletions: fresh.deletions ?? files.reduce((n, f) => n + f.deletions, 0),
     });
+
+    const diffHash = fingerprint(files);
+    if (opts.reuse) {
+      const last = await this.repo.latestAnalysis(id);
+      if (last && last.diffHash === diffHash && last.aiStatus === 'done') {
+        if (last.headSha !== fresh.headSha)
+          try {
+            await this.repo.updateAnalysis(last.id, { headSha: fresh.headSha });
+          } catch {
+            // that commit has an analysis of its own already: it is the one shown
+          }
+        return this.get(projectId, id);
+      }
+    }
 
     const [cases, scripts, durations, graph] = await Promise.all([
       this.repo.cases(projectId),
@@ -316,26 +365,20 @@ export class PrImpactService {
       live,
       new Set(result.impacted.map((i) => i.caseId)),
     );
-    if (fromGraph.services.length) {
-      const factors = [
-        ...result.factors.filter((f) => f.weight > 0),
-        ...fromGraph.factors,
-      ];
-      const score = Math.min(
-        100,
-        factors.reduce((n, f) => n + f.weight, 0),
-      );
-      result = {
-        ...result,
-        impacted: [...result.impacted, ...fromGraph.impacted],
-        factors: factors.length ? factors : result.factors,
-        score,
-        level: levelOf(score),
-      };
-    }
-
+    const impacted = [...result.impacted, ...fromGraph.impacted];
     // a smart run is the tests that are likely affected; the others are worth a look
-    const likely = result.impacted.filter((i) => i.kind === 'direct');
+    const likely = impacted.filter((i) => i.kind === 'direct');
+    const lastResult = new Map(live.map((c) => [c.id, c.lastResult]));
+    // the risk speaks of the final list only, never of a rough match the AI dropped
+    result = {
+      ...result,
+      impacted,
+      ...riskOf(
+        result.files,
+        likely.map((i) => ({ lastResult: lastResult.get(i.caseId) ?? '' })),
+        fromGraph.factors,
+      ),
+    };
     const ms = (ids: string[]) =>
       ids.reduce((n, cid) => n + (durations.get(cid) ?? 0), 0) || null;
     await this.repo.saveAnalysis(
@@ -356,6 +399,7 @@ export class PrImpactService {
         aiStatus: outcome.status,
         aiNote: outcome.status === 'done' ? null : outcome.note,
         services: fromGraph.services,
+        diffHash,
       },
       result.files,
       result.impacted.map(({ caseId, ...rest }) => ({
@@ -378,9 +422,109 @@ export class PrImpactService {
     return this.get(projectId, id);
   }
 
+  /**
+   * A proposed test became a test case: it now checks its change, joins the tests to run, the files of that
+   * change may have a test now, and the risk and counts follow. No AI call; the next analysis re-reads all.
+   */
+  async applyAccepted(
+    projectId: string,
+    prId: string,
+    proposal: { analysisId: string; changeId: string; changeTitle: string },
+    testCase: { id: string; code: string },
+  ) {
+    const pr = await this.require(projectId, prId);
+    const analysis = await this.repo.latestAnalysis(prId);
+    // a proposal of an older analysis: its change ids mean nothing in the newest one
+    if (!analysis || analysis.id !== proposal.analysisId) return;
+    type Change = {
+      id: string;
+      title: string;
+      files: string[];
+      covered: { code: string; reason: string }[];
+    };
+    const changes = (analysis.changes as Change[]).map((c) =>
+      c.id === proposal.changeId &&
+      !c.covered.some((x) => x.code === testCase.code)
+        ? {
+            ...c,
+            covered: [
+              ...c.covered,
+              { code: testCase.code, reason: 'added from this pull request' },
+            ],
+          }
+        : c,
+    );
+    const change = changes.find((c) => c.id === proposal.changeId);
+    await this.repo.upsertImpacted({
+      analysisId: analysis.id,
+      testCaseId: testCase.id,
+      area: areaOf(change?.files[0] ?? ''),
+      kind: 'direct',
+      reason: `added from this pull request for: ${change?.title ?? proposal.changeTitle}`,
+    });
+    const files = await this.repo.files(analysis.id);
+    const now = coverFiles(files, changes);
+    await this.repo.setCovered(
+      analysis.id,
+      now.filter((x, i) => x.covered && !files[i].covered).map((x) => x.path),
+    );
+    await this.repo.updateAnalysis(analysis.id, { changes });
+    await this.rescore(projectId, pr, analysis.id, now);
+  }
+
+  /** Risk, counts and durations of an analysis from what it holds now. */
+  private async rescore(
+    projectId: string,
+    pr: { repo: string },
+    analysisId: string,
+    files: {
+      path: string;
+      additions: number;
+      deletions: number;
+      covered: boolean;
+    }[],
+  ) {
+    const [tests, cases, durations, graph] = await Promise.all([
+      this.repo.impacted(analysisId),
+      this.repo.cases(projectId),
+      this.repo.durations(projectId),
+      this.services.nodes(projectId),
+    ]);
+    const likely = tests.filter((x) => x.kind === 'direct');
+    const live = cases.filter((c) => !c.quarantined);
+    const extra = graphImpact(
+      pr.repo,
+      files.map((f) => f.path),
+      graph.services,
+      graph.edges,
+      live,
+      new Set(),
+    ).factors;
+    const risk = riskOf(files, likely, extra);
+    const ms = (ids: string[]) =>
+      ids.reduce((n, cid) => n + (durations.get(cid) ?? 0), 0) || null;
+    await this.repo.updateAnalysis(analysisId, {
+      riskScore: risk.score,
+      riskLevel: risk.level,
+      factors: risk.factors,
+      selectedTests: likely.length,
+      totalTests: cases.length,
+      smartDurationMs: ms(likely.map((x) => x.testCaseId)),
+      fullDurationMs: ms(cases.map((c) => c.id)),
+    });
+  }
+
   async require(projectId: string, id: string) {
     const pr = await this.repo.find(projectId, id);
     if (!pr) throw PrErrors.notFound();
     return pr;
   }
+}
+
+/** What a pull request changes, independent of its commits: the same diff gives the same value. */
+function fingerprint(files: PullFile[]) {
+  const h = createHash('sha256');
+  for (const f of [...files].sort((a, b) => a.path.localeCompare(b.path)))
+    h.update(`${f.path}\0${f.status}\0${f.patch ?? ''}\0`);
+  return h.digest('hex');
 }

@@ -942,6 +942,7 @@ export const prImpactAnalyses = pgTable("pr_impact_analyses", {
 	aiStatus: text("ai_status"),
 	aiNote: text("ai_note"),
 	services: jsonb().default([]).notNull(),
+	diffHash: text("diff_hash"),
 }, (table) => [
 	foreignKey({
 			columns: [table.aiJobId],

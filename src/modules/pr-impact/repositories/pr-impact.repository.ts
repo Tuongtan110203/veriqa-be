@@ -270,6 +270,37 @@ export class PrImpactRepository {
     await db.update(a).set(values).where(eq(a.id, id));
   }
 
+  /** Adds a test to an analysis, or makes an existing one likely affected with a new reason. */
+  async upsertImpacted(
+    values: typeof prImpactedTests.$inferInsert,
+    db: Executor = this.db,
+  ) {
+    await db
+      .insert(prImpactedTests)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [prImpactedTests.analysisId, prImpactedTests.testCaseId],
+        set: { kind: values.kind, reason: values.reason, area: values.area },
+      });
+  }
+
+  async setCovered(
+    analysisId: string,
+    paths: string[],
+    db: Executor = this.db,
+  ) {
+    if (!paths.length) return;
+    await db
+      .update(prChangedFiles)
+      .set({ covered: true })
+      .where(
+        and(
+          eq(prChangedFiles.analysisId, analysisId),
+          inArray(prChangedFiles.path, paths),
+        ),
+      );
+  }
+
   async removeImpacted(
     analysisId: string,
     caseIds: string[],

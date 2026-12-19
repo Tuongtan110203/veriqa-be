@@ -476,3 +476,97 @@ export function withCoverage(
     level: levelOf(score),
   };
 }
+
+/**
+ * The risk of a pull request from what the analysis finally kept: its files (with whether each has a test),
+ * the tests it selected and what the graph of repositories adds. Every factor speaks of that final list, so a
+ * test dropped along the way (a rough match the AI did not confirm) never shows up in the reasons.
+ */
+export function riskOf(
+  files: {
+    path: string;
+    additions: number;
+    deletions: number;
+    covered: boolean;
+  }[],
+  /** the tests to run (likely affected), with their last result */
+  tests: { lastResult: string }[],
+  extra: { label: string; weight: number }[] = [],
+): Pick<Analysis, 'factors' | 'score' | 'level'> {
+  const sources = files.filter((f) => kindOf(f.path) === 'source');
+  const factors: Analysis['factors'] = [];
+  const add = (label: string, weight: number) =>
+    weight > 0 && factors.push({ label, weight });
+  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
+  add(
+    `${lines} lines changed in ${files.length} file${files.length === 1 ? '' : 's'}`,
+    lines > 600 ? 25 : lines > 200 ? 16 : lines > 50 ? 8 : 0,
+  );
+  const areas = new Set(
+    files
+      .filter((f) => kindOf(f.path) !== 'config' && kindOf(f.path) !== 'docs')
+      .map((f) => areaOf(f.path)),
+  );
+  add('Touches many areas', areas.size >= 5 ? 10 : areas.size >= 3 ? 5 : 0);
+  const touchy = sources.filter((f) => SENSITIVE.test(f.path));
+  add(
+    `Sensitive code: ${touchy
+      .slice(0, 2)
+      .map((f) => f.path.split('/').pop())
+      .join(', ')}`,
+    touchy.length ? 20 : 0,
+  );
+  const config = files.filter(
+    (f) => isConfigFile(f.path) && !/\.md$/.test(f.path),
+  );
+  add(
+    `Configuration or dependencies changed (${config.length})`,
+    config.length ? 10 : 0,
+  );
+  const gaps = sources.filter((f) => !f.covered).length;
+  add(
+    `${gaps} changed file${gaps === 1 ? ' has' : 's have'} no matching test`,
+    sources.length ? Math.round((gaps / sources.length) * 25) : 0,
+  );
+  const failing = tests.filter((x) =>
+    ['failed', 'blocked'].includes(x.lastResult),
+  ).length;
+  add(
+    `${failing} affected test${failing === 1 ? '' : 's'} failed in the last run`,
+    failing ? Math.min(15, 5 + failing * 2) : 0,
+  );
+  const noTests = sources.length > 0 && !files.some((f) => isTestFile(f.path));
+  add('Source changed without any test change', noTests ? 8 : 0);
+  for (const f of extra) add(f.label, f.weight);
+  const score = Math.min(
+    100,
+    factors.reduce((n, f) => n + f.weight, 0),
+  );
+  return {
+    factors: factors.length
+      ? factors
+      : [{ label: 'Small, low-risk change', weight: 0 }],
+    score,
+    level: levelOf(score),
+  };
+}
+
+/**
+ * Which changed files have a test once a change gained one: a file stays covered, and becomes covered when
+ * every change that comes from it has at least one test.
+ */
+export function coverFiles<F extends { path: string; covered: boolean }>(
+  files: F[],
+  changes: { files: string[]; covered: unknown[] }[],
+): F[] {
+  const base = (p: string) => p.split('/').pop()!;
+  return files.map((f) => {
+    if (f.covered || kindOf(f.path) !== 'source') return f;
+    const mine = changes.filter((c) =>
+      c.files.some((x) => x === f.path || base(x) === base(f.path)),
+    );
+    return mine.length && mine.every((c) => c.covered.length > 0)
+      ? { ...f, covered: true }
+      : f;
+  });
+}

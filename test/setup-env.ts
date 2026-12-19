@@ -22,6 +22,8 @@ Object.assign(process.env, {
   STORAGE_LOCAL_DIR: join(tmpdir(), 'veriqa-e2e-storage'),
   // the visual check tests use a fake browser and a made-up host
   VISUAL_ALLOW_PRIVATE_HOSTS: 'false',
+  // a webhook analyzes at once in tests
+  PR_WEBHOOK_DELAY_MS: '0',
 });
 
 // Runs before every e2e file. Earlier files win and real env vars are never overwritten,

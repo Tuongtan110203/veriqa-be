@@ -199,6 +199,13 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-19 — **PR Impact phase A** (user approved the 3-phase plan: A now; B change sets + per-repo contract paths;
+  C preview-URL runs + `veriqa/tests` status). Risk factors come from the final test list (`riskOf`), never from a rough
+  match the AI dropped. Accepting a proposal updates the analysis at once without AI (`applyAccepted`: change.covered,
+  direct impacted test, file coverage, rescore). Webhook: syncs only the named PR (`syncPull`), ignores forks and authors
+  that are not OWNER/MEMBER/COLLABORATOR, waits `PR_WEBHOOK_DELAY_MS` (default 90 s; 0 in tests) for pushes to stop,
+  reuses the analysis when the diff fingerprint (`0024`, `diff_hash`) is unchanged, and **always notifies** — success
+  (risk, tests to run, proposals) or failure — with a link `?pr=`. Repositories are edited in place (keeps dependencies).
 - 2026-12-19 — **PR Impact reads many repositories: project services + a declared dependency graph** (user's call, "bước 1 +
   graph khai báo tay"). `0023_project_services.sql` (dev + test): `project_services` (name, repo, monorepo `path_prefix`,
   own token or CI/workspace token) and `service_dependencies` (from depends on to; `calls|library|contract|event`). It moved the
@@ -387,7 +394,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0023 (2026-12-19).
+  that lacks migrations the code already has. Dev and test both have 0000–0024 (2026-12-19).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found.

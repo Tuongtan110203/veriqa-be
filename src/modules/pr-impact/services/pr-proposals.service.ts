@@ -47,6 +47,8 @@ export class PrProposalsService {
         status: 'accepted',
         testCaseId: created.id,
       });
+      // the analysis on screen follows at once: the test checks its change and joins the tests to run
+      await this.prs.applyAccepted(projectId, prId, p, created);
     }
     return this.prs.get(projectId, prId);
   }

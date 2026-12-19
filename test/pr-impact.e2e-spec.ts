@@ -1494,7 +1494,11 @@ describe('Pull request impact (e2e)', () => {
 
     const body = JSON.stringify({
       action: 'opened',
-      pull_request: { number: 7 },
+      pull_request: {
+        number: 7,
+        author_association: 'MEMBER',
+        head: { repo: { full_name: 'acme/web' } },
+      },
       repository: { full_name: 'acme/web' },
       sender: { login: 'dev' },
     });
@@ -1552,5 +1556,246 @@ describe('Pull request impact (e2e)', () => {
       .set('Cookie', c.owner.cookie)
       .expect(204);
     await send(good).expect(401);
+  });
+
+  describe('analysis that follows itself (risk, accepted tests, webhook)', () => {
+    type Full = Detail & {
+      analysis: Detail['analysis'] & {
+        changes: { id: string; covered: { code: string }[] }[];
+      };
+    };
+    const reply = (
+      covered: { changeId: string; code: string; reason: string }[],
+      missing: string[] = [],
+    ) => ({
+      json: {
+        summary: 'QR payments now add a service fee.',
+        changes: [
+          {
+            id: 'C1',
+            title: 'A service fee is added to QR payments',
+            kind: 'behavior_change',
+            description: 'The total includes the fee.',
+            files: [
+              'src/payments/qr-payment.service.ts',
+              'src/payments/fee.ts',
+            ],
+          },
+        ],
+        covered,
+        missing: missing.map((title) => ({
+          changeId: 'C1',
+          title,
+          preconditions: 'A merchant QR code',
+          priority: 'high',
+          type: 'functional',
+          steps: [{ action: 'Pay by QR', expected: 'The fee is in the total' }],
+        })),
+      },
+      model: 'm',
+      inputTokens: 1,
+      outputTokens: 1,
+    });
+
+    it('speaks only of the tests it kept when it scores the risk', async () => {
+      const c = await setup();
+      // the rough word match picks the QR test, which failed last time; the AI says it does not check the change
+      await t.db.execute(
+        sql`update test_cases set last_result = 'failed' where id = ${c.ids.qr}`,
+      );
+      await call(c, 'post', '/sync');
+      const id = await pullId(c, 7);
+      t.llm.queue.push(reply([], ['QR shows the fee']));
+      const a = (
+        (await call(c, 'post', `/${id}/analyze`).expect(200)).body.data as Full
+      ).analysis;
+      expect(a.tests.filter((x) => x.kind === 'direct')).toEqual([]);
+      expect(a.selectedTests).toBe(0);
+      const labels = a.factors.map((f) => f.label).join('\n');
+      expect(labels).not.toMatch(/failed in the last run/);
+      expect(labels).toMatch(/2 changed files have no matching test/);
+      expect(a.riskScore).toBe(a.factors.reduce((n, f) => n + f.weight, 0));
+
+      // when the AI names that test, its failure counts
+      t.llm.queue.push(
+        reply([{ changeId: 'C1', code: c.codes.qr, reason: 'pays by QR' }]),
+      );
+      const b = (
+        (await call(c, 'post', `/${id}/analyze`).expect(200)).body.data as Full
+      ).analysis;
+      expect(b.factors.map((f) => f.label)).toContain(
+        '1 affected test failed in the last run',
+      );
+    });
+
+    it('takes an accepted test into the analysis at once, without asking the AI again', async () => {
+      const c = await setup();
+      await call(c, 'post', '/sync');
+      const id = await pullId(c, 7);
+      t.llm.queue.push(reply([], ['QR shows the fee', 'QR fee is rounded']));
+      const before = (
+        (await call(c, 'post', `/${id}/analyze`).expect(200)).body.data as Full
+      ).analysis;
+      expect(before.selectedTests).toBe(0);
+      expect(before.files.every((f) => !f.covered)).toBe(true);
+      const calls = t.llm.calls.length;
+
+      const first = before.proposed[0].id;
+      const after = (
+        (await call(c, 'post', `/${id}/proposed/${first}/accept`).expect(200))
+          .body.data as Full
+      ).analysis;
+      expect(t.llm.calls.length).toBe(calls);
+      const made = after.proposed.find((p) => p.id === first)!.testCaseId!;
+      const code = (
+        await t
+          .http()
+          .get(`/projects/${c.projectId}/test-cases/${made}`)
+          .set('Cookie', c.owner.cookie)
+          .expect(200)
+      ).body.data.code as string;
+      // it checks its change, it is a test to run, the change's files have a test, the risk drops
+      expect(after.changes[0].covered.map((x) => x.code)).toEqual([code]);
+      expect(after.tests).toEqual([
+        expect.objectContaining({ code, kind: 'direct' }),
+      ]);
+      expect(after.selectedTests).toBe(1);
+      expect(after.totalTests).toBe(before.totalTests + 1);
+      expect(after.files.every((f) => f.covered)).toBe(true);
+      expect(after.factors.map((f) => f.label).join()).not.toMatch(
+        /no matching test/,
+      );
+      expect(after.riskScore).toBeLessThan(before.riskScore);
+
+      // a rejected proposal changes nothing else
+      const second = before.proposed[1].id;
+      const rejected = (
+        (await call(c, 'post', `/${id}/proposed/${second}/reject`).expect(200))
+          .body.data as Full
+      ).analysis;
+      expect(rejected.selectedTests).toBe(1);
+    });
+
+    async function hooked(c: Ctx) {
+      const made = await t
+        .http()
+        .post(`${c.url}/webhook`)
+        .set('Cookie', c.owner.cookie)
+        .expect(201);
+      const secret = (made.body.data as { secret: string }).secret;
+      return (payload: object) => {
+        const text = JSON.stringify(payload);
+        return t
+          .http()
+          .post(`/webhooks/github/${c.projectId}`)
+          .set('Content-Type', 'application/json')
+          .set('X-GitHub-Event', 'pull_request')
+          .set('X-Hub-Signature-256', signature(secret, Buffer.from(text)))
+          .send(text);
+      };
+    }
+    const event = (
+      action: string,
+      number: number,
+      extra: { fork?: boolean; who?: string } = {},
+    ) => ({
+      action,
+      pull_request: {
+        number,
+        title: `PR ${number}`,
+        author_association: extra.who ?? 'MEMBER',
+        head: { repo: { full_name: extra.fork ? 'stranger/web' : 'acme/web' } },
+      },
+      repository: { full_name: 'acme/web' },
+    });
+    async function inbox(c: Ctx, want: number) {
+      let items: { title: string; body: string; href: string | null }[] = [];
+      for (let i = 0; i < 100 && items.length < want; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        items = (
+          await t
+            .http()
+            .get(`/workspaces/${c.owner.workspaceId}/inbox`)
+            .set('Cookie', c.owner.cookie)
+            .expect(200)
+        ).body.data.items as typeof items;
+      }
+      return items;
+    }
+
+    it('analyzes only pull requests of the team, and tells everyone what came out', async () => {
+      const c = await setup();
+      const send = await hooked(c);
+      github.seen.length = 0;
+      expect(
+        (await send(event('opened', 7, { fork: true })).expect(202)).body.data,
+      ).toEqual({ accepted: false, ignored: 'fork' });
+      expect(
+        (
+          await send(
+            event('opened', 7, { who: 'FIRST_TIME_CONTRIBUTOR' }),
+          ).expect(202)
+        ).body.data,
+      ).toEqual({ accepted: false, ignored: 'outside_contributor' });
+      expect(github.seen).toEqual([]);
+
+      t.llm.queue.push(
+        reply([{ changeId: 'C1', code: c.codes.qr, reason: 'QR' }]),
+      );
+      await send(event('opened', 7)).expect(202);
+      const [told] = await inbox(c, 1);
+      expect(told.title).toBe('A pull request was analyzed');
+      expect(told.body).toMatch(
+        /web #7 PR 7 · (low|medium|high) risk \d+\/100 · 1 of 5 tests to run/,
+      );
+      const id = await pullId(c, 7);
+      expect(told.href).toBe(`/pull-requests?project=${c.projectId}&pr=${id}`);
+      // only that pull request was read, not every open one
+      expect(new Set(github.seen.filter((x) => x === 'acme/web'))).toEqual(
+        new Set(['acme/web']),
+      );
+      expect(items(await call(c, 'get', '')).map((p) => p.number)).toEqual([7]);
+
+      // a new commit with the same diff: the analysis moves to it, no new AI call
+      const calls = t.llm.calls.length;
+      github.pulls.get(7)!.headSha = 'sha-7-rebased';
+      await send(event('synchronize', 7)).expect(202);
+      await inbox(c, 2);
+      expect(t.llm.calls.length).toBe(calls);
+      const d = (await call(c, 'get', `/${id}`).expect(200)).body
+        .data as Detail;
+      expect(d.analysis!.outdated).toBe(false);
+
+      // closed: saved at once, not analyzed
+      github.pulls.get(7)!.state = 'merged';
+      await send(event('closed', 7)).expect(202);
+      let state = '';
+      for (let i = 0; i < 50 && state !== 'merged'; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        state = (
+          (await call(c, 'get', `/${id}`).expect(200)).body.data as Detail
+        ).state;
+      }
+      expect(state).toBe('merged');
+      expect(t.llm.calls.length).toBe(calls);
+    });
+
+    it('tells when an automatic analysis fails', async () => {
+      const c = await setup();
+      const send = await hooked(c);
+      await call(c, 'post', '/sync');
+      const original = github.pullFiles.bind(github);
+      github.pullFiles = () =>
+        Promise.reject(new GithubRepoError('Server Error', 500));
+      try {
+        await send(event('synchronize', 9)).expect(202);
+        const [told] = await inbox(c, 1);
+        expect(told.title).toBe('A pull request could not be analyzed');
+        expect(told.body).toContain('web #9');
+        expect(told.href).toContain('&pr=');
+      } finally {
+        github.pullFiles = original;
+      }
+    });
   });
 });
