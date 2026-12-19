@@ -13,7 +13,7 @@ export const AuthErrors = {
     new AppException(
       HttpStatus.UNAUTHORIZED,
       'INVALID_CREDENTIALS',
-      'Incorrect email or password.',
+      'Email or password is incorrect. Check them and try again.',
     ),
   emailNotVerified: (email: string) =>
     new AppException(
