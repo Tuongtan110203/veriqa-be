@@ -145,7 +145,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   `src/modules/mcp/`: `POST /mcp` (official `@modelcontextprotocol/sdk`, stateless Streamable HTTP, JSON), 8 tools,
   `GET/PATCH /workspaces/:id/mcp` + `/activity`; API-token scopes `mcp:read|run|write`; calls logged in `audit_log`.
   Off until an admin enables it. Effective permission = min(workspace setting, token scope, token creator's current
-  role). `analyze_failure` only calls the AI (spends budget) with run permission. OAuth for MCP clients not built
+  role). (Tool names below are pre-2026-12-20; see Decisions.) `analyze_failure` only calls the AI (spends budget) with run permission. OAuth for MCP clients not built
   (API key header only). FE: Settings → MCP Server on the real API.
   `0005_integrations.sql` applied to dev + test (`credentials_encrypted` changed bytea → text before apply).
   Phase 5 is complete (Testomat import dropped, Notion import done).
@@ -198,6 +198,19 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   other screens still use `lib/mock-data.ts` by design.
 
 ## Decisions
+
+- 2026-12-20 — **MCP tools rebuilt like Testomat's connector** (user's call): one tool per kind of data — `help`, `projects`,
+  `suites`, `tests`, `tags`, `runs`, `results`, `requirements`, `bugs`, `failures`, `scripts`, `healing`, `visual`,
+  `pull_requests`, `explorations` — each with a `command` (`list|get|create|update|delete|…`); `mcp.catalog.ts` gives every
+  command its own access level, so lower levels see the same tools with fewer commands. Admins switch off `tool` or
+  `tool.command` (`0026_mcp_tool_commands.sql` mapped saved old names; unknown names are ignored on read). Old names
+  (`search_test_cases` …) are gone — clients must reconnect. Things are named as people do (`PAY`, `PAY-12`, run `12`,
+  `BUG-4`, suite name, email/"me"), resolved in `McpLookupService`. New: full manual run flow (`runs` create/complete/rerun,
+  `results` update/update_step/comment), suites/tags CRUD, test delete/restore/history/bulk, requirements create from text +
+  link, bug update/delete/comment, failures update/quarantine; `count` + `group_by` on tests/runs/bugs lists. `failures get`
+  never calls the AI; `analyze`/`analyze_run`/`requirements analyze` are run-level. `bugs update` refuses a resolution on an
+  open bug (the REST API silently drops it). Settings → MCP lists tools with expandable commands and a "Claude (web &
+  desktop)" custom-connector tab. Not tried with claude.ai for real (needs a public `API_URL`).
 
 - 2026-12-19 — **PR Impact phase B**: change sets (`0025`: `pr_change_sets`, `pull_requests.change_set_id/_manual`,
   `pr_impact_analyses.change_set`, `project_services.contract_paths`). Grouped on sync by the same branch name or a ticket
@@ -405,10 +418,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0025 (2026-12-19).
+  that lacks migrations the code already has. Dev and test both have 0000–0026 (2026-12-20; 0026 is data only).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
-  `failure-analysis` also fails (empty flaky list), cause not found.
+  `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
+  rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
+  depends on the random order of case numbers), `permissions` (viewer writes), `bugs-slack` (1).
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

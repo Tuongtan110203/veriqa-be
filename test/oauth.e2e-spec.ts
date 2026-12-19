@@ -203,7 +203,8 @@ describe('OAuth for MCP clients (e2e)', () => {
     const t = await signIn();
     expect(t).toMatchObject({ scope: 'mcp:write', expires_in: 3600 });
     const listed = await tools(t.access_token).expect(200);
-    expect(JSON.stringify(listed.body)).toContain('create_test_case');
+    // a write-level token: the tests tool offers its write commands
+    expect(JSON.stringify(listed.body)).toContain('bulk_create');
     // it is only an MCP token: CI endpoints refuse it
     await ctx
       .http()

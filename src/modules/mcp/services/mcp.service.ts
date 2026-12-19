@@ -31,10 +31,22 @@ export class McpService {
 
     // The server only registers allowed tools; record attempts at the others before it refuses them.
     const body = req.body as
-      { method?: string; params?: { name?: unknown } } | undefined;
+      | {
+          method?: string;
+          params?: { name?: unknown; arguments?: { command?: unknown } };
+        }
+      | undefined;
     const called = body?.method === 'tools/call' ? body.params?.name : null;
-    if (typeof called === 'string' && !toolAllowed(ctx, called))
-      await this.tools.log(ctx, called, false, 'Blocked: tool not allowed');
+    const command = body?.params?.arguments?.command;
+    if (typeof called === 'string' && !toolAllowed(ctx, called, command))
+      await this.tools.log(
+        ctx,
+        typeof command === 'string'
+          ? `${called}.${command.slice(0, 30)}`
+          : called,
+        false,
+        'Blocked: tool or command not allowed',
+      );
 
     const server = this.tools.server(ctx);
     const transport = new StreamableHTTPServerTransport({

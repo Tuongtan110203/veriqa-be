@@ -69,6 +69,19 @@ export type CaseFilters = {
   unautomated?: boolean;
   ownerId?: string;
 };
+/** What `countBy` can split live cases by. */
+export const CASE_GROUPS = [
+  'status',
+  'priority',
+  'type',
+  'last_result',
+  'automated',
+  'suite',
+  'owner',
+  'tag',
+] as const;
+export type CaseGroup = (typeof CASE_GROUPS)[number];
+
 export const CASE_SORTS = [
   'number',
   'title',
@@ -229,6 +242,53 @@ export class TestCasesRepository {
         deprecated: row.deprecated,
       },
     };
+  }
+
+  /** How many cases match, split by one field (a case with two tags counts under both for `tag`). */
+  async countBy(
+    projectId: string,
+    filters: CaseFilters,
+    by: CaseGroup,
+    db: Executor = this.db,
+  ) {
+    const where = this.where(projectId, filters);
+    const n = sql<number>`count(*)::int`;
+    let rows: { key: string | null; n: number }[];
+    if (by === 'tag') {
+      const key = sql<string | null>`${tags.name}::text`;
+      rows = await db
+        .select({ key, n })
+        .from(c)
+        .innerJoin(projects, eq(projects.id, c.projectId))
+        .innerJoin(testCaseTags, eq(testCaseTags.testCaseId, c.id))
+        .innerJoin(tags, eq(tags.id, testCaseTags.tagId))
+        .where(where)
+        .groupBy(tags.name);
+    } else {
+      const key = {
+        status: sql<string | null>`${c.status}::text`,
+        priority: sql<string | null>`${c.priority}::text`,
+        type: sql<string | null>`${c.type}::text`,
+        last_result: sql<string | null>`${c.lastResult}::text`,
+        automated: sql<string | null>`${c.automated}::text`,
+        suite: sql<string | null>`${suites.name}::text`,
+        owner: sql<string | null>`${users.email}::text`,
+      }[by];
+      rows = await db
+        .select({ key, n })
+        .from(c)
+        .innerJoin(projects, eq(projects.id, c.projectId))
+        .leftJoin(suites, eq(suites.id, c.suiteId))
+        .leftJoin(users, eq(users.id, c.ownerId))
+        .where(where)
+        .groupBy(key);
+    }
+    const [{ total }] = await db
+      .select({ total: n })
+      .from(c)
+      .innerJoin(projects, eq(projects.id, c.projectId))
+      .where(where);
+    return { total, rows };
   }
 
   /** One page of cases plus the total matching the filters. */

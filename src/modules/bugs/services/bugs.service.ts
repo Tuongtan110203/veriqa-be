@@ -11,7 +11,11 @@ import type {
   ListBugsQuery,
   UpdateBugDto,
 } from '../dto/bugs.dto';
-import { BugsRepository } from '../repositories/bugs.repository';
+import {
+  type BugFilters,
+  type BugGroup,
+  BugsRepository,
+} from '../repositories/bugs.repository';
 import { BugAttachmentsService } from './bug-attachments.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
@@ -63,24 +67,33 @@ export class BugsService {
     const pageSize = q.pageSize ?? 20;
     const { items, total } = await this.bugs.list(
       projectId,
-      {
-        q: q.q || undefined,
-        status: q.status,
-        severity: q.severity,
-        assigneeId:
-          q.assignee === 'me'
-            ? undefined
-            : q.assignee === 'none'
-              ? null
-              : q.assignee,
-        mineId: q.assignee === 'me' ? m.userId : undefined,
-        resultId: q.resultId,
-        clusterId: q.clusterId,
-        testCaseId: q.testCaseId,
-      },
+      this.filters(m, q),
       { page, pageSize },
     );
     return new WithMeta(items, { page, pageSize, total });
+  }
+
+  /** Matching bugs counted per value of one field (MCP `count` + `group_by`). */
+  countBy(m: Membership, projectId: string, q: ListBugsQuery, by: BugGroup) {
+    return this.bugs.countBy(projectId, this.filters(m, q), by);
+  }
+
+  private filters(m: Membership, q: ListBugsQuery): BugFilters {
+    return {
+      q: q.q || undefined,
+      status: q.status,
+      severity: q.severity,
+      assigneeId:
+        q.assignee === 'me'
+          ? undefined
+          : q.assignee === 'none'
+            ? null
+            : q.assignee,
+      mineId: q.assignee === 'me' ? m.userId : undefined,
+      resultId: q.resultId,
+      clusterId: q.clusterId,
+      testCaseId: q.testCaseId,
+    };
   }
 
   async get(projectId: string, bugId: string) {

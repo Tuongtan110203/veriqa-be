@@ -20,6 +20,24 @@ export const McpErrors = {
       'INVALID_API_TOKEN',
       'The person who created this API token is no longer a member of the workspace.',
     ),
+  memberNotFound: (who: string) =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'MEMBER_NOT_FOUND',
+      `No workspace member matches "${who}". Use an email address, "me" or "none".`,
+    ),
+  ambiguous: (what: string, ref: string, options: string[]) =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'AMBIGUOUS_REFERENCE',
+      `More than one ${what} matches "${ref}". Use one of these ids: ${options.slice(0, 10).join(', ')}.`,
+    ),
+  notFound: (what: string, ref: string) =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'NOT_FOUND',
+      `No ${what} matches "${ref}".`,
+    ),
   methodNotAllowed: () =>
     new AppException(
       HttpStatus.METHOD_NOT_ALLOWED,

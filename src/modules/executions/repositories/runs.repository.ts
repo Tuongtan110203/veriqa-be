@@ -69,6 +69,8 @@ export type RunFilters = {
   runGroupId?: string;
   q?: string;
 };
+export const RUN_GROUPS = ['status', 'kind', 'environment'] as const;
+export type RunGroup = (typeof RUN_GROUPS)[number];
 /** A test case copied into a manual run. */
 export type CaseSnapshot = {
   id: string;
@@ -133,6 +135,46 @@ export class RunsRepository {
     page: { page: number; pageSize: number },
     db: Executor = this.db,
   ) {
+    const where = this.where(projectId, f);
+    const [items, [{ total }]] = await Promise.all([
+      db
+        .select(this.columns())
+        .from(r)
+        .leftJoin(users, eq(users.id, r.triggeredBy))
+        .where(where)
+        .orderBy(desc(r.number))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(r)
+        .where(where),
+    ]);
+    return { items, total };
+  }
+
+  /** How many runs match, split by one field. */
+  async countBy(
+    projectId: string,
+    f: RunFilters,
+    by: RunGroup,
+    db: Executor = this.db,
+  ) {
+    const where = this.where(projectId, f);
+    const key = {
+      status: sql<string | null>`${r.status}::text`,
+      kind: sql<string | null>`${r.kind}::text`,
+      environment: sql<string | null>`${r.environment}::text`,
+    }[by];
+    const n = sql<number>`count(*)::int`;
+    const [rows, [{ total }]] = await Promise.all([
+      db.select({ key, n }).from(r).where(where).groupBy(key),
+      db.select({ total: n }).from(r).where(where),
+    ]);
+    return { total, rows };
+  }
+
+  private where(projectId: string, f: RunFilters) {
     const w: (SQL | undefined)[] = [eq(r.projectId, projectId)];
     if (f.kind) w.push(eq(r.kind, f.kind));
     if (f.status?.length) w.push(inArray(r.status, f.status));
@@ -150,22 +192,7 @@ export class RunsRepository {
         ),
       );
     }
-    const where = and(...w);
-    const [items, [{ total }]] = await Promise.all([
-      db
-        .select(this.columns())
-        .from(r)
-        .leftJoin(users, eq(users.id, r.triggeredBy))
-        .where(where)
-        .orderBy(desc(r.number))
-        .limit(page.pageSize)
-        .offset((page.page - 1) * page.pageSize),
-      db
-        .select({ total: sql<number>`count(*)::int` })
-        .from(r)
-        .where(where),
-    ]);
-    return { items, total };
+    return and(...w);
   }
 
   async find(projectId: string, runId: string, db: Executor = this.db) {

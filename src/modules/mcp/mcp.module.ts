@@ -15,7 +15,12 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { McpSettingsController } from './controllers/mcp-settings.controller';
 import { McpController } from './controllers/mcp.controller';
 import { McpRepository } from './repositories/mcp.repository';
+import { McpInsightTools } from './services/mcp-insight-tools.service';
+import { McpLookupService } from './services/mcp-lookup.service';
+import { McpRunTools } from './services/mcp-run-tools.service';
 import { McpSettingsService } from './services/mcp-settings.service';
+import { McpTestTools } from './services/mcp-test-tools.service';
+import { McpTrackingTools } from './services/mcp-tracking-tools.service';
 import { McpToolsService } from './services/mcp-tools.service';
 import { McpService } from './services/mcp.service';
 
@@ -37,7 +42,17 @@ import { McpService } from './services/mcp.service';
     FailureAnalysisModule,
   ],
   controllers: [McpController, McpSettingsController],
-  providers: [McpRepository, McpSettingsService, McpToolsService, McpService],
+  providers: [
+    McpRepository,
+    McpSettingsService,
+    McpLookupService,
+    McpTestTools,
+    McpRunTools,
+    McpTrackingTools,
+    McpInsightTools,
+    McpToolsService,
+    McpService,
+  ],
   exports: [McpSettingsService],
 })
 export class McpModule {}

@@ -277,8 +277,12 @@ describe('project roles (e2e)', () => {
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'create_test_case',
-            arguments: { project: key, title: 'From an agent' },
+            name: 'tests',
+            arguments: {
+              command: 'create',
+              project: key,
+              title: 'From an agent',
+            },
           },
         })
         .expect(200);

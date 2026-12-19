@@ -28,7 +28,12 @@ import {
   type RunChange,
   RunActivityRepository,
 } from '../repositories/run-activity.repository';
-import { type RunRow, RunsRepository } from '../repositories/runs.repository';
+import {
+  type RunFilters,
+  type RunGroup,
+  type RunRow,
+  RunsRepository,
+} from '../repositories/runs.repository';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
 
@@ -61,16 +66,25 @@ export class RunsService {
     const pageSize = q.pageSize ?? 25;
     const { items, total } = await this.runs.list(
       projectId,
-      {
-        kind: q.kind,
-        status: q.status,
-        environment: q.environment,
-        runGroupId: q.runGroupId,
-        q: q.q,
-      },
+      this.filters(q),
       { page, pageSize },
     );
     return new WithMeta(items, { page, pageSize, total });
+  }
+
+  /** Matching runs counted per value of one field (MCP `count` + `group_by`). */
+  countBy(projectId: string, q: ListRunsQuery, by: RunGroup) {
+    return this.runs.countBy(projectId, this.filters(q), by);
+  }
+
+  private filters(q: ListRunsQuery): RunFilters {
+    return {
+      kind: q.kind,
+      status: q.status,
+      environment: q.environment,
+      runGroupId: q.runGroupId,
+      q: q.q,
+    };
   }
 
   async get(projectId: string, runId: string) {

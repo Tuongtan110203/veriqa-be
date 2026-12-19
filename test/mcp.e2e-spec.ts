@@ -8,6 +8,11 @@ type Ctx = Awaited<ReturnType<typeof createTestApp>>;
 type ToolReply = {
   result: { isError?: boolean; content: { text: string }[] };
 };
+type ListedTool = {
+  name: string;
+  inputSchema: { properties: Record<string, { enum?: string[] }> };
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+};
 
 const ANALYSIS = {
   title: 'Step-up returns 500',
@@ -18,6 +23,24 @@ const ANALYSIS = {
   investigationSteps: ['Check logs'],
   fixes: [{ title: 'Fallback', detail: 'Use default', target: 'risk.ts' }],
 };
+
+const ALL_TOOLS = [
+  'bugs',
+  'explorations',
+  'failures',
+  'healing',
+  'help',
+  'projects',
+  'pull_requests',
+  'requirements',
+  'results',
+  'runs',
+  'scripts',
+  'suites',
+  'tags',
+  'tests',
+  'visual',
+];
 
 describe('MCP server (e2e)', () => {
   let ctx: Ctx;
@@ -45,17 +68,21 @@ describe('MCP server (e2e)', () => {
     };
     const payId = await project('PAY');
     const webId = await project('WEB');
-    await ctx
+    const tc = await ctx
       .http()
       .post(`/projects/${payId}/test-cases`)
       .set('Cookie', owner.cookie)
       .send({
         title: 'Top up wallet',
+        status: 'active',
         tags: ['smoke'],
-        steps: [{ action: 'Open top-up', expected: 'Form shows' }],
+        steps: [
+          { action: 'Open top-up', expected: 'Form shows' },
+          { action: 'Pay 10', expected: 'Balance +10' },
+        ],
       })
       .expect(201);
-    return { owner, payId, webId };
+    return { owner, payId, webId, topUp: tc.body.data.code as string };
   }
 
   const enable = (
@@ -102,14 +129,40 @@ describe('MCP server (e2e)', () => {
     return {
       isError: !!result.isError,
       text,
+
       data: result.isError ? null : JSON.parse(text),
     };
   }
 
-  const toolNames = async (bearer: string) => {
-    const res = await rpc(bearer, 'tools/list').expect(200);
-    return (res.body.result.tools as { name: string }[]).map((t) => t.name);
-  };
+  /** A call that must succeed; returns its data. */
+
+  async function ok(
+    bearer: string,
+    name: string,
+    args: object = {},
+  ): Promise<any> {
+    const res = await call(bearer, name, args);
+    if (res.isError) throw new Error(`${name}: ${res.text}`);
+    return res.data;
+  }
+
+  const listTools = async (bearer: string) =>
+    (await rpc(bearer, 'tools/list').expect(200)).body.result
+      .tools as ListedTool[];
+  const toolNames = async (bearer: string) =>
+    (await listTools(bearer)).map((t) => t.name).sort();
+  const commands = async (bearer: string, tool: string) =>
+    (await listTools(bearer)).find((t) => t.name === tool)?.inputSchema
+      .properties.command?.enum ?? null;
+
+  const activity = async (o: { cookie: string; workspaceId: string }) =>
+    (
+      await ctx
+        .http()
+        .get(`/workspaces/${o.workspaceId}/mcp/activity`)
+        .set('Cookie', o.cookie)
+        .expect(200)
+    ).body.data as { action: string; metadata: { ok: boolean } }[];
 
   it('answers the MCP handshake without the API envelope', async () => {
     const { owner } = await setup();
@@ -135,7 +188,8 @@ describe('MCP server (e2e)', () => {
       ((await rpc(bearer, 'tools/list').expect(status)).body as ErrorBody).error
         .code;
 
-    await ctx.http().post('/mcp').send({}).expect(401);
+    const unauth = await ctx.http().post('/mcp').send({}).expect(401);
+    expect(unauth.headers['www-authenticate']).toContain('resource_metadata');
     expect(await code('', 401)).toBe('INVALID_API_TOKEN');
     expect(await code('vq_live_nope', 401)).toBe('INVALID_API_TOKEN');
     // off by default
@@ -159,126 +213,183 @@ describe('MCP server (e2e)', () => {
     expect(await code(reader, 401)).toBe('INVALID_API_TOKEN');
   });
 
-  it('exposes the lowest of setting, scope and creator role', async () => {
+  it('one tool per kind of data; commands follow setting, scope and role', async () => {
     const { owner } = await setup();
     await enable(owner);
-    const read = [
-      'list_projects',
-      'search_test_cases',
-      'get_test_case',
-      'list_executions',
-      'get_execution',
-      'analyze_failure',
-      'list_requirements',
-      'get_requirement',
-      'list_bugs',
-      'get_bug',
-      'list_scripts',
-      'list_heal_events',
-      'get_heal_event',
-      'list_suites',
-      'get_script',
-      'list_visual_checks',
-      'get_visual_check',
-      'list_pull_requests',
-      'get_pull_request',
-      'list_explorations',
-      'get_exploration',
-    ];
-    expect((await toolNames(await token(owner, ['mcp:read']))).sort()).toEqual(
-      [...read].sort(),
-    );
-    expect((await toolNames(await token(owner, ['mcp:run']))).sort()).toEqual(
-      [...read, 'run_tests'].sort(),
-    );
+    const reader = await token(owner, ['mcp:read']);
+    const runner = await token(owner, ['mcp:run']);
     const full = await token(owner, ['mcp:write']);
-    expect((await toolNames(full)).sort()).toEqual(
-      [
-        ...read,
-        'run_tests',
-        'create_test_case',
-        'update_test_case',
-        'create_project',
-        'create_bug',
-        'update_bug_status',
-      ].sort(),
-    );
 
+    // Every tool has read commands, so every level sees all tools …
+    for (const t of [reader, runner, full])
+      expect(await toolNames(t)).toEqual(ALL_TOOLS);
+    // … with fewer commands.
+    expect(await commands(reader, 'tests')).toEqual(['list', 'get', 'history']);
+    expect(await commands(reader, 'runs')).toEqual(['list', 'get']);
+    expect(await commands(runner, 'runs')).toEqual([
+      'list',
+      'get',
+      'trigger_ci',
+    ]);
+    expect(await commands(full, 'runs')).toEqual([
+      'list',
+      'get',
+      'create',
+      'update',
+      'complete',
+      'reopen',
+      'rerun',
+      'delete',
+      'trigger_ci',
+    ]);
+    // `help` has one command and takes no `command` argument.
+    expect(await commands(full, 'help')).toBeNull();
+
+    const tools = await listTools(full);
+    const ann = (n: string) => tools.find((t) => t.name === n)!.annotations;
+    expect(ann('scripts')).toMatchObject({ readOnlyHint: true });
+    expect(ann('tests')).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(
+      (await listTools(reader)).find((t) => t.name === 'tests')!.annotations,
+    ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+
+    // The workspace setting caps every token.
     await enable(owner, { permission: 'read' });
-    expect((await toolNames(full)).sort()).toEqual([...read].sort());
-    await enable(owner, { disabledTools: ['get_execution'] });
-    expect(await toolNames(full)).not.toContain('get_execution');
+    expect(await commands(full, 'tests')).toEqual(['list', 'get', 'history']);
 
-    // A call to a hidden tool fails and is logged.
+    // Switch off one command, or a whole tool.
+    await enable(owner, { disabledTools: ['runs.get', 'bugs'] });
+    expect(await commands(full, 'runs')).not.toContain('get');
+    expect(await toolNames(full)).not.toContain('bugs');
+
+    // A call to a switched-off command fails and is logged under tool.command.
     const res = await rpc(full, 'tools/call', {
-      name: 'get_execution',
-      arguments: { project: 'PAY', run: '1' },
+      name: 'runs',
+      arguments: { command: 'get', project: 'PAY', run: '1' },
     }).expect(200);
-    expect(JSON.stringify(res.body)).toMatch(/not found|disabled/i);
-    const log = await ctx
-      .http()
-      .get(`/workspaces/${owner.workspaceId}/mcp/activity`)
-      .set('Cookie', owner.cookie)
-      .expect(200);
-    expect(log.body.data[0]).toMatchObject({
-      action: 'mcp.get_execution',
+    expect(JSON.stringify(res.body)).toMatch(/invalid|not found|disabled/i);
+    expect((await activity(owner))[0]).toMatchObject({
+      action: 'mcp.runs.get',
       metadata: { ok: false, client: 'claude-code/2.0' },
     });
+    const hidden = await rpc(full, 'tools/call', {
+      name: 'bugs',
+      arguments: { command: 'list', project: 'PAY' },
+    }).expect(200);
+    expect(JSON.stringify(hidden.body)).toMatch(/not found|disabled/i);
+    expect((await activity(owner))[0].action).toBe('mcp.bugs.list');
 
-    // Demoted to viewer → read only; removed → token dead.
+    // Demoted to viewer → read commands only; removed → token dead.
     await ctx.db.execute(
       sql`update workspace_members set role = 'viewer' where user_id = ${owner.userId}`,
     );
     await ctx.db.execute(
       sql`update mcp_server_settings set permission = 'write', disabled_tools = '{}'`,
     );
-    expect(await toolNames(full)).toEqual(read);
+    expect(await commands(full, 'tests')).toEqual(['list', 'get', 'history']);
     await ctx.db.execute(
       sql`delete from workspace_members where user_id = ${owner.userId}`,
     );
     await rpc(full, 'tools/list').expect(401);
   });
 
-  it('reads projects, cases and runs, and keeps tenants apart', async () => {
-    const { owner, payId } = await setup();
+  it('reads projects and tests, counts them, and keeps tenants apart', async () => {
+    const { owner, payId, topUp } = await setup();
     await enable(owner);
     const t = await token(owner, ['mcp:read']);
 
-    const projects = await call(t, 'list_projects');
-    expect((projects.data as { key: string }[]).map((p) => p.key)).toEqual([
+    const projects = await ok(t, 'projects', { command: 'list' });
+    expect((projects as { key: string }[]).map((p) => p.key)).toEqual([
       'PAY',
       'WEB',
     ]);
+    const info = await ok(t, 'projects', { command: 'info', project: 'pay' });
+    expect(info).toMatchObject({
+      key: 'PAY',
+      test_cases: { total: 1 },
+      tags: [{ name: 'smoke', cases: 1 }],
+      members: [{ email: 'owner@veriqa.test', role: 'owner' }],
+      ci: null,
+    });
+    expect(info.environments).toContain('staging');
 
-    const found = await call(t, 'search_test_cases', {
+    const found = await ok(t, 'tests', {
+      command: 'list',
       project: 'pay',
       query: 'wallet',
       tags: ['smoke'],
     });
-    expect(found.data.total).toBe(1);
-    const code = found.data.cases[0].code as string;
+    expect(found).toMatchObject({ total: 1, page: 1 });
+    expect(found.items[0]).toMatchObject({ code: topUp, steps: 2 });
 
-    const one = await call(t, 'get_test_case', { project: payId, code });
-    expect(one.data.steps[0]).toMatchObject({ action: 'Open top-up' });
+    const counted = await ok(t, 'tests', {
+      command: 'list',
+      project: 'PAY',
+      count: true,
+      group_by: 'status',
+    });
+    expect(counted).toEqual({
+      total: 1,
+      group_by: 'status',
+      groups: { active: 1 },
+    });
     expect(
-      (await call(t, 'get_test_case', { project: 'PAY', code: 'PAY-999' }))
+      await ok(t, 'tests', { command: 'list', project: 'PAY', count: true }),
+    ).toEqual({ total: 1 });
+
+    const one = await ok(t, 'tests', {
+      command: 'get',
+      project: payId,
+      test: topUp,
+    });
+    expect(one.steps[0]).toMatchObject({ action: 'Open top-up' });
+
+    // Errors are readable tool results, never HTTP errors.
+    expect(
+      (await call(t, 'tests', { command: 'get', project: 'PAY' })).text,
+    ).toMatch(/^VALIDATION_FAILED: `test` is required/);
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'get',
+          project: 'PAY',
+          test: 'PAY-999999',
+        })
+      ).text,
+    ).toMatch(/NOT_FOUND/);
+    expect(
+      (await call(t, 'tests', { command: 'get', project: 'PAY', test: 'abc' }))
         .text,
-    ).toMatch(/^TEST_CASE_NOT_FOUND|NOT_FOUND/);
-    expect(
-      (await call(t, 'get_test_case', { project: 'PAY', code: 'abc' })).text,
     ).toMatch(/^VALIDATION_FAILED/);
     expect(
-      (await call(t, 'get_execution', { project: 'PAY', run: '99' })).isError,
+      (await call(t, 'runs', { command: 'get', project: 'PAY', run: '99' }))
+        .isError,
     ).toBe(true);
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'list',
+          project: 'PAY',
+          owner: 'x@y.z',
+        })
+      ).text,
+    ).toMatch(/^MEMBER_NOT_FOUND/);
 
-    // limit boundaries
-    for (const limit of [0, 51])
+    // per_page boundaries and an unknown command are refused by the schema.
+    for (const args of [
+      { command: 'list', project: 'PAY', per_page: 0 },
+      { command: 'list', project: 'PAY', per_page: 101 },
+      { command: 'drop', project: 'PAY' },
+    ])
       expect(
         JSON.stringify(
           (
             await rpc(t, 'tools/call', {
-              name: 'search_test_cases',
-              arguments: { project: 'PAY', limit },
+              name: 'tests',
+              arguments: args,
             }).expect(200)
           ).body,
         ),
@@ -286,9 +397,9 @@ describe('MCP server (e2e)', () => {
 
     // A token limited to one project does not see the other.
     const scoped = await token(owner, ['mcp:read'], payId);
-    expect((await call(scoped, 'list_projects')).data).toHaveLength(1);
+    expect(await ok(scoped, 'projects', { command: 'list' })).toHaveLength(1);
     expect(
-      (await call(scoped, 'search_test_cases', { project: 'WEB' })).text,
+      (await call(scoped, 'tests', { command: 'list', project: 'WEB' })).text,
     ).toMatch(/^PROJECT_NOT_FOUND/);
 
     // Another workspace's project stays invisible, by id and by key.
@@ -296,48 +407,402 @@ describe('MCP server (e2e)', () => {
     await enable(other);
     const evil = await token(other, ['mcp:write']);
     for (const project of [payId, 'PAY'])
-      expect((await call(evil, 'search_test_cases', { project })).text).toMatch(
-        /^PROJECT_NOT_FOUND/,
-      );
-    const activity = await ctx
+      expect(
+        (await call(evil, 'tests', { command: 'list', project })).text,
+      ).toMatch(/^PROJECT_NOT_FOUND/);
+    expect(
+      (
+        await call(evil, 'tests', {
+          command: 'delete',
+          project: payId,
+          test: topUp,
+        })
+      ).text,
+    ).toMatch(/^PROJECT_NOT_FOUND/);
+    // Not a member of the other workspace → its people can't be named either.
+    expect(
+      (
+        await call(evil, 'tests', {
+          command: 'list',
+          project: 'EVIL',
+          owner: 'owner@veriqa.test',
+        })
+      ).isError,
+    ).toBe(true);
+    await ctx
       .http()
       .get(`/workspaces/${owner.workspaceId}/mcp/activity`)
       .set('Cookie', other.cookie)
       .expect(404);
-    expect(activity.body.error.code).toBe('WORKSPACE_NOT_FOUND');
+
+    const help = await ok(t, 'help', { topic: 'ids' });
+    expect(Object.keys(help)).toEqual(['ids']);
   });
 
-  it('creates draft cases with the same validation as the API', async () => {
-    const { owner, payId } = await setup();
+  it('manages suites, tags and test cases with the same validation as the API', async () => {
+    const { owner, payId, topUp } = await setup();
     await enable(owner);
     const t = await token(owner, ['mcp:write']);
 
-    const ok = await call(t, 'create_test_case', {
+    const suite = await ok(t, 'suites', {
+      command: 'create',
+      project: 'PAY',
+      name: 'Wallet',
+    });
+    await ok(t, 'suites', {
+      command: 'create',
+      project: 'PAY',
+      name: 'Refunds',
+      parent: 'wallet',
+    });
+    const tree = await ok(t, 'suites', { command: 'list', project: 'PAY' });
+    expect(tree).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'Refunds', parent: 'Wallet' }),
+      ]),
+    );
+
+    const created = await ok(t, 'tests', {
+      command: 'create',
       project: 'PAY',
       title: '  Refund a payment  ',
+      suite: 'Refunds',
+      priority: 'high',
+      owner: 'me',
       steps: [{ action: 'Refund', expected: 'Refunded' }],
     });
-    expect(ok.data).toMatchObject({
+    expect(created).toMatchObject({
       title: 'Refund a payment',
       status: 'draft',
     });
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'create',
+          project: 'PAY',
+          title: 'ab',
+        })
+      ).text,
+    ).toMatch(/^VALIDATION_FAILED.*title/);
+    expect(
+      (await call(t, 'tests', { command: 'create', project: 'PAY' })).text,
+    ).toMatch(/`title` is required/);
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'create',
+          project: 'PAY',
+          title: 'Unknown suite',
+          suite: 'Nope',
+        })
+      ).text,
+    ).toMatch(/^SUITE_NOT_FOUND/);
 
-    const short = await call(t, 'create_test_case', {
+    const updated = await ok(t, 'tests', {
+      command: 'update',
       project: 'PAY',
-      title: 'ab',
+      test: created.code,
+      title: 'Refund a card payment',
+      tags: ['refund', 'card'],
     });
-    expect(short.text).toMatch(/^VALIDATION_FAILED.*title/);
+    expect(updated).toMatchObject({
+      title: 'Refund a card payment',
+      tags: ['card', 'refund'],
+    });
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'update',
+          project: 'PAY',
+          test: created.code,
+        })
+      ).text,
+    ).toMatch(/Nothing to change/);
 
+    const bulk = await ok(t, 'tests', {
+      command: 'bulk_create',
+      project: 'PAY',
+      cases: [
+        { title: 'Refund twice', suite: 'Refunds', tags: ['refund'] },
+        { title: 'Refund after 30 days', priority: 'low' },
+      ],
+    });
+    expect(bulk.created).toBe(2);
+    // all or nothing
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'bulk_create',
+          project: 'PAY',
+          cases: [{ title: 'Fine title' }, { title: 'x' }],
+        })
+      ).isError,
+    ).toBe(true);
+
+    await ok(t, 'tests', {
+      command: 'bulk_update',
+      project: 'PAY',
+      tests: [topUp, bulk.cases[1].code],
+      status: 'active',
+      add_tags: ['regression'],
+    });
+    const byTag = await ok(t, 'tests', {
+      command: 'list',
+      project: 'PAY',
+      count: true,
+      group_by: 'tag',
+    });
+    expect(byTag.groups).toMatchObject({ refund: 2, regression: 2, smoke: 1 });
+    const bySuite = await ok(t, 'tests', {
+      command: 'list',
+      project: 'PAY',
+      suite: 'Refunds',
+    });
+    expect(bySuite.total).toBe(2);
+
+    const inSuite = await ok(t, 'suites', {
+      command: 'get',
+      project: 'PAY',
+      suite: 'refunds',
+    });
+    expect(inSuite.total_cases).toBe(2);
+
+    // delete → hidden → restore → history has versions
+    await ok(t, 'tests', {
+      command: 'delete',
+      project: 'PAY',
+      test: created.code,
+    });
+    expect(
+      (
+        await call(t, 'tests', {
+          command: 'get',
+          project: 'PAY',
+          test: created.code,
+        })
+      ).text,
+    ).toMatch(/NOT_FOUND/);
+    await ok(t, 'tests', {
+      command: 'restore',
+      project: 'PAY',
+      test: created.code,
+    });
+    const history = await ok(t, 'tests', {
+      command: 'history',
+      project: 'PAY',
+      test: created.code,
+    });
+    expect(history.length).toBeGreaterThanOrEqual(3);
+
+    // tags
+    await ok(t, 'tags', {
+      command: 'update',
+      project: 'PAY',
+      tag: '#card',
+      color: '#4f46e5',
+    });
+    await ok(t, 'tags', { command: 'delete', project: 'PAY', tag: 'card' });
+    const tags = await ok(t, 'tags', { command: 'list', project: 'PAY' });
+    expect((tags as { name: string }[]).map((x) => x.name)).not.toContain(
+      'card',
+    );
+
+    // suites: rename, delete (cases stay, without suite)
+    await ok(t, 'suites', {
+      command: 'update',
+      project: 'PAY',
+      suite: suite.id,
+      name: 'E-wallet',
+    });
+    await ok(t, 'suites', {
+      command: 'delete',
+      project: 'PAY',
+      suite: 'E-wallet',
+    });
     const list = await ctx
       .http()
       .get(`/projects/${payId}/test-cases`)
       .set('Cookie', owner.cookie)
       .expect(200);
-    expect(list.body.data).toHaveLength(2);
+    expect(list.body.data).toHaveLength(4);
+
+    // Workspace admin only, never through a project-scoped token.
+    expect(
+      await ok(t, 'projects', { command: 'create', key: 'API', name: 'API' }),
+    ).toMatchObject({ key: 'API' });
+    const scoped = await token(owner, ['mcp:write'], payId);
+    expect(
+      (
+        await call(scoped, 'projects', {
+          command: 'create',
+          key: 'APX',
+          name: 'API x',
+        })
+      ).text,
+    ).toMatch(/^INSUFFICIENT_ROLE/);
+  });
+
+  it('runs a manual test run step by step', async () => {
+    const { owner, topUp } = await setup();
+    await enable(owner);
+    const t = await token(owner, ['mcp:write']);
+    const second = await ok(t, 'tests', {
+      command: 'create',
+      project: 'PAY',
+      title: 'Withdraw to bank',
+      status: 'active',
+      steps: [{ action: 'Withdraw', expected: 'Sent' }],
+    });
+
+    expect(
+      (
+        await call(t, 'runs', {
+          command: 'create',
+          project: 'PAY',
+          name: 'Smoke',
+        })
+      ).text,
+    ).toMatch(/`environment` is required/);
+    const run = await ok(t, 'runs', {
+      command: 'create',
+      project: 'PAY',
+      name: 'Smoke run',
+      environment: 'staging',
+      tests: [topUp, second.code],
+      assignee: 'owner@veriqa.test',
+    });
+    expect(run).toMatchObject({ kind: 'manual', total: 2, untested: 2 });
+
+    const tests = await ok(t, 'results', {
+      command: 'list',
+      project: 'PAY',
+      run: `RUN-${run.run}`,
+      assignee: 'me',
+    });
+    expect(tests.total).toBe(2);
+
+    // step 2 fails → the test fails
+    await ok(t, 'results', {
+      command: 'update_step',
+      project: 'PAY',
+      run: String(run.run),
+      test: topUp,
+      step: 1,
+      status: 'passed',
+    });
+    const step = await ok(t, 'results', {
+      command: 'update_step',
+      project: 'PAY',
+      run: String(run.run),
+      test: topUp,
+      step: 2,
+      status: 'failed',
+      actual: 'Balance unchanged',
+    });
+    expect(step).toMatchObject({ status: 'failed', step: { step: 2 } });
+    expect(
+      (
+        await call(t, 'results', {
+          command: 'update_step',
+          project: 'PAY',
+          run: String(run.run),
+          test: topUp,
+          step: 9,
+          status: 'passed',
+        })
+      ).text,
+    ).toMatch(/^STEP_NOT_FOUND/);
+
+    await ok(t, 'results', {
+      command: 'update',
+      project: 'PAY',
+      run: String(run.run),
+      test: topUp,
+      actual_result: 'Balance stays 0',
+    });
+    await ok(t, 'results', {
+      command: 'comment',
+      project: 'PAY',
+      run: String(run.run),
+      test: topUp,
+      body: 'Seen on Android too',
+    });
+    const detail = await ok(t, 'results', {
+      command: 'get',
+      project: 'PAY',
+      run: String(run.run),
+      test: topUp,
+    });
+    expect(detail).toMatchObject({
+      status: 'failed',
+      actual_result: 'Balance stays 0',
+      comments: [{ body: 'Seen on Android too' }],
+    });
+    expect(detail.steps[1]).toMatchObject({ step: 2, status: 'failed' });
+
+    await ok(t, 'results', {
+      command: 'bulk_update',
+      project: 'PAY',
+      run: String(run.run),
+      tests: [second.code],
+      status: 'passed',
+    });
+    // flaky can be filtered on, never set
+    expect(
+      (
+        await call(t, 'results', {
+          command: 'update',
+          project: 'PAY',
+          run: String(run.run),
+          test: second.code,
+          status: 'flaky',
+        })
+      ).text,
+    ).toMatch(/^VALIDATION_FAILED.*status/);
+
+    const done = await ok(t, 'runs', {
+      command: 'complete',
+      project: 'PAY',
+      run: String(run.run),
+    });
+    expect(done).toMatchObject({ status: 'failed', passed: 1, failed: 1 });
+    expect(
+      (
+        await call(t, 'results', {
+          command: 'update',
+          project: 'PAY',
+          run: String(run.run),
+          test: topUp,
+          status: 'passed',
+        })
+      ).isError,
+    ).toBe(true);
+
+    const again = await ok(t, 'runs', {
+      command: 'rerun',
+      project: 'PAY',
+      run: String(run.run),
+    });
+    expect(again).toMatchObject({ total: 1, status: 'running' });
+
+    const byStatus = await ok(t, 'runs', {
+      command: 'list',
+      project: 'PAY',
+      count: true,
+      group_by: 'status',
+    });
+    expect(byStatus).toMatchObject({
+      total: 2,
+      groups: { failed: 1, running: 1 },
+    });
+    await ok(t, 'runs', { command: 'delete', project: 'PAY', run: again.id });
+    expect(
+      (await ok(t, 'runs', { command: 'list', project: 'PAY' })).total,
+    ).toBe(1);
   });
 
   it('reports failures; only a run-level connection spends AI budget', async () => {
-    const { owner, payId } = await setup();
+    const { owner, payId, topUp } = await setup();
     await enable(owner);
     const ciToken = await token(owner, ['results:write'], payId);
     const run = await ctx
@@ -346,7 +811,7 @@ describe('MCP server (e2e)', () => {
       .set('Authorization', `Bearer ${ciToken}`)
       .send({ name: 'CI', environment: 'staging' })
       .expect(201);
-    const runId = run.body.data.runId ?? run.body.data.id;
+    const runId = (run.body.data.runId ?? run.body.data.id) as string;
     await ctx
       .http()
       .post(`/ingest/projects/${payId}/runs/${runId}/results`)
@@ -354,7 +819,7 @@ describe('MCP server (e2e)', () => {
       .send({
         results: [
           {
-            title: 'Top up wallet',
+            title: `Top up wallet @${topUp}`,
             status: 'failed',
             errorMessage: 'Expected 200, got 500',
             stackTrace: 'at pay.spec.ts:10',
@@ -366,12 +831,17 @@ describe('MCP server (e2e)', () => {
       });
 
     const reader = await token(owner, ['mcp:read']);
-    const runs = await call(reader, 'list_executions', { project: 'PAY' });
-    const exec = await call(reader, 'get_execution', {
+    const runs = await ok(reader, 'runs', {
+      command: 'list',
       project: 'PAY',
-      run: `RUN-${runs.data[0].run as number}`,
+      kind: 'automated',
     });
-    expect(exec.data.failures[0].error).toContain('got 500');
+    const exec = await ok(reader, 'runs', {
+      command: 'get',
+      project: 'PAY',
+      run: `RUN-${runs.items[0].run as number}`,
+    });
+    expect(exec.failures[0].error).toContain('got 500');
 
     ctx.llm.queue.push({
       json: ANALYSIS,
@@ -387,15 +857,25 @@ describe('MCP server (e2e)', () => {
     const llmCalls = ctx.llm.calls.length;
     await ctx.db.execute(sql`update failure_clusters set ai_job_id = null`);
 
-    const clusters = await call(reader, 'analyze_failure', { project: 'PAY' });
-    expect(clusters.data.clusters).toHaveLength(1);
-    const code = clusters.data.clusters[0].code as string;
-    const readOnly = await call(reader, 'analyze_failure', {
+    const clusters = await ok(reader, 'failures', {
+      command: 'list',
+      project: 'PAY',
+    });
+    expect(clusters.items).toHaveLength(1);
+    const code = clusters.items[0].failure as string;
+    const readOnly = await ok(reader, 'failures', {
+      command: 'get',
       project: 'PAY',
       failure: code,
     });
-    expect(readOnly.data.analyzed).toBe(false);
+    expect(readOnly.analyzed).toBe(false);
     expect(ctx.llm.calls.length).toBe(llmCalls);
+    // a read-only connection cannot even ask
+    expect(await commands(reader, 'failures')).toEqual([
+      'list',
+      'get',
+      'flaky',
+    ]);
 
     ctx.llm.queue.push({
       json: ANALYSIS,
@@ -404,17 +884,186 @@ describe('MCP server (e2e)', () => {
       outputTokens: 10,
     });
     const runner = await token(owner, ['mcp:run']);
-    const analyzed = await call(runner, 'analyze_failure', {
+    const analyzed = await call(runner, 'failures', {
+      command: 'analyze',
       project: 'PAY',
       failure: code,
     });
     expect(analyzed.text).toContain('product_bug');
     expect(ctx.llm.calls.length).toBe(llmCalls + 1);
 
+    const writer = await token(owner, ['mcp:write']);
+    const triaged = await ok(writer, 'failures', {
+      command: 'update',
+      project: 'PAY',
+      failure: code,
+      status: 'investigating',
+      assignee: 'me',
+    });
+    expect(triaged.status).toBe('investigating');
+    await ok(writer, 'failures', {
+      command: 'quarantine',
+      project: 'PAY',
+      test: topUp,
+      quarantined: true,
+    });
+    const flaky = await ok(reader, 'failures', {
+      command: 'flaky',
+      project: 'PAY',
+      quarantined_only: true,
+    });
+    expect(JSON.stringify(flaky)).toContain(topUp);
+
     // CI not connected → readable tool error
-    expect((await call(runner, 'run_tests', { project: 'PAY' })).text).toMatch(
-      /^CI_NOT_CONNECTED/,
+    expect(
+      (await call(runner, 'runs', { command: 'trigger_ci', project: 'PAY' }))
+        .text,
+    ).toMatch(/^CI_NOT_CONNECTED/);
+  });
+
+  it('tracks requirements and bugs', async () => {
+    const { owner, payId, topUp } = await setup();
+    await enable(owner);
+    const t = await token(owner, ['mcp:write']);
+
+    const req = await ok(t, 'requirements', {
+      command: 'create',
+      project: 'PAY',
+      title: 'Wallet top-up',
+      text: '# Top-up\n\nA user can top up the wallet with a card. The balance grows at once.',
+    });
+    expect(req).toMatchObject({ title: 'Wallet top-up', linked_tests: [] });
+    // analysis needs the run-level command; a write token has it, a read one has no create at all
+    const linked = await ok(t, 'requirements', {
+      command: 'link',
+      project: 'PAY',
+      requirement: req.requirement,
+      test: topUp,
+    });
+    expect(linked.linked_tests).toHaveLength(1);
+    await ok(t, 'requirements', {
+      command: 'update',
+      project: 'PAY',
+      requirement: req.id,
+      module: 'Wallet',
+    });
+    const list = await ok(t, 'requirements', {
+      command: 'list',
+      project: 'PAY',
+    });
+    expect(list[0]).toMatchObject({ module: 'Wallet' });
+    const unlinked = await ok(t, 'requirements', {
+      command: 'unlink',
+      project: 'PAY',
+      requirement: req.requirement,
+      test: topUp,
+    });
+    expect(unlinked.linked_tests).toHaveLength(0);
+
+    const bug = await ok(t, 'bugs', {
+      command: 'create',
+      project: 'PAY',
+      title: 'Top-up times out',
+      severity: 'high',
+      test: topUp,
+      assignee: 'me',
+      steps_to_reproduce: '1. Top up 10',
+    });
+    expect(bug).toMatchObject({
+      status: 'open',
+      test: topUp,
+      assignee: 'Owner',
+    });
+    await ok(t, 'bugs', {
+      command: 'create',
+      project: 'PAY',
+      title: 'Typo on receipt',
+      severity: 'low',
+    });
+    const bySeverity = await ok(t, 'bugs', {
+      command: 'list',
+      project: 'PAY',
+      count: true,
+      group_by: 'severity',
+    });
+    expect(bySeverity.groups).toEqual({ high: 1, low: 1 });
+    // "me" = developer or QA (the reporter verifies by default); an email = the developer only
+    const mine = await ok(t, 'bugs', {
+      command: 'list',
+      project: 'PAY',
+      assignee: 'me',
+    });
+    expect(mine.total).toBe(2);
+    const fixing = await ok(t, 'bugs', {
+      command: 'list',
+      project: 'PAY',
+      assignee: 'owner@veriqa.test',
+    });
+    expect(fixing.total).toBe(1);
+
+    expect(
+      (
+        await call(t, 'bugs', {
+          command: 'update',
+          project: 'PAY',
+          bug: bug.bug,
+          resolution: 'fixed',
+        })
+      ).isError,
+    ).toBe(true);
+    const fixed = await ok(t, 'bugs', {
+      command: 'update',
+      project: 'PAY',
+      bug: bug.bug,
+      status: 'resolved',
+      resolution: 'fixed',
+      fixed_in_version: '1.2.0',
+    });
+    expect(fixed).toMatchObject({
+      status: 'resolved',
+      resolution: 'fixed',
+      fixed_in_version: '1.2.0',
+    });
+    const commented = await ok(t, 'bugs', {
+      command: 'comment',
+      project: 'PAY',
+      bug: bug.bug,
+      body: 'Verified on staging',
+    });
+    expect(commented.comments[0]).toMatchObject({
+      body: 'Verified on staging',
+    });
+    await ok(t, 'bugs', { command: 'delete', project: 'PAY', bug: bug.id });
+    expect(
+      (await call(t, 'bugs', { command: 'get', project: 'PAY', bug: bug.bug }))
+        .text,
+    ).toMatch(/NOT_FOUND/);
+
+    // The read-only tools answer on an empty project.
+    expect(await ok(t, 'scripts', { command: 'list', project: payId })).toEqual(
+      [],
     );
+    expect(
+      await ok(t, 'healing', { command: 'list', project: payId }),
+    ).toMatchObject({ events: [] });
+    expect(
+      await ok(t, 'visual', { command: 'list', project: payId }),
+    ).toMatchObject({ total: 0, items: [] });
+    expect(
+      await ok(t, 'pull_requests', { command: 'list', project: payId }),
+    ).toMatchObject({ connected: false, items: [] });
+    expect(
+      await ok(t, 'explorations', { command: 'list', project: payId }),
+    ).toEqual([]);
+    expect(
+      (
+        await call(t, 'visual', {
+          command: 'get',
+          project: payId,
+          snapshot: 'x',
+        })
+      ).text,
+    ).toMatch(/^NOT_FOUND/);
   });
 
   it('works with the official MCP client over real HTTP', async () => {
@@ -430,10 +1079,10 @@ describe('MCP server (e2e)', () => {
         { requestInit: { headers: { Authorization: `Bearer ${bearer}` } } },
       ),
     );
-    expect((await client.listTools()).tools).toHaveLength(21);
+    expect((await client.listTools()).tools).toHaveLength(ALL_TOOLS.length);
     const reply = await client.callTool({
-      name: 'list_projects',
-      arguments: {},
+      name: 'projects',
+      arguments: { command: 'list' },
     });
     expect(JSON.stringify(reply.content)).toContain('PAY');
     await client.close();
@@ -452,12 +1101,23 @@ describe('MCP server (e2e)', () => {
       permission: 'read',
       disabledTools: [],
     });
-    expect(first.body.data.tools).toHaveLength(27);
+    expect(first.body.data.tools).toHaveLength(ALL_TOOLS.length);
+    expect(
+      (first.body.data.tools as { name: string; commands: unknown[] }[]).find(
+        (x) => x.name === 'tests',
+      )!.commands,
+    ).toEqual(
+      expect.arrayContaining([
+        { name: 'delete', access: 'write', description: expect.any(String) },
+      ]),
+    );
     await ctx.http().get(url).expect(401);
 
     for (const body of [
       { permission: 'admin' },
       { disabledTools: ['drop_database'] },
+      { disabledTools: ['get_execution'] },
+      { disabledTools: ['help.read'] },
       { enabled: null },
       { enabled: 'yes' },
       { extra: 1 },
@@ -468,6 +1128,23 @@ describe('MCP server (e2e)', () => {
         .set('Cookie', owner.cookie)
         .send(body)
         .expect(400);
+    await ctx
+      .http()
+      .patch(url)
+      .set('Cookie', owner.cookie)
+      .send({ disabledTools: ['tests.delete', 'visual'] })
+      .expect(200);
+
+    // Names from the old catalogue left in the database are ignored.
+    await ctx.db.execute(
+      sql`update mcp_server_settings set disabled_tools = '{get_execution,tests.delete}'`,
+    );
+    const again = await ctx
+      .http()
+      .get(url)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(again.body.data.disabledTools).toEqual(['tests.delete']);
 
     // member: may read, may not change or see activity
     await ctx
@@ -498,89 +1175,5 @@ describe('MCP server (e2e)', () => {
       .send({ enabled: true })
       .expect(403);
     await ctx.http().get(`${url}/activity`).set('Cookie', cookie).expect(403);
-  });
-
-  it('supports extended read & write tools (projects, bugs, test case updates, requirements, scripts, healing)', async () => {
-    const { owner, payId } = await setup();
-    await enable(owner, { permission: 'write' });
-    const full = await token(owner, ['mcp:write']);
-
-    // create_project
-    const createdProj = await call(full, 'create_project', {
-      key: 'API',
-      name: 'API Service',
-    });
-    expect(createdProj.isError).toBe(false);
-    expect(createdProj.data).toMatchObject({ key: 'API', name: 'API Service' });
-
-    // create_bug -> list_bugs -> get_bug -> update_bug_status
-    const bug = await call(full, 'create_bug', {
-      project: 'PAY',
-      title: 'Checkout times out',
-      severity: 'high',
-    });
-    expect(bug.isError).toBe(false);
-    const bugCode = (bug.data as { code: string }).code;
-
-    const bugsList = await call(full, 'list_bugs', { project: 'PAY' });
-    expect((bugsList.data as { bugs: unknown[] }).bugs).toHaveLength(1);
-
-    const gotBug = await call(full, 'get_bug', {
-      project: 'PAY',
-      bug: bugCode,
-    });
-    expect(gotBug.data).toMatchObject({
-      code: bugCode,
-      title: 'Checkout times out',
-      status: 'open',
-    });
-
-    const updatedBug = await call(full, 'update_bug_status', {
-      project: 'PAY',
-      bug: bugCode,
-      status: 'resolved',
-      resolution: 'fixed',
-    });
-    expect(updatedBug.data).toMatchObject({
-      code: bugCode,
-      status: 'resolved',
-      resolution: 'fixed',
-    });
-
-    // update_test_case
-    const tc = await call(full, 'create_test_case', {
-      project: 'PAY',
-      title: 'Initial title',
-    });
-    const tcCode = (tc.data as { code: string }).code;
-    const tcUpdated = await call(full, 'update_test_case', {
-      project: 'PAY',
-      code: tcCode,
-      title: 'Updated title',
-      priority: 'high',
-    });
-    expect(tcUpdated.data).toMatchObject({
-      code: tcCode,
-      title: 'Updated title',
-      priority: 'high',
-    });
-
-    // list_requirements, list_scripts, list_heal_events
-    const reqs = await call(full, 'list_requirements', { project: payId });
-    expect(reqs.data).toEqual([]);
-    const scripts = await call(full, 'list_scripts', { project: payId });
-    expect(scripts.data).toEqual([]);
-    const heals = await call(full, 'list_heal_events', { project: payId });
-    expect(heals.data).toMatchObject({ events: [] });
-    const suites = await call(full, 'list_suites', { project: payId });
-    expect(suites.data).toEqual([]);
-    const visuals = await call(full, 'list_visual_checks', { project: payId });
-    expect(visuals.data).toMatchObject({ items: [] });
-    const prs = await call(full, 'list_pull_requests', { project: payId });
-    expect(prs.data).toMatchObject({ connected: false, items: [] });
-    const explorations = await call(full, 'list_explorations', {
-      project: payId,
-    });
-    expect(explorations.data).toEqual([]);
   });
 });

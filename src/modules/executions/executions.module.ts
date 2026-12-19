@@ -89,6 +89,7 @@ import { RunsService } from './services/runs.service';
     RunsService,
     RunGroupsService,
     ResultsService,
+    EvidenceService,
     CiConnectionsService,
     CaseCoverageService,
     RunEvents,

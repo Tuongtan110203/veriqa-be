@@ -12,11 +12,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { mcpPermission } from '../../../db/schema';
-import {
-  MCP_TOOL_NAMES,
-  type McpPermission,
-  type McpToolName,
-} from '../mcp.catalog';
+import { MCP_SWITCHES, type McpPermission } from '../mcp.catalog';
 
 /** Fields may be omitted, but not null. */
 const provided = (_: unknown, v: unknown) => v !== undefined;
@@ -33,15 +29,17 @@ export class UpdateMcpSettingsDto {
   permission?: McpPermission;
 
   @ApiPropertyOptional({
-    enum: MCP_TOOL_NAMES,
+    enum: MCP_SWITCHES,
     isArray: true,
-    example: ['run_tests'],
+    example: ['runs.trigger_ci', 'tests.delete'],
+    description:
+      'A tool name ("tests") switches off the whole tool; "tool.command" ("tests.delete") one command.',
   })
   @ValidateIf(provided)
   @IsArray()
   @ArrayUnique()
-  @IsIn(MCP_TOOL_NAMES, { each: true })
-  disabledTools?: McpToolName[];
+  @IsIn(MCP_SWITCHES, { each: true })
+  disabledTools?: string[];
 }
 
 export class ListMcpActivityQuery {

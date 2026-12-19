@@ -52,6 +52,9 @@ export type BugFilters = {
   testCaseId?: string;
 };
 
+export const BUG_GROUPS = ['status', 'severity', 'priority', 'assignee'] as const;
+export type BugGroup = (typeof BUG_GROUPS)[number];
+
 @Injectable()
 export class BugsRepository {
   constructor(@InjectDb() private readonly db: Database) {}
@@ -105,6 +108,54 @@ export class BugsRepository {
     page: { page: number; pageSize: number },
     db: Executor = this.db,
   ) {
+    const where = this.where(projectId, f);
+    type Row = Awaited<ReturnType<BugsRepository['find']>>;
+    const [items, [{ total }]] = await Promise.all([
+      this.query(this.columns(), db)
+        .where(where)
+        .orderBy(desc(b.number))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(b)
+        .where(where),
+    ]);
+    return { items: items as NonNullable<Row>[], total };
+  }
+
+  /** How many bugs match, split by one field (`assignee` = the developer's email). */
+  async countBy(
+    projectId: string,
+    f: BugFilters,
+    by: BugGroup,
+    db: Executor = this.db,
+  ) {
+    const where = this.where(projectId, f);
+    const key = {
+      status: sql<string | null>`${b.status}::text`,
+      severity: sql<string | null>`${b.severity}::text`,
+      priority: sql<string | null>`${b.priority}::text`,
+      assignee: sql<string | null>`${assignee.email}::text`,
+    }[by];
+    const n = sql<number>`count(*)::int`;
+    const [rows, [{ total }]] = await Promise.all([
+      db
+        .select({ key, n })
+        .from(b)
+        .leftJoin(assignee, eq(assignee.id, b.assigneeId))
+        .where(where)
+        .groupBy(key),
+      db
+        .select({ total: n })
+        .from(b)
+        .leftJoin(assignee, eq(assignee.id, b.assigneeId))
+        .where(where),
+    ]);
+    return { total, rows };
+  }
+
+  private where(projectId: string, f: BugFilters) {
     const w: (SQL | undefined)[] = [eq(b.projectId, projectId)];
     if (f.status?.length) w.push(inArray(b.status, f.status));
     if (f.severity) w.push(eq(b.severity, f.severity));
@@ -124,20 +175,7 @@ export class BugsRepository {
         ),
       );
     }
-    const where = and(...w);
-    type Row = Awaited<ReturnType<BugsRepository['find']>>;
-    const [items, [{ total }]] = await Promise.all([
-      this.query(this.columns(), db)
-        .where(where)
-        .orderBy(desc(b.number))
-        .limit(page.pageSize)
-        .offset((page.page - 1) * page.pageSize),
-      db
-        .select({ total: sql<number>`count(*)::int` })
-        .from(b)
-        .where(where),
-    ]);
-    return { items: items as NonNullable<Row>[], total };
+    return and(...w);
   }
 
   async find(projectId: string, bugId: string, db: Executor = this.db) {

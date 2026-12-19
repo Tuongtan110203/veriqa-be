@@ -5,7 +5,7 @@ import type {
   ListMcpActivityQuery,
   UpdateMcpSettingsDto,
 } from '../dto/mcp.dto';
-import { MCP_TOOLS, type McpPermission } from '../mcp.catalog';
+import { MCP_SWITCHES, MCP_TOOLS, type McpPermission } from '../mcp.catalog';
 import { McpRepository } from '../repositories/mcp.repository';
 
 export type McpSettings = {
@@ -28,7 +28,15 @@ export class McpSettingsService {
   constructor(private readonly repo: McpRepository) {}
 
   async read(workspaceId: string): Promise<McpSettings> {
-    return (await this.repo.findSettings(workspaceId)) ?? DEFAULTS;
+    const saved = await this.repo.findSettings(workspaceId);
+    if (!saved) return DEFAULTS;
+    // Names from an older tool catalogue mean nothing any more.
+    return {
+      ...saved,
+      disabledTools: saved.disabledTools.filter((n) =>
+        MCP_SWITCHES.includes(n),
+      ),
+    };
   }
 
   /** Settings plus the tool catalogue the screen renders. */

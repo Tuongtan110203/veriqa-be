@@ -20,6 +20,7 @@ import { RevisionsRepository } from '../repositories/revisions.repository';
 import { TagsRepository } from '../repositories/tags.repository';
 import {
   type CaseFilters,
+  type CaseGroup,
   type TestCaseFields,
   TestCasesRepository,
 } from '../repositories/test-cases.repository';
@@ -59,6 +60,24 @@ export class TestCasesService {
   ) {}
 
   async list(projectId: string, q: ListTestCasesQuery) {
+    const filters = await this.filters(projectId, q);
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 50;
+    const { items, total } = await this.cases.list(
+      projectId,
+      filters,
+      { by: q.sort ?? 'number', dir: q.order ?? 'asc' },
+      { page, pageSize },
+    );
+    return new WithMeta(items, { page, pageSize, total });
+  }
+
+  /** Matching cases counted per value of one field (MCP `count` + `group_by`). */
+  async countBy(projectId: string, q: ListTestCasesQuery, by: CaseGroup) {
+    return this.cases.countBy(projectId, await this.filters(projectId, q), by);
+  }
+
+  private async filters(projectId: string, q: ListTestCasesQuery) {
     const filters: CaseFilters = {
       q: q.q,
       status: q.status,
@@ -73,16 +92,7 @@ export class TestCasesService {
     if (q.suiteId === 'none') filters.suiteIds = [null];
     else if (q.suiteId)
       filters.suiteIds = await this.suites.subtree(projectId, q.suiteId);
-
-    const page = q.page ?? 1;
-    const pageSize = q.pageSize ?? 50;
-    const { items, total } = await this.cases.list(
-      projectId,
-      filters,
-      { by: q.sort ?? 'number', dir: q.order ?? 'asc' },
-      { page, pageSize },
-    );
-    return new WithMeta(items, { page, pageSize, total });
+    return filters;
   }
 
   async get(projectId: string, caseId: string) {

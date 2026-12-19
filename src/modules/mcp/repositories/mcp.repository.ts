@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -9,7 +9,9 @@ import {
   apiTokens,
   auditLog,
   mcpServerSettings,
+  testCases,
   users,
+  workspaceMembers,
 } from '../../../db/schema';
 import type { McpPermission } from '../mcp.catalog';
 
@@ -76,6 +78,41 @@ export class McpRepository {
       action: entry.action,
       metadata: entry.metadata,
     });
+  }
+
+  /** Workspace members, for resolving people by email and for `projects info`. */
+  members(workspaceId: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: workspaceMembers.role,
+      })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(eq(workspaceMembers.workspaceId, workspaceId))
+      .orderBy(asc(users.name));
+  }
+
+  /** Test case ids by their number (KEY-12 → 12); deleted ones only when asked. */
+  async caseIdsByNumber(
+    projectId: string,
+    numbers: number[],
+    includeDeleted: boolean,
+    db: Executor = this.db,
+  ): Promise<{ id: string; number: number }[]> {
+    if (!numbers.length) return [];
+    return db
+      .select({ id: testCases.id, number: testCases.number })
+      .from(testCases)
+      .where(
+        and(
+          eq(testCases.projectId, projectId),
+          inArray(testCases.number, numbers),
+          includeDeleted ? undefined : isNull(testCases.deletedAt),
+        ),
+      );
   }
 
   async listActivity(
