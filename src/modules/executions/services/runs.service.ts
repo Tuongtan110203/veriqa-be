@@ -24,6 +24,10 @@ import {
   type StepInsert,
 } from '../repositories/results.repository';
 import { RunGroupsRepository } from '../repositories/run-groups.repository';
+import {
+  type RunChange,
+  RunActivityRepository,
+} from '../repositories/run-activity.repository';
 import { type RunRow, RunsRepository } from '../repositories/runs.repository';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
@@ -38,6 +42,7 @@ export class RunsService {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly runs: RunsRepository,
+    private readonly activity: RunActivityRepository,
     private readonly runGroups: RunGroupsRepository,
     private readonly results: ResultsRepository,
     private readonly attachments: AttachmentsRepository,
@@ -144,6 +149,13 @@ export class RunsService {
         tx,
       );
       await this.runs.recount(id, tx);
+      await this.activity.record(
+        m,
+        id,
+        'run.created',
+        { note: `Created run "${dto.name}" with ${cases.length} tests` },
+        tx,
+      );
       return id;
     });
     await this.notifications.send({
@@ -160,7 +172,12 @@ export class RunsService {
     return this.get(projectId, runId);
   }
 
-  async update(projectId: string, runId: string, dto: UpdateRunDto) {
+  async update(
+    m: Membership,
+    projectId: string,
+    runId: string,
+    dto: UpdateRunDto,
+  ) {
     const hasNonGroupFields =
       dto.name !== undefined ||
       dto.description !== undefined ||
@@ -174,18 +191,52 @@ export class RunsService {
       const grp = await this.runGroups.find(projectId, dto.runGroupId);
       if (!grp) throw ExecutionErrors.runGroupNotFound();
     }
-    await this.runs.update(run.id, {
-      name: dto.name,
-      description: dto.description,
-      environment: dto.environment,
-      build: dto.build === '' ? null : dto.build,
-      runGroupId: dto.runGroupId,
+    const changes: RunChange[] = [];
+    const diff = (
+      field: string,
+      from: string | null | undefined,
+      to: string | null | undefined,
+    ) => {
+      if (to === undefined || (from ?? null) === (to ?? null)) return;
+      changes.push({ field, from: from ?? null, to: to ?? null });
+    };
+    diff('Name', run.name, dto.name);
+    diff('Description', run.description, dto.description);
+    diff('Environment', run.environment, dto.environment);
+    diff('Build', run.build, dto.build === '' ? null : dto.build);
+    await this.uow.run(async (tx) => {
+      await this.runs.update(
+        run.id,
+        {
+          name: dto.name,
+          description: dto.description,
+          environment: dto.environment,
+          build: dto.build === '' ? null : dto.build,
+          runGroupId: dto.runGroupId,
+        },
+        tx,
+      );
+      if (dto.runGroupId !== undefined && dto.runGroupId !== run.runGroupId)
+        changes.push({
+          field: 'Run group',
+          from: run.runGroupId ? 'Previous group' : null,
+          to: dto.runGroupId ? 'New group' : null,
+        });
+      if (changes.length)
+        await this.activity.record(m, run.id, 'run.updated', { changes }, tx);
     });
     return this.get(projectId, runId);
   }
 
+  /** Who did what on this run, newest first. */
+  async activityOf(projectId: string, runId: string) {
+    await this.get(projectId, runId);
+    return this.activity.list(runId);
+  }
+
   /** Close a manual run: passed when nothing failed or is blocked. Untested tests may remain. */
-  async complete(projectId: string, runId: string, actorId?: string) {
+  async complete(m: Membership, projectId: string, runId: string) {
+    const actorId = m.userId;
     await this.uow.run(async (tx) => {
       const run = await this.runs.lock(projectId, runId, tx);
       if (!run) throw ExecutionErrors.runNotFound();
@@ -194,14 +245,25 @@ export class RunsService {
       await this.runs.recount(runId, tx);
       const fresh = (await this.runs.lock(projectId, runId, tx))!;
       const now = new Date();
+      const status = fresh.failed + fresh.blocked > 0 ? 'failed' : 'passed';
       await this.runs.update(
         runId,
         {
-          status: fresh.failed + fresh.blocked > 0 ? 'failed' : 'passed',
+          status,
           finishedAt: now.toISOString(),
           durationMs: run.startedAt
             ? Math.max(0, now.getTime() - new Date(run.startedAt).getTime())
             : null,
+        },
+        tx,
+      );
+      await this.activity.record(
+        m,
+        runId,
+        'run.completed',
+        {
+          changes: [{ field: 'Run status', from: run.status, to: status }],
+          note: `${fresh.passed} passed · ${fresh.failed} failed · ${fresh.blocked} blocked · ${fresh.untested} untested`,
         },
         tx,
       );
@@ -221,13 +283,25 @@ export class RunsService {
     return finished;
   }
 
-  async reopen(projectId: string, runId: string) {
+  async reopen(m: Membership, projectId: string, runId: string) {
     const run = await this.requireManual(projectId, runId);
     if (OPEN.includes(run.status)) throw ExecutionErrors.runNotClosed();
-    await this.runs.update(run.id, {
-      status: 'running',
-      finishedAt: null,
-      durationMs: null,
+    await this.uow.run(async (tx) => {
+      await this.runs.update(
+        run.id,
+        { status: 'running', finishedAt: null, durationMs: null },
+        tx,
+      );
+      await this.activity.record(
+        m,
+        run.id,
+        'run.reopened',
+        {
+          changes: [{ field: 'Run status', from: run.status, to: 'running' }],
+          note: 'Reopened a completed run — results can be edited again',
+        },
+        tx,
+      );
     });
     return this.get(projectId, runId);
   }
@@ -241,6 +315,13 @@ export class RunsService {
     await this.uow.run(async (tx) => {
       const caseIds = await this.results.caseIdsOfRun(runId, tx);
       await this.runs.delete(runId, tx);
+      await this.activity.record(
+        m,
+        runId,
+        'run.deleted',
+        { note: `Deleted run #${run.number} "${run.name}"` },
+        tx,
+      );
       await this.results.refreshCaseLastResult(caseIds, tx);
     });
     if (keys.length)
@@ -308,6 +389,13 @@ export class RunsService {
         tx,
       );
       await this.runs.recount(id, tx);
+      await this.activity.record(
+        m,
+        id,
+        'run.created',
+        { note: `Rerun of "${run.name}" with ${rows.length} tests` },
+        tx,
+      );
       return id;
     });
     return this.get(projectId, newId);

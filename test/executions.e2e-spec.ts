@@ -533,6 +533,78 @@ describe('Test runs — manual execution, evidence, comments (e2e)', () => {
     ).toBe('passed');
   });
 
+  it('logs who did what on a run, with old → new values (complete, reopen, results, steps)', async () => {
+    const { o, pid } = await setup();
+    const run = await createRun(o, pid, { all: true });
+    const [a, b] = await results(o, pid, run.id);
+    const url = (id: string) => `/projects/${pid}/runs/${run.id}/results/${id}`;
+    await o.patch(url(a.id), { status: 'passed' }).expect(200);
+    await o
+      .patch(url(a.id), { status: 'failed', actualResult: 'Boom' })
+      .expect(200);
+    await o.patch(url(b.id), { status: 'failed' }).expect(200);
+    await o.post(`/projects/${pid}/runs/${run.id}/complete`).expect(200);
+    await o.post(`/projects/${pid}/runs/${run.id}/reopen`).expect(200);
+    await o
+      .patch(`/projects/${pid}/runs/${run.id}`, { name: 'Renamed' })
+      .expect(200);
+
+    type Entry = {
+      action: string;
+      actor: { id: string } | null;
+      target: string | null;
+      changes: { field: string; from: string | null; to: string | null }[];
+    };
+    const feed = (
+      await o.get(`/projects/${pid}/runs/${run.id}/activity`).expect(200)
+    ).body.data as Entry[];
+    const actions = feed.map((e) => e.action);
+    // newest first
+    expect(actions.slice(0, 3)).toEqual([
+      'run.updated',
+      'run.reopened',
+      'run.completed',
+    ]);
+    expect(actions).toContain('run.created');
+    expect(feed.every((e) => e.actor?.id)).toBe(true);
+    const renamed = feed[0].changes[0];
+    expect(renamed).toMatchObject({ field: 'Name', to: 'Renamed' });
+    const reopened = feed[1].changes[0];
+    expect(reopened).toMatchObject({ from: 'failed', to: 'running' });
+    const second = feed.find(
+      (e) =>
+        e.action === 'result.updated' &&
+        e.changes.some((c) => c.to === 'Failed' && c.from === 'Passed'),
+    );
+    expect(second?.target).toContain(a.title);
+    expect(second?.changes.map((c) => c.field)).toEqual([
+      'Status',
+      'Actual result',
+    ]);
+    // comments and files are logged too
+    const cm = (
+      await o.post(`${url(a.id)}/comments`, { body: 'First' }).expect(201)
+    ).body.data as { id: string };
+    await o
+      .patch(`${url(a.id)}/comments/${cm.id}`, { body: 'Second' })
+      .expect(200);
+    await o.del(`${url(a.id)}/comments/${cm.id}`).expect(204);
+    const more = (
+      await o.get(`/projects/${pid}/runs/${run.id}/activity`).expect(200)
+    ).body.data as Entry[];
+    expect(more.slice(0, 3).map((e) => e.action)).toEqual([
+      'comment.deleted',
+      'comment.edited',
+      'comment.added',
+    ]);
+    expect(more[1].changes[0]).toMatchObject({ from: 'First', to: 'Second' });
+    await o.patch(url(a.id), { status: 'failed' }).expect(200);
+    expect(
+      (await o.get(`/projects/${pid}/runs/${run.id}/activity`).expect(200)).body
+        .data,
+    ).toHaveLength(more.length);
+  });
+
   it('keeps the case snapshot when the case is edited later; shows the case history across runs', async () => {
     const { o, pid, c1 } = await setup();
     const run = await createRun(o, pid, { caseIds: [c1] });

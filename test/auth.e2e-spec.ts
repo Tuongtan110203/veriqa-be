@@ -307,6 +307,48 @@ describe('Auth (e2e)', () => {
       expect(raw).not.toMatch(/Expires=/i);
     });
 
+    it('one account, one session: a new sign-in signs the other device out', async () => {
+      const first = await registerAndVerify();
+      await http().get('/me').set('Cookie', first).expect(200);
+      const login = await http()
+        .post('/auth/login')
+        .send({ email: linh.email, password: linh.password })
+        .expect(200);
+      const second = sessionCookie(login);
+      await http().get('/me').set('Cookie', second).expect(200);
+      const kicked = await http().get('/me').set('Cookie', first).expect(401);
+      expect((kicked.body as ErrorBody).error.code).toBe('UNAUTHENTICATED');
+    });
+
+    it('the session cookie is a signed JWT: forged, tampered and alg=none tokens are refused', async () => {
+      const cookie = await registerAndVerify();
+      const jwt = cookie.split('=')[1].split(';')[0];
+      const [head, body, sig] = jwt.split('.');
+      expect(JSON.parse(Buffer.from(head, 'base64url').toString())).toEqual({
+        alg: 'HS256',
+        typ: 'JWT',
+      });
+      const claims = JSON.parse(
+        Buffer.from(body, 'base64url').toString(),
+      ) as Record<string, unknown>;
+      expect(claims).toMatchObject({
+        sub: expect.any(String),
+        sid: expect.any(String),
+      });
+      const enc = (o: unknown) =>
+        Buffer.from(JSON.stringify(o)).toString('base64url');
+      const send = (t: string) =>
+        http().get('/me').set('Cookie', `veriqa_session=${t}`);
+
+      await send(jwt).expect(200);
+      await send(
+        `${head}.${enc({ ...claims, sub: 'someone-else' })}.${sig}`,
+      ).expect(401);
+      await send(`${enc({ alg: 'none', typ: 'JWT' })}.${body}.`).expect(401);
+      await send(`${head}.${body}.${sig.slice(0, -2)}xx`).expect(401);
+      await send(`${head}.${enc({ ...claims, exp: 1 })}.${sig}`).expect(401);
+    });
+
     it('/me needs a session', async () => {
       await http().get('/me').expect(401);
       await http()

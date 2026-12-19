@@ -16,11 +16,35 @@ import {
   ResultsRepository,
   type ResultStatus,
 } from '../repositories/results.repository';
+import {
+  type RunChange,
+  RunActivityRepository,
+} from '../repositories/run-activity.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { RunsService } from './runs.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 
 const CASE_HISTORY_LIMIT = 50;
+
+const STATUS_LABEL: Record<ResultStatus, string> = {
+  not_run: 'Untested',
+  passed: 'Passed',
+  failed: 'Failed',
+  blocked: 'Blocked',
+  retest: 'Retest',
+  skipped: 'Skipped',
+  flaky: 'Flaky',
+};
+const label = (s: ResultStatus | null | undefined) =>
+  s ? STATUS_LABEL[s] : null;
+/** Long free text is shortened so the activity feed stays readable. */
+const clip = (s: string | null | undefined, n = 200) => {
+  const v = (s ?? '').trim();
+  if (!v) return null;
+  return v.length > n ? `${v.slice(0, n - 1)}…` : v;
+};
+const testName = (r: { caseCode: string | null; title: string }) =>
+  r.caseCode ? `${r.caseCode} · ${r.title}` : r.title;
 
 /**
  * The status a case gets from its steps, or null when the steps don't decide it yet:
@@ -41,6 +65,7 @@ export class ResultsService {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly runs: RunsRepository,
+    private readonly activity: RunActivityRepository,
     private readonly runService: RunsService,
     private readonly results: ResultsRepository,
     private readonly attachments: AttachmentsRepository,
@@ -114,6 +139,52 @@ export class ResultsService {
         },
         tx,
       );
+      const changes: RunChange[] = [];
+      if (dto.status !== undefined && dto.status !== row.status)
+        changes.push({
+          field: 'Status',
+          from: label(row.status),
+          to: label(dto.status),
+        });
+      if (
+        dto.customStatus !== undefined &&
+        dto.customStatus !== row.customStatus
+      )
+        changes.push({
+          field: 'Custom status',
+          from: row.customStatus,
+          to: dto.customStatus,
+        });
+      if (dto.assigneeId !== undefined && dto.assigneeId !== row.assigneeId)
+        changes.push({
+          field: 'Assignee',
+          from: row.assigneeId,
+          to: dto.assigneeId,
+          kind: 'user',
+        });
+      if (
+        dto.actualResult !== undefined &&
+        dto.actualResult !== row.actualResult
+      )
+        changes.push({
+          field: 'Actual result',
+          from: clip(row.actualResult),
+          to: clip(dto.actualResult),
+        });
+      if (dto.durationMs !== undefined && dto.durationMs !== row.durationMs)
+        changes.push({
+          field: 'Duration (ms)',
+          from: String(row.durationMs),
+          to: String(dto.durationMs),
+        });
+      if (changes.length)
+        await this.activity.record(
+          m,
+          runId,
+          'result.updated',
+          { target: testName(row), changes },
+          tx,
+        );
       return dto.status && row.testCaseId ? [row.testCaseId] : [];
     });
     await this.assigned(m, projectId, runId, dto.assigneeId, 1);
@@ -135,6 +206,24 @@ export class ResultsService {
         { ...this.statusPatch(m, dto.status), assigneeId: dto.assigneeId },
         tx,
       );
+      const changes: RunChange[] = [];
+      if (dto.status !== undefined)
+        changes.push({ field: 'Status', from: null, to: label(dto.status) });
+      if (dto.assigneeId !== undefined)
+        changes.push({
+          field: 'Assignee',
+          from: null,
+          to: dto.assigneeId,
+          kind: 'user',
+        });
+      if (rows.length && changes.length)
+        await this.activity.record(
+          m,
+          runId,
+          'result.bulk_updated',
+          { target: `${rows.length} tests`, changes },
+          tx,
+        );
       return {
         caseIds: dto.status
           ? rows.flatMap((r) => (r.testCaseId ? [r.testCaseId] : []))
@@ -188,11 +277,48 @@ export class ResultsService {
         { status: dto.status, actual: dto.actual, updatedBy: m.userId },
         tx,
       );
+      const stepChanges: RunChange[] = [];
+      if (dto.status !== undefined && dto.status !== step.status)
+        stepChanges.push({
+          field: 'Status',
+          from: label(step.status),
+          to: label(dto.status),
+        });
+      if (dto.actual !== undefined && dto.actual !== step.actual)
+        stepChanges.push({
+          field: 'Actual',
+          from: clip(step.actual),
+          to: clip(dto.actual),
+        });
+      if (stepChanges.length)
+        await this.activity.record(
+          m,
+          runId,
+          'step.updated',
+          {
+            target: `${testName(row)} › step ${step.position}: ${clip(step.action, 80)}`,
+            changes: stepChanges,
+          },
+          tx,
+        );
       if (!dto.status) return [];
       const steps = await this.results.steps(resultId, tx);
       const derived = statusFromSteps(steps.map((s) => s.status));
       if (!derived || derived === row.status) return [];
       await this.results.update([resultId], this.statusPatch(m, derived), tx);
+      await this.activity.record(
+        m,
+        runId,
+        'result.updated',
+        {
+          target: testName(row),
+          note: 'Set automatically from its steps',
+          changes: [
+            { field: 'Status', from: label(row.status), to: label(derived) },
+          ],
+        },
+        tx,
+      );
       return row.testCaseId ? [row.testCaseId] : [];
     });
     return this.get(projectId, runId, resultId);

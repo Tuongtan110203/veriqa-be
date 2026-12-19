@@ -6,6 +6,7 @@ import {
   createHmac,
   randomBytes,
   randomInt,
+  timingSafeEqual,
 } from 'node:crypto';
 import { authConfig, type AuthConfig } from '../../config/auth.config';
 
@@ -36,6 +37,54 @@ export class TokenService {
   /** 256-bit opaque token for cookies and links. */
   random(): string {
     return randomBytes(32).toString('base64url');
+  }
+
+  /** Signed JWT (HS256, own key derived from AUTH_SECRET). `exp` is in seconds since the epoch. */
+  signJwt(claims: { sub: string; sid: string; exp: number }): string {
+    const head = Buffer.from('{"alg":"HS256","typ":"JWT"}').toString(
+      'base64url',
+    );
+    const body = Buffer.from(
+      JSON.stringify({ ...claims, iat: Math.floor(Date.now() / 1000) }),
+    ).toString('base64url');
+    return `${head}.${body}.${this.jwtSignature(`${head}.${body}`)}`;
+  }
+
+  /** The claims of a JWT with a valid signature, `alg: HS256` and a future `exp`; otherwise null. */
+  verifyJwt(token: string): { sub: string; sid: string; exp: number } | null {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [head, body, sig] = parts;
+    try {
+      const header = JSON.parse(
+        Buffer.from(head, 'base64url').toString('utf8'),
+      ) as { alg?: string };
+      if (header.alg !== 'HS256') return null;
+      const a = Buffer.from(this.jwtSignature(`${head}.${body}`));
+      const b = Buffer.from(sig);
+      if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+      const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+        sub?: unknown;
+        sid?: unknown;
+        exp?: unknown;
+      };
+      if (
+        typeof c.sub !== 'string' ||
+        typeof c.sid !== 'string' ||
+        typeof c.exp !== 'number' ||
+        c.exp * 1000 <= Date.now()
+      )
+        return null;
+      return { sub: c.sub, sid: c.sid, exp: c.exp };
+    } catch {
+      return null;
+    }
+  }
+
+  private jwtSignature(input: string): string {
+    return createHmac('sha256', `jwt:${this.cfg.secret}`)
+      .update(input)
+      .digest('base64url');
   }
 
   /** 6-digit one-time code. */

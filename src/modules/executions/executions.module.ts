@@ -26,6 +26,7 @@ import { CiConnectionsRepository } from './repositories/ci-connections.repositor
 import { CommentsRepository } from './repositories/comments.repository';
 import { ResultsRepository } from './repositories/results.repository';
 import { RunGroupsRepository } from './repositories/run-groups.repository';
+import { RunActivityRepository } from './repositories/run-activity.repository';
 import { RunsRepository } from './repositories/runs.repository';
 import { WorkspaceGithubRepository } from './repositories/workspace-github.repository';
 import { CiConnectionsService } from './services/ci-connections.service';
@@ -63,6 +64,7 @@ import { RunsService } from './services/runs.service';
   ],
   providers: [
     RunEvents,
+    RunActivityRepository,
     RunsRepository,
     RunGroupsRepository,
     ResultsRepository,

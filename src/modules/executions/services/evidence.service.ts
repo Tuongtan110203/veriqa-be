@@ -14,10 +14,18 @@ import { ExecutionErrors } from '../executions.errors';
 import { AttachmentsRepository } from '../repositories/attachments.repository';
 import { CommentsRepository } from '../repositories/comments.repository';
 import { ResultsRepository } from '../repositories/results.repository';
+import { RunActivityRepository } from '../repositories/run-activity.repository';
 import { RunsService } from './runs.service';
 
 export { MAX_ATTACHMENT_BYTES };
 export const MAX_ATTACHMENTS_PER_RESULT = 20;
+
+const clip = (s: string, n = 200) => {
+  const v = s.trim();
+  return v.length > n ? `${v.slice(0, n - 1)}…` : v;
+};
+const testName = (r: { caseCode: string | null; title: string }) =>
+  r.caseCode ? `${r.caseCode} · ${r.title}` : r.title;
 
 export type UploadedFile = {
   originalname: string;
@@ -32,6 +40,7 @@ export class EvidenceService {
 
   constructor(
     private readonly runService: RunsService,
+    private readonly activity: RunActivityRepository,
     private readonly results: ResultsRepository,
     private readonly attachments: AttachmentsRepository,
     private readonly comments: CommentsRepository,
@@ -52,14 +61,19 @@ export class EvidenceService {
     const run = await this.runService.requireManual(projectId, runId);
     if (run.status !== 'running' && run.status !== 'queued')
       throw ExecutionErrors.runClosed();
-    await this.requireResult(runId, resultId);
+    const test = await this.requireResult(runId, resultId);
     if (stepId && !(await this.results.findStep(resultId, stepId)))
       throw ExecutionErrors.stepNotFound();
 
-    return this.storeAttachment(projectId, runId, resultId, file, {
+    const saved = await this.storeAttachment(projectId, runId, resultId, file, {
       stepId: stepId ?? null,
       uploadedBy: m.userId,
     });
+    await this.activity.record(m, runId, 'evidence.added', {
+      target: testName(test),
+      note: `Attached "${saved.name}"`,
+    });
+    return saved;
   }
 
   /** Upload an attachment from the CI reporter (automated run). */
@@ -151,7 +165,7 @@ export class EvidenceService {
     attachmentId: string,
   ) {
     const run = await this.runService.requireManual(projectId, runId);
-    await this.requireResult(runId, resultId);
+    const test = await this.requireResult(runId, resultId);
     const row = await this.attachments.find(resultId, attachmentId);
     if (!row) throw ExecutionErrors.attachmentNotFound();
     if (row.uploadedBy !== m.userId && !Roles.atLeast(m.role, 'admin'))
@@ -159,6 +173,10 @@ export class EvidenceService {
     if (run.status !== 'running' && run.status !== 'queued')
       throw ExecutionErrors.runClosed();
     await this.attachments.delete(row.id);
+    await this.activity.record(m, runId, 'evidence.removed', {
+      target: testName(test),
+      note: `Removed "${row.name}"`,
+    });
     await this.storage
       .delete([row.storageKey])
       .catch((e: unknown) =>
@@ -184,8 +202,12 @@ export class EvidenceService {
     body: string,
   ) {
     await this.runService.get(projectId, runId);
-    await this.requireResult(runId, resultId);
+    const test = await this.requireResult(runId, resultId);
     const id = await this.comments.insert(resultId, m.userId, body);
+    await this.activity.record(m, runId, 'comment.added', {
+      target: testName(test),
+      changes: [{ field: 'Comment', from: null, to: clip(body) }],
+    });
     return this.comments.get(id);
   }
 
@@ -206,6 +228,11 @@ export class EvidenceService {
     );
     if (row.authorId !== m.userId) throw ExecutionErrors.notYourComment();
     await this.comments.update(commentId, body);
+    const test = await this.requireResult(runId, resultId);
+    await this.activity.record(m, runId, 'comment.edited', {
+      target: testName(test),
+      changes: [{ field: 'Comment', from: clip(row.body), to: clip(body) }],
+    });
     return this.comments.get(commentId);
   }
 
@@ -226,6 +253,11 @@ export class EvidenceService {
     if (row.authorId !== m.userId && !Roles.atLeast(m.role, 'admin'))
       throw ExecutionErrors.notYourComment();
     await this.comments.delete(commentId);
+    const test = await this.requireResult(runId, resultId);
+    await this.activity.record(m, runId, 'comment.deleted', {
+      target: testName(test),
+      changes: [{ field: 'Comment', from: clip(row.body), to: null }],
+    });
   }
 
   private async requireComment(

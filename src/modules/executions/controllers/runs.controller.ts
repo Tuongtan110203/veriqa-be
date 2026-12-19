@@ -135,11 +135,26 @@ export class RunsController {
   @ApiResponse({ status: 404, description: 'RUN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'RUN_NOT_MANUAL' })
   update(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('runId', runIdPipe) runId: string,
     @Body() dto: UpdateRunDto,
   ) {
-    return this.runs.update(projectId, runId, dto);
+    return this.runs.update(m, projectId, runId, dto);
+  }
+
+  @Get('runs/:runId/activity')
+  @RequireRole('viewer')
+  @ApiOperation({
+    summary:
+      'Who did what on a run: status changes, reopen, assignments, step results — with old → new values',
+  })
+  @ApiResponse({ status: 404, description: 'RUN_NOT_FOUND' })
+  activity(
+    @Param('projectId') projectId: string,
+    @Param('runId', runIdPipe) runId: string,
+  ) {
+    return this.runs.activityOf(projectId, runId);
   }
 
   @Post('runs/:runId/complete')
@@ -156,7 +171,7 @@ export class RunsController {
     @Param('projectId') projectId: string,
     @Param('runId', runIdPipe) runId: string,
   ) {
-    return this.runs.complete(projectId, runId, m.userId);
+    return this.runs.complete(m, projectId, runId);
   }
 
   @Post('runs/:runId/reopen')
@@ -166,10 +181,11 @@ export class RunsController {
   @ApiResponse({ status: 404, description: 'RUN_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'RUN_NOT_CLOSED · RUN_NOT_MANUAL' })
   reopen(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('runId', runIdPipe) runId: string,
   ) {
-    return this.runs.reopen(projectId, runId);
+    return this.runs.reopen(m, projectId, runId);
   }
 
   @Post('runs/:runId/rerun')

@@ -7,7 +7,11 @@ import { SessionsRepository } from '../repositories/sessions.repository';
 
 export type IssuedSession = { token: string; expires: Date; remember: boolean };
 
-/** Server-side sessions: issue, resolve and revoke. The raw token only ever lives in the cookie. */
+/**
+ * Sessions carried by a signed JWT in an httpOnly cookie (claims: sub = user id, sid = random session id).
+ * The signature is checked first, then `sid` must still exist in `sessions` (stored only as an HMAC), so a
+ * session can be revoked at once and an account keeps one live session.
+ */
 @Injectable()
 export class SessionService {
   constructor(
@@ -18,31 +22,41 @@ export class SessionService {
 
   /** "Keep me signed in" → 30 days; otherwise 1 day (and a browser-session cookie). */
   async issue(userId: string, remember: boolean): Promise<IssuedSession> {
-    const token = this.tokens.random();
+    const sid = this.tokens.random();
     const expires = new Date(
       Date.now() +
         (remember
           ? this.cfg.sessionTtlMs.remember
           : this.cfg.sessionTtlMs.default),
     );
+    // One account = one live session: a new sign-in signs every other device out.
+    await this.sessions.deleteAllForUser(userId);
     await this.sessions.create(
-      this.tokens.hash('session', token),
+      this.tokens.hash('session', sid),
       userId,
       expires,
     );
+    const token = this.tokens.signJwt({
+      sub: userId,
+      sid,
+      exp: Math.floor(expires.getTime() / 1000),
+    });
     return { token, expires, remember };
   }
 
   async resolve(token: string): Promise<UserIdentity | null> {
-    return (
-      (await this.sessions.findActiveUser(
-        this.tokens.hash('session', token),
-      )) ?? null
+    const claims = this.tokens.verifyJwt(token);
+    if (!claims) return null;
+    const user = await this.sessions.findActiveUser(
+      this.tokens.hash('session', claims.sid),
     );
+    return user && user.id === claims.sub ? user : null;
   }
 
   async revoke(token: string): Promise<void> {
-    await this.sessions.delete(this.tokens.hash('session', token));
+    const claims = this.tokens.verifyJwt(token);
+    if (claims)
+      await this.sessions.delete(this.tokens.hash('session', claims.sid));
   }
 
   async revokeAllForUser(userId: string, db?: Executor): Promise<void> {
@@ -55,10 +69,11 @@ export class SessionService {
     keepToken: string | undefined,
     db?: Executor,
   ): Promise<void> {
-    if (!keepToken) return this.revokeAllForUser(userId, db);
+    const claims = keepToken ? this.tokens.verifyJwt(keepToken) : null;
+    if (!claims) return this.revokeAllForUser(userId, db);
     await this.sessions.deleteAllForUserExcept(
       userId,
-      this.tokens.hash('session', keepToken),
+      this.tokens.hash('session', claims.sid),
       db,
     );
   }

@@ -138,15 +138,8 @@ describe('Profile /me (e2e)', () => {
       .expect(400);
   });
 
-  it('changes the password: checks the current one, keeps this device, signs out others', async () => {
+  it('changes the password: checks the current one, keeps this device, new password signs in', async () => {
     const linh = await signUp('Linh', 'linh@aurora.dev');
-    const other = sessionCookie(
-      await http()
-        .post('/auth/login')
-        .send({ email: 'linh@aurora.dev', password: TEST_PASSWORD })
-        .expect(200),
-    );
-
     const wrong = await http()
       .put('/me/password')
       .set('Cookie', linh.cookie)
@@ -168,7 +161,6 @@ describe('Profile /me (e2e)', () => {
       .expect(200);
 
     await http().get('/me').set('Cookie', linh.cookie).expect(200);
-    await http().get('/me').set('Cookie', other).expect(401);
     await http()
       .post('/auth/login')
       .send({ email: 'linh@aurora.dev', password: 'N3w-secret!' })
