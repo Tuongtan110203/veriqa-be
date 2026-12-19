@@ -199,6 +199,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-19 — **Documentation (/docs) rewritten**: 24 guides in FE `lib/docs/portal-articles.ts`, each text written once as [EN, VI]; real
+  screenshots in FE `public/docs/*.jpg` with highlight boxes in `lib/docs/shots.ts`. Regenerate after UI changes: copy FE
+  `scripts/docs-screenshots.mjs` into Veriqa-BE (it has playwright-core) and run with `FE_ROOT=<FE path>` against a seeded stack.
+  The script creates demo data (a run, activity, an edited case) in whatever DB the BE uses — run it on the test DB.
 - 2026-12-19 — **Flat price per workspace** (user's call): Team 29.000 ₫, Business 59.000 ₫ a month (year = 10 months), unlimited editors;
   AI turns per workspace (Free 10, Team 300, Business 1.000). `billing_orders.editors_billed` is kept for the record only.
   Supersedes the per-editor prices in BILLING.md.
