@@ -82,6 +82,12 @@ export const PrErrors = {
       'DEPENDENCY_EXISTS',
       'This dependency is already declared.',
     ),
+  changeSetSelf: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CHANGE_SET_SELF',
+      'Pick another pull request to group this one with.',
+    ),
   dependencySelf: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

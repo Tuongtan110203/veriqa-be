@@ -199,6 +199,17 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-19 — **PR Impact phase B**: change sets (`0025`: `pr_change_sets`, `pull_requests.change_set_id/_manual`,
+  `pr_impact_analyses.change_set`, `project_services.contract_paths`). Grouped on sync by the same branch name or a ticket
+  key (title: `ABC-123` in capitals; branch: 2–5 letter key, common words excluded) across ≥ 2 repositories; generic branches
+  (develop, release/…, dependabot…) and `#123` never group. Membership sticks; a person's join/leave sets `manual` and
+  automatic grouping leaves it alone. The AI gets the other open members' diffs (`<related_pull_requests>`) and answers
+  `changeSet.verdict` consistent|mismatch|unrelated. Warnings (computed on read): a direct dependent of a changed contract with
+  no PR alongside, one side merged alone, AI mismatch/unrelated; they make `veriqa/impact` pending and appear in the comment.
+  Contract = OpenAPI/proto/GraphQL names **or** the repository's `contractPaths` globs (relative to its folder; presets
+  NestJS/Next.js/Express/Spring/.NET). FE PR Impact page redesigned (list with search/Open-All, header with primary action +
+  overflow menu, overview tiles, warnings, change-set card, tabs What changed/Tests/Why this risk/Repositories/Files).
+  Phase C (preview-URL runs, `veriqa/tests`) not built.
 - 2026-12-19 — **PR Impact phase A** (user approved the 3-phase plan: A now; B change sets + per-repo contract paths;
   C preview-URL runs + `veriqa/tests` status). Risk factors come from the final test list (`riskOf`), never from a rough
   match the AI dropped. Accepting a proposal updates the analysis at once without AI (`applyAccepted`: change.covered,
@@ -394,7 +405,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0024 (2026-12-19).
+  that lacks migrations the code already has. Dev and test both have 0000–0025 (2026-12-19).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found.

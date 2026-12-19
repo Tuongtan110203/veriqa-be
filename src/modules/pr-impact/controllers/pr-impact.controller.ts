@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -24,7 +25,9 @@ import {
   type Membership,
   RequireRole,
 } from '../../workspaces/roles';
+import { JoinChangeSetDto } from '../dto/change-set.dto';
 import { PrErrors } from '../pr-impact.errors';
+import { ChangeSetsService } from '../services/change-sets.service';
 import { PrActionsService } from '../services/pr-actions.service';
 import { PrWebhookService } from '../services/pr-webhook.service';
 import { PrImpactService } from '../services/pr-impact.service';
@@ -47,6 +50,7 @@ export class PrImpactController {
     private readonly webhooks: PrWebhookService,
     private readonly proposals: PrProposalsService,
     private readonly actions: PrActionsService,
+    private readonly changeSets: ChangeSetsService,
   ) {}
 
   @Get()
@@ -203,5 +207,36 @@ export class PrImpactController {
     @Param('id', prId) id: string,
   ) {
     return this.actions.comment(projectId, id);
+  }
+
+  @Post(':id/change-set')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Group this pull request with another one, of another repository (member+)',
+  })
+  @ApiResponse({ status: 400, description: 'CHANGE_SET_SELF' })
+  async joinChangeSet(
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+    @Body() dto: JoinChangeSetDto,
+  ) {
+    await this.changeSets.join(projectId, id, dto.pullRequestId);
+    return this.prs.get(projectId, id);
+  }
+
+  @Delete(':id/change-set')
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Take this pull request out of its change set; it is not grouped again by itself (member+)',
+  })
+  async leaveChangeSet(
+    @Param('projectId') projectId: string,
+    @Param('id', prId) id: string,
+  ) {
+    await this.changeSets.leave(projectId, id);
+    return this.prs.get(projectId, id);
   }
 }

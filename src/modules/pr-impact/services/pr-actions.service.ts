@@ -90,11 +90,19 @@ export class PrActionsService {
     const a = detail.analysis;
     const access = await this.prs.access(projectId, pr);
     const undecided = a.proposed.filter((p) => p.status === 'proposed').length;
-    const state = undecided ? ('pending' as const) : ('success' as const);
+    // a repository that relies on the changed contract has no pull request yet, or one side is merged alone
+    const waiting = detail.warnings.filter((w) =>
+      ['missing_pull_request', 'half_merged', 'mismatch'].includes(w.kind),
+    ).length;
+    const state =
+      undecided || waiting ? ('pending' as const) : ('success' as const);
     const description = [
       `Risk ${a.riskScore}/100`,
       `${a.selectedTests} of ${a.totalTests} tests affected`,
       undecided ? `${undecided} proposed tests to review` : '',
+      waiting
+        ? `${waiting} cross-repository warning${waiting === 1 ? '' : 's'}`
+        : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -126,6 +134,21 @@ export class PrActionsService {
       '### Veriqa impact analysis',
       `**Risk: ${BADGE[a.riskLevel]} (${a.riskScore}/100)**`,
       a.summary ? `\n${quiet(a.summary)}` : '',
+      ...(detail.changeSet
+        ? [
+            '\n**Part of a change set**',
+            ...detail.changeSet.members.map(
+              (m) =>
+                `- [${quiet(m.repo)} #${m.number}](${m.url}) ${quiet(m.title)} — ${m.state}`,
+            ),
+          ]
+        : []),
+      ...(detail.warnings.length
+        ? [
+            '\n**Watch out**',
+            ...detail.warnings.map((w) => `- ⚠️ ${quiet(w.message)}`),
+          ]
+        : []),
       ...(a.changes.length
         ? [
             '\n**What changed**',

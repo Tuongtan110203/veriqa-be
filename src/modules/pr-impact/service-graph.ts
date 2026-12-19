@@ -3,6 +3,7 @@
  * them. Pure functions, no I/O: which services a pull request changes, which services depend on those, and
  * which tests belong to each service.
  */
+import { matchesContract } from './change-sets';
 import type { CaseInfo, Impacted } from './impact';
 
 export type ServiceNode = {
@@ -12,6 +13,8 @@ export type ServiceNode = {
   repo: string;
   /** '' = the whole repository, else a folder ending in '/' */
   pathPrefix: string;
+  /** globs, relative to the folder, of what other repositories rely on */
+  contractPaths?: string[];
 };
 
 export const DEPENDENCY_KINDS = [
@@ -39,6 +42,10 @@ export type ServiceImpact = {
   files: number;
   /** tests linked to this service that the analysis added */
   tests: number;
+  /** changed services: the contract files the pull request changes */
+  contract?: string[];
+  /** direct dependents of a changed contract that have no pull request alongside this one */
+  missing?: boolean;
 };
 
 /** How deep a change is followed through the graph. */
@@ -143,13 +150,23 @@ export function graphImpact(
   edges: Edge[],
   cases: CaseInfo[],
   already: Set<string>,
+  /** repositories (owner/name, lower case) that have a pull request in the same change set */
+  alongside: Set<string> = new Set(),
 ): GraphOutcome {
   const byId = new Map(services.map((s) => [s.id, s]));
   const changed = changedServices(repo, files, services);
   if (!changed.size)
     return { services: [], impacted: [], factors: [], context: null };
   const deps = dependents(changed.keys(), edges);
-  const contractFiles = files.filter(isContractFile);
+  // a contract file by its name (OpenAPI, proto…) or by the paths the repository declares
+  const contractOf = (p: string) => {
+    const s = serviceOfFile(repo, p, services);
+    return (
+      isContractFile(p) ||
+      (!!s && matchesContract(p, s.pathPrefix, s.contractPaths ?? []))
+    );
+  };
+  const contractFiles = files.filter(contractOf);
   const names = new Set(services.map((s) => s.name));
   const casesOf = new Map<string, CaseInfo[]>();
   for (const c of cases)
@@ -202,6 +219,7 @@ export function graphImpact(
       kind: null,
       files: list.length,
       tests: counts.get(byId.get(id)!.name) ?? 0,
+      contract: list.filter(contractOf),
     })),
     ...deps.map((d) => ({
       id: d.id,
@@ -212,6 +230,11 @@ export function graphImpact(
       kind: d.kind,
       files: 0,
       tests: counts.get(byId.get(d.id)!.name) ?? 0,
+      missing:
+        d.depth === 1 &&
+        contractFiles.length > 0 &&
+        byId.get(d.id)!.repo !== repo.toLowerCase() &&
+        !alongside.has(byId.get(d.id)!.repo),
     })),
   ];
 
@@ -230,8 +253,17 @@ export function graphImpact(
     });
   if (contractFiles.length && near.length)
     factors.push({
-      label: `Contract changed (${contractFiles[0].split('/').pop()}) that other services rely on`,
+      label: `Contract changed (${contractFiles
+        .slice(0, 2)
+        .map((p) => p.split('/').pop())
+        .join(', ')}) that other services rely on`,
       weight: 15,
+    });
+  const missing = impacts.filter((i) => i.missing);
+  if (missing.length)
+    factors.push({
+      label: `${missing.map((i) => i.name).join(', ')} ${missing.length === 1 ? 'relies' : 'rely'} on the changed contract and ${missing.length === 1 ? 'has' : 'have'} no pull request alongside this one`,
+      weight: Math.min(20, 10 * missing.length),
     });
   if (changed.size >= 3)
     factors.push({

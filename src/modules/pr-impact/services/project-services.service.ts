@@ -14,6 +14,7 @@ import type {
 } from '../dto/project-service.dto';
 import { PrErrors } from '../pr-impact.errors';
 import { ProjectServicesRepository } from '../repositories/project-services.repository';
+import { CONTRACT_PRESETS } from '../change-sets';
 import type { Edge, ServiceNode } from '../service-graph';
 
 /** A repository PR Impact reads, with a token that can read it. */
@@ -61,6 +62,8 @@ export class ProjectServicesService {
       services,
       dependencies,
       testsRepo: tests ? `${tests.owner}/${tests.repo}` : null,
+      /** starting points for contract paths, by kind of project */
+      contractPresets: CONTRACT_PRESETS,
     };
   }
 
@@ -77,6 +80,7 @@ export class ProjectServicesService {
         repoName: dto.repoName,
         defaultBranch: branch,
         pathPrefix: dto.pathPrefix ?? '',
+        contractPaths: dto.contractPaths ?? [],
         tokenEncrypted: own ? this.tokens.encrypt(own) : null,
         tokenLast4: own ? own.slice(-4) : null,
         createdBy: m.userId,
@@ -109,6 +113,9 @@ export class ProjectServicesService {
           defaultBranch: dto.defaultBranch,
         }),
         ...(dto.pathPrefix !== undefined && { pathPrefix: dto.pathPrefix }),
+        ...(dto.contractPaths !== undefined && {
+          contractPaths: dto.contractPaths,
+        }),
         ...(own && {
           tokenEncrypted: this.tokens.encrypt(own),
           tokenLast4: own.slice(-4),
@@ -272,6 +279,7 @@ export class ProjectServicesService {
         name: r.name,
         repo: `${r.repoOwner}/${r.repoName}`.toLowerCase(),
         pathPrefix: r.pathPrefix,
+        contractPaths: r.contractPaths,
       })),
       edges: deps.map((d) => ({
         from: d.fromServiceId,

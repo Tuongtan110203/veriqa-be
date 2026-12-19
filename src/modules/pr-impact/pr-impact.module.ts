@@ -10,6 +10,8 @@ import { GithubWebhookController } from './controllers/github-webhook.controller
 import { PrImpactController } from './controllers/pr-impact.controller';
 import { ProjectServicesController } from './controllers/project-services.controller';
 import { ProjectServicesRepository } from './repositories/project-services.repository';
+import { ChangeSetsRepository } from './repositories/change-sets.repository';
+import { ChangeSetsService } from './services/change-sets.service';
 import { ProjectServicesService } from './services/project-services.service';
 import { PrImpactRepository } from './repositories/pr-impact.repository';
 import { PrActionsService } from './services/pr-actions.service';
@@ -43,6 +45,8 @@ import { PrProposalsService } from './services/pr-proposals.service';
     PrWebhooksRepository,
     ProjectServicesRepository,
     ProjectServicesService,
+    ChangeSetsRepository,
+    ChangeSetsService,
     PrWebhookService,
     PrImpactService,
     PrChangeAnalysisService,

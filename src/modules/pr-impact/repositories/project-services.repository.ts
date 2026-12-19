@@ -25,6 +25,7 @@ export class ProjectServicesRepository {
       repoName: s.repoName,
       defaultBranch: s.defaultBranch,
       pathPrefix: s.pathPrefix,
+      contractPaths: s.contractPaths,
       tokenLast4: s.tokenLast4,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,

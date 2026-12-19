@@ -21,6 +21,7 @@ import { graphImpact, type ServiceImpact } from '../service-graph';
 import { PrChangeAnalysisService } from './pr-change-analysis.service';
 import { PrErrors } from '../pr-impact.errors';
 import { PrImpactRepository } from '../repositories/pr-impact.repository';
+import { ChangeSetsService } from './change-sets.service';
 import {
   ProjectServicesService,
   type RepoAccess,
@@ -34,6 +35,7 @@ export class PrImpactService {
   constructor(
     private readonly repo: PrImpactRepository,
     private readonly services: ProjectServicesService,
+    private readonly changeSets: ChangeSetsService,
     private readonly github: GithubRepoClient,
     private readonly changes: PrChangeAnalysisService,
     private readonly coverage: CaseCoverageService,
@@ -78,6 +80,7 @@ export class PrImpactService {
       throw PrErrors.githubFailed(
         failed.map((f) => `${f.repo}: ${f.message}`).join('; '),
       );
+    await this.changeSets.regroup(projectId);
     return { ...(await this.list(projectId, true)), failed };
   }
 
@@ -91,7 +94,7 @@ export class PrImpactService {
     );
     if (!access) return null;
     const pr = await this.github.getPull(access, number);
-    return this.repo.upsertPull({
+    const id = await this.repo.upsertPull({
       projectId,
       repo: access.slug,
       number,
@@ -103,6 +106,8 @@ export class PrImpactService {
       url: pr.url,
       state: pr.state,
     });
+    await this.changeSets.regroup(projectId);
+    return id;
   }
 
   private async syncRepo(projectId: string, access: RepoAccess) {
@@ -133,7 +138,10 @@ export class PrImpactService {
   async list(projectId: string, openOnly: boolean) {
     const repos = await this.services.slugs(projectId);
     if (!repos.length) return { connected: false as const, items: [] };
-    const items = await this.repo.list(projectId, repos, openOnly);
+    const [items, sizes] = await Promise.all([
+      this.repo.list(projectId, repos, openOnly),
+      this.changeSets.sizes(projectId),
+    ]);
     return {
       connected: true as const,
       repos,
@@ -151,6 +159,10 @@ export class PrImpactService {
         deletions: r.deletions,
         openedByVeriqa: r.openedByVeriqa,
         updatedAt: r.updatedAt,
+        /** pull requests of other repositories made together with this one */
+        changeSet: r.changeSetId
+          ? { id: r.changeSetId, size: sizes.get(r.changeSetId) ?? 1 }
+          : null,
         analysis: r.analysis && {
           riskScore: r.analysis.riskScore,
           riskLevel: r.analysis.riskLevel,
@@ -175,7 +187,9 @@ export class PrImpactService {
           this.repo.proposed(analysis.id),
         ])
       : [[], [], []];
+    const together = await this.changeSets.view(projectId, pr, analysis);
     return {
+      ...together,
       id: pr.id,
       repo: pr.repo,
       number: pr.number,
@@ -290,6 +304,7 @@ export class PrImpactService {
       ],
     );
     const paths = files.map((f) => f.path);
+    const alongside = await this.changeSets.alongside(pr);
     const serviceView = graphImpact(
       pr.repo,
       paths,
@@ -297,7 +312,9 @@ export class PrImpactService {
       graph.edges,
       live,
       new Set(),
+      alongside,
     );
+    const related = await this.relatedDiffs(projectId, pr);
     const rough = analyze(
       files.map((f: PullFile) => ({
         path: f.path,
@@ -319,6 +336,7 @@ export class PrImpactService {
       files,
       live,
       serviceView.context,
+      related,
     );
     let result = rough;
     if (outcome.status === 'done') {
@@ -364,6 +382,7 @@ export class PrImpactService {
       graph.edges,
       live,
       new Set(result.impacted.map((i) => i.caseId)),
+      alongside,
     );
     const impacted = [...result.impacted, ...fromGraph.impacted];
     // a smart run is the tests that are likely affected; the others are worth a look
@@ -399,6 +418,7 @@ export class PrImpactService {
         aiStatus: outcome.status,
         aiNote: outcome.status === 'done' ? null : outcome.note,
         services: fromGraph.services,
+        changeSet: outcome.status === 'done' ? outcome.set.changeSet : null,
         diffHash,
       },
       result.files,
@@ -475,7 +495,7 @@ export class PrImpactService {
   /** Risk, counts and durations of an analysis from what it holds now. */
   private async rescore(
     projectId: string,
-    pr: { repo: string },
+    pr: { id: string; repo: string; changeSetId: string | null },
     analysisId: string,
     files: {
       path: string;
@@ -499,6 +519,7 @@ export class PrImpactService {
       graph.edges,
       live,
       new Set(),
+      await this.changeSets.alongside(pr),
     ).factors;
     const risk = riskOf(files, likely, extra);
     const ms = (ids: string[]) =>
@@ -512,6 +533,41 @@ export class PrImpactService {
       smartDurationMs: ms(likely.map((x) => x.testCaseId)),
       fullDurationMs: ms(cases.map((c) => c.id)),
     });
+  }
+
+  /**
+   * The diffs of the other open pull requests of its change set, short, for the AI to compare with. A
+   * repository that cannot be read is left out.
+   */
+  private async relatedDiffs(
+    projectId: string,
+    pr: { id: string; changeSetId: string | null },
+  ) {
+    if (!pr.changeSetId) return null;
+    const others = (await this.changeSets.members(pr.changeSetId))
+      .filter((m) => m.id !== pr.id && m.state !== 'closed')
+      .slice(0, 3);
+    const parts: string[] = [];
+    let budget = 9_000;
+    for (const o of others) {
+      try {
+        const access = await this.services.repoFor(projectId, o.repo);
+        const files = await this.github.pullFiles(access, o.number);
+        const diff = files
+          .map(
+            (f) => `--- ${f.path}\n${(f.patch ?? '(no diff)').slice(0, 2_000)}`,
+          )
+          .join('\n')
+          .slice(0, Math.max(0, Math.min(4_000, budget)));
+        budget -= diff.length;
+        parts.push(
+          `<pull_request repo="${o.repo}" number="${o.number}" state="${o.state}" title="${o.title.replace(/"/g, "'")}">\n${diff}\n</pull_request>`,
+        );
+      } catch {
+        // not readable now: the analysis goes on without it
+      }
+    }
+    return parts.length ? parts.join('\n') : null;
   }
 
   async require(projectId: string, id: string) {

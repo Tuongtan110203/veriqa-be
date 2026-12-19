@@ -10,6 +10,11 @@ import {
 } from '../src/modules/automation/github-repo-client';
 import { GithubCiClient } from '../src/modules/executions/github-ci-client';
 import {
+  changeKeys,
+  matchesContract,
+  planGroups,
+} from '../src/modules/pr-impact/change-sets';
+import {
   analyze,
   areaOf,
   diffWords,
@@ -1134,6 +1139,257 @@ describe('Pull request impact (e2e)', () => {
         .get(`${svcUrl(c)}/suggestions`)
         .set('Cookie', member)
         .expect(403);
+    });
+
+    it('groups by branch or ticket key, never by generic branches or bare issue numbers', () => {
+      expect(changeKeys({ branch: 'feat/password-10', title: 'x' })).toEqual([
+        'branch:feat/password-10',
+      ]);
+      expect(changeKeys({ branch: 'develop', title: 'Release' })).toEqual([]);
+      expect(changeKeys({ branch: 'release/2.1', title: 'x' })).toEqual([]);
+      expect(
+        changeKeys({
+          branch: 'vqa-12-login',
+          title: 'VQA-12: login, see #44, UTF-8',
+        }),
+      ).toEqual(['branch:vqa-12-login', 'ticket:VQA-12']);
+      const pr = (id: string, repo: string, branch: string, title = 'x') => ({
+        id,
+        repo,
+        branch,
+        title,
+        state: 'open',
+        changeSetId: null,
+        manual: false,
+      });
+      const plan = planGroups([
+        pr('a', 'acme/be', 'feat/x'),
+        pr('b', 'acme/fe', 'feat/x'),
+        pr('c', 'acme/be', 'develop'),
+        pr('d', 'acme/fe', 'develop'),
+        pr('e', 'acme/be', 'fix/a', 'PAY-7 refunds'),
+        pr('f', 'acme/fe', 'fix/b', 'PAY-7 refund screen'),
+        pr('g', 'acme/fe', 'feat/only-here'),
+      ]).join;
+      expect(plan.get('a')).toBe('new:branch:feat/x');
+      expect(plan.get('b')).toBe('new:branch:feat/x');
+      expect(plan.has('c') || plan.has('d') || plan.has('g')).toBe(false);
+      expect(plan.get('e')).toBe('new:ticket:PAY-7');
+      expect(plan.get('f')).toBe('new:ticket:PAY-7');
+      // a person's choice sticks
+      expect(
+        planGroups([
+          { ...pr('a', 'acme/be', 'feat/x'), manual: true },
+          pr('b', 'acme/fe', 'feat/x'),
+        ]).join.size,
+      ).toBe(0);
+    });
+
+    it('reads contract paths as globs inside the folder', () => {
+      expect(
+        matchesContract('src/auth/dto/login.dto.ts', '', ['src/**/dto/**']),
+      ).toBe(true);
+      expect(matchesContract('src/dto/a.ts', '', ['src/**/dto/**'])).toBe(true);
+      expect(
+        matchesContract('src/auth/auth.service.ts', '', ['src/**/dto/**']),
+      ).toBe(false);
+      expect(
+        matchesContract('services/pay/src/x.controller.ts', 'services/pay/', [
+          'src/*.controller.ts',
+        ]),
+      ).toBe(true);
+      expect(
+        matchesContract('other/src/x.controller.ts', 'services/pay/', [
+          'src/*.controller.ts',
+        ]),
+      ).toBe(false);
+      expect(matchesContract('lib/api/users.ts', '', ['lib/api/'])).toBe(true);
+    });
+
+    it('ties pull requests of two repositories, warns while a dependent has none, and lets a person regroup', async () => {
+      const { c, payment, cases } = await shop();
+      const err = (res: { body: unknown }) =>
+        (res.body as ErrorBody).error.code;
+      // payment's DTOs are what order relies on
+      await t
+        .http()
+        .patch(`/projects/${c.projectId}/services/${payment.id}`)
+        .set('Cookie', c.owner.cookie)
+        .send({ contractPaths: [' src/**/dto/** ', ''] })
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.data.contractPaths).toEqual(['src/**/dto/**']),
+        );
+      github.byRepo.set(
+        'acme/payment-svc',
+        new Map([
+          [
+            5,
+            pull(
+              5,
+              'Charge needs a currency',
+              [
+                file(
+                  'src/charge/dto/charge.dto.ts',
+                  3,
+                  0,
+                  '+  currency!: string;',
+                ),
+              ],
+              {
+                branch: 'feat/currency',
+              },
+            ),
+          ],
+        ]),
+      );
+      github.byRepo.set('acme/order-svc', new Map());
+      github.byRepo.set('acme/platform', new Map());
+      await call(c, 'post', '/sync').expect(200);
+      const pay = await byRepo(c, 'acme/payment-svc', 5);
+      type View = Detail & {
+        repo: string;
+        changeSet: null | {
+          by: string;
+          key: string;
+          members: { repo: string; number: number }[];
+        };
+        warnings: { kind: string; message: string }[];
+      };
+      const first = (await call(c, 'post', `/${pay}/analyze`).expect(200)).body
+        .data as View;
+      // no openapi file: the declared contract path makes order's tests likely affected
+      expect(
+        first.analysis!.tests.find((x) => x.code === cases.order.code),
+      ).toMatchObject({ kind: 'direct' });
+      expect(first.changeSet).toBeNull();
+      expect(first.warnings.map((w) => w.kind)).toEqual([
+        'missing_pull_request',
+      ]);
+      expect(first.warnings[0].message).toMatch(
+        /^order relies on charge\.dto\.ts/,
+      );
+      expect(first.analysis!.factors.map((f) => f.label)).toContain(
+        'order relies on the changed contract and has no pull request alongside this one',
+      );
+      github.statuses.length = 0;
+      expect(
+        (await call(c, 'post', `/${pay}/status`).expect(200)).body.data.state,
+      ).toBe('pending');
+
+      // order opens its side on the same branch: one change set, the warning is gone
+      github.byRepo.set(
+        'acme/order-svc',
+        new Map([
+          [
+            9,
+            pull(
+              9,
+              'Send the currency',
+              [file('src/order.ts', 2, 1, '+currency')],
+              { branch: 'feat/currency' },
+            ),
+          ],
+        ]),
+      );
+      // an unrelated pull request of order on a generic branch stays alone
+      github.byRepo.get('acme/order-svc')!.set(
+        10,
+        pull(10, 'Dependencies', [file('package.json', 1, 1)], {
+          branch: 'develop',
+        }),
+      );
+      const synced = await call(c, 'post', '/sync').expect(200);
+      const listed = synced.body.data.items as {
+        repo: string;
+        number: number;
+        changeSet: null | { size: number };
+      }[];
+      expect(listed.find((p) => p.number === 5)!.changeSet).toMatchObject({
+        size: 2,
+      });
+      expect(listed.find((p) => p.number === 9)!.changeSet).toMatchObject({
+        size: 2,
+      });
+      expect(listed.find((p) => p.number === 10)!.changeSet).toBeNull();
+
+      // the AI reads the other side and says whether both agree
+      t.llm.queue.push({
+        json: {
+          summary: 'Charges carry a currency.',
+          changeSet: {
+            verdict: 'mismatch',
+            note: 'order sends "curr", payment reads "currency".',
+          },
+          changes: [],
+          covered: [],
+          missing: [],
+        },
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 1,
+      });
+      const second = (await call(c, 'post', `/${pay}/analyze`).expect(200)).body
+        .data as View;
+      expect(t.llm.calls.at(-1)!.user).toMatch(
+        /<related_pull_requests>[\s\S]*repo="acme\/order-svc" number="9"[\s\S]*\+currency/,
+      );
+      expect(second.changeSet).toMatchObject({
+        by: 'branch',
+        key: 'feat/currency',
+        members: [{ repo: 'acme/order-svc', number: 9 }],
+      });
+      expect(second.warnings.map((w) => w.kind)).toEqual(['mismatch']);
+      expect(second.analysis!.factors.map((f) => f.label).join()).not.toMatch(
+        /no pull request alongside/,
+      );
+
+      // merged alone: the other side still disagrees
+      github.byRepo.get('acme/payment-svc')!.get(5)!.state = 'merged';
+      await call(c, 'post', '/sync').expect(200);
+      const order = await byRepo(c, 'acme/order-svc', 9);
+      const half = (await call(c, 'get', `/${order}`).expect(200)).body
+        .data as View;
+      expect(half.warnings.map((w) => w.kind)).toContain('half_merged');
+
+      // a person takes it out: it is not grouped again by the branch name
+      const out = (
+        await t
+          .http()
+          .delete(`${c.url}/${order}/change-set`)
+          .set('Cookie', c.owner.cookie)
+          .expect(200)
+      ).body.data as View;
+      expect(out.changeSet).toBeNull();
+      await call(c, 'post', '/sync').expect(200);
+      expect(
+        ((await call(c, 'get', `/${order}`).expect(200)).body.data as View)
+          .changeSet,
+      ).toBeNull();
+      // and puts the unrelated one with it by hand
+      const other = await byRepo(c, 'acme/order-svc', 10);
+      expect(
+        err(
+          await t
+            .http()
+            .post(`${c.url}/${order}/change-set`)
+            .set('Cookie', c.owner.cookie)
+            .send({ pullRequestId: order })
+            .expect(400),
+        ),
+      ).toBe('CHANGE_SET_SELF');
+      const joined = (
+        await t
+          .http()
+          .post(`${c.url}/${order}/change-set`)
+          .set('Cookie', c.owner.cookie)
+          .send({ pullRequestId: other })
+          .expect(200)
+      ).body.data as View;
+      expect(joined.changeSet).toMatchObject({
+        by: 'hand',
+        members: [{ number: 10 }],
+      });
     });
 
     it('suggests dependencies the package.json files show', async () => {

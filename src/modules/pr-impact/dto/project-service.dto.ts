@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsOptional,
   IsString,
@@ -25,6 +27,20 @@ const folder = ({ value }: { value: unknown }) => {
     .replace(/\/+$/, '');
   return p ? `${p}/` : '';
 };
+
+/** Contract globs: trimmed, without a leading "./", blank ones dropped, duplicates removed. */
+const globs = ({ value }: { value: unknown }) =>
+  Array.isArray(value)
+    ? [
+        ...new Set(
+          (value as unknown[])
+            .map((v: unknown) =>
+              typeof v === 'string' ? v.trim().replace(/^\.?\/+/, '') : v,
+            )
+            .filter((v) => v !== ''),
+        ),
+      ]
+    : value;
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,49}$/;
 const NAME_MESSAGE =
@@ -83,6 +99,21 @@ export class CreateProjectServiceDto {
   pathPrefix?: string;
 
   @ApiPropertyOptional({
+    type: [String],
+    example: ['src/**/dto/**', 'src/modules/security/**'],
+    description:
+      'Globs (relative to the folder) of what other repositories rely on: DTOs, API routes, shared rules. A change there makes the tests of the repositories that depend on this one likely affected.',
+  })
+  @IsOptional()
+  @Transform(globs)
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Length(1, 200, { each: true })
+  @Matches(/^[^\0]*$/, { each: true })
+  contractPaths?: string[];
+
+  @ApiPropertyOptional({
     description:
       "Token that can read this repository. Omit it to use the CI connection's token or the workspace's GitHub account.",
   })
@@ -122,6 +153,21 @@ export class UpdateProjectServiceDto {
   @MaxLength(200)
   @Matches(PREFIX, { message: 'Give a folder inside the repository.' })
   pathPrefix?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['src/**/dto/**', 'src/modules/security/**'],
+    description:
+      'Globs (relative to the folder) of what other repositories rely on: DTOs, API routes, shared rules. A change there makes the tests of the repositories that depend on this one likely affected.',
+  })
+  @IsOptional()
+  @Transform(globs)
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @Length(1, 200, { each: true })
+  @Matches(/^[^\0]*$/, { each: true })
+  contractPaths?: string[];
 
   @ApiPropertyOptional({ description: 'A new token for this repository.' })
   @IsOptional()

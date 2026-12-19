@@ -739,6 +739,7 @@ export const projectServices = pgTable("project_services", {
 	createdBy: uuid("created_by"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	contractPaths: text("contract_paths").array().default([]).notNull(),
 }, (table) => [
 	uniqueIndex("project_services_name_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.name.asc().nullsLast().op("text_ops")),
 	uniqueIndex("project_services_place_uq").using("btree", sql`project_id`, sql`lower(repo_owner)`, sql`lower(repo_name)`, sql`path_prefix`),
@@ -943,6 +944,7 @@ export const prImpactAnalyses = pgTable("pr_impact_analyses", {
 	aiNote: text("ai_note"),
 	services: jsonb().default([]).notNull(),
 	diffHash: text("diff_hash"),
+	changeSet: jsonb("change_set"),
 }, (table) => [
 	foreignKey({
 			columns: [table.aiJobId],
@@ -1239,6 +1241,20 @@ export const healingPolicies = pgTable("healing_policies", {
 	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
 ]);
 
+export const prChangeSets = pgTable("pr_change_sets", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	key: text().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "pr_change_sets_project_id_fkey"
+		}).onDelete("cascade"),
+	unique("pr_change_sets_key_uq").on(table.key, table.projectId),
+]);
+
 export const pullRequests = pgTable("pull_requests", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -1256,7 +1272,15 @@ export const pullRequests = pgTable("pull_requests", {
 	openedByVeriqa: boolean("opened_by_veriqa").default(false).notNull(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	changeSetId: uuid("change_set_id"),
+	changeSetManual: boolean("change_set_manual").default(false).notNull(),
 }, (table) => [
+	index("pull_requests_change_set_idx").using("btree", table.changeSetId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.changeSetId],
+			foreignColumns: [prChangeSets.id],
+			name: "pull_requests_change_set_id_fkey"
+		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.projectId],
 			foreignColumns: [projects.id],
