@@ -719,7 +719,7 @@ describe('Pull request impact (e2e)', () => {
       return res.body.data as { id: string; code: string };
     };
 
-    /** payment ← order (contract) ← checkout (calls); checkout and catalog share acme/platform */
+    /** payment ← order ← checkout; checkout and catalog share acme/platform */
     async function shop() {
       const c = await setup();
       const add = async (body: object) =>
@@ -747,10 +747,10 @@ describe('Pull request impact (e2e)', () => {
         repoName: 'platform',
         pathPrefix: 'services/catalog/',
       });
+      // no kind given: every link is followed the same way
       await dep(c, {
         fromServiceId: order.id,
         toServiceId: payment.id,
-        kind: 'contract',
       }).expect(201);
       await dep(c, {
         fromServiceId: checkout.id,
@@ -759,7 +759,7 @@ describe('Pull request impact (e2e)', () => {
       const cases = {
         charge: await caseOf(c, 'Refund a captured card', ['@service:payment']),
         order: await caseOf(c, 'Place an order and see it confirmed', [
-          'service:order',
+          'repo:order',
         ]),
         checkout: await caseOf(c, 'Checkout a basket of two items', [
           'checkout',
@@ -877,7 +877,7 @@ describe('Pull request impact (e2e)', () => {
         ]),
       ).toEqual([
         ['payment', 'changed', 0, 'payment', null],
-        ['order', 'dependent', 1, 'order>payment', 'contract'],
+        ['order', 'dependent', 1, 'order>payment', 'calls'],
         ['checkout', 'dependent', 2, 'checkout>order>payment', 'calls'],
       ]);
       const test = (code: string) => a.tests.find((x) => x.code === code);
@@ -1015,7 +1015,6 @@ describe('Pull request impact (e2e)', () => {
           await dep(c, {
             fromServiceId: order.id,
             toServiceId: payment.id,
-            kind: 'contract',
           }).expect(409),
         ),
       ).toBe('DEPENDENCY_EXISTS');

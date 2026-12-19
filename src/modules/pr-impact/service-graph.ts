@@ -110,14 +110,14 @@ export function dependents(
   return out;
 }
 
-/** "@Service:Payment", "service:payment" and "payment" all name the service payment. */
+/** "@Repo:Payment", "repo:payment", "service:payment" and "payment" all name the service payment. */
 const tagName = (tag: string) => tag.trim().replace(/^@/, '').toLowerCase();
 
-/** The services a test case belongs to: tags `service:<name>`, or a tag that is exactly the name. */
+/** The services a test case belongs to: tags `repo:<name>` or `service:<name>`, or a tag that is exactly the name. */
 export function servicesOfCase(c: CaseInfo, names: Set<string>): string[] {
   const out = new Set<string>();
   for (const t of c.tags.map(tagName)) {
-    const name = t.startsWith('service:') ? t.slice('service:'.length) : t;
+    const name = t.replace(/^(repo|service):/, '');
     if (names.has(name)) out.add(name);
   }
   return [...out];
@@ -133,8 +133,8 @@ export type GraphOutcome = {
 
 /**
  * What the graph adds to an analysis. Tests of a changed service and of its dependents are "indirect"
- * (worth a look, not run by default), except when the change touches a contract file and the dependent
- * consumes it through that contract or an event: then its tests are "direct".
+ * (worth a look, not run by default), except when the change touches a contract file (OpenAPI, proto,
+ * GraphQL, event schema): then the tests of the services that depend on it directly are "direct".
  */
 export function graphImpact(
   repo: string,
@@ -179,16 +179,15 @@ export function graphImpact(
   for (const d of deps) {
     const s = byId.get(d.id)!;
     const chain = d.path.map((x) => byId.get(x)!.name);
-    const through =
-      d.kind === 'contract' || d.kind === 'event' ? contractFiles : [];
-    const direct = d.depth === 1 && through.length > 0;
+    // whatever the kind of link, a changed contract reaches the services that use this one directly
+    const direct = d.depth === 1 && contractFiles.length > 0;
     for (const c of casesOf.get(s.name) ?? [])
       note(s.name, {
         caseId: c.id,
         area: s.name,
         kind: direct ? 'direct' : 'indirect',
         reason: direct
-          ? `${s.name} uses the ${d.kind} ${through[0].split('/').pop()} of ${chain[1]}, which this pull request changes`
+          ? `${s.name} depends on ${chain[1]}, whose contract ${contractFiles[0].split('/').pop()} this pull request changes`
           : `${chain.join(' → ')}: ${s.name} depends on ${chain[chain.length - 1]}, which this pull request changes`,
       });
   }
@@ -249,7 +248,7 @@ export function graphImpact(
       ? `Services that depend on them (declared by the team): ${deps
           .map(
             (d) =>
-              `${byId.get(d.id)!.name} ${d.kind} ${byId.get(d.path[1])!.name}${d.depth > 1 ? `, which leads to ${byId.get(d.path[d.path.length - 1])!.name}` : ''}`,
+              `${byId.get(d.id)!.name} depends on ${byId.get(d.path[1])!.name}${d.depth > 1 ? `, which leads to ${byId.get(d.path[d.path.length - 1])!.name}` : ''}`,
           )
           .join('; ')}.`
       : 'No other service is declared to depend on them.',

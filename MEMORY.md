@@ -211,6 +211,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   say `repo` or `repos: {slug|service: [...]}`; `case_source_files.repo` ('' = any). Webhook matches the PR by
   `repository.full_name`. Sync goes on when one repo fails (`failed[]`). Not built: tracing (OpenTelemetry) to discover the
   graph, grouping one feature's PRs across repos, editing a service in the FE (API has PATCH).
+  Update 2026-12-19: the FE says "Repositories" (not services); tests are tagged `repo:<name>` (`service:` still read).
+  The FE no longer asks for a dependency kind (API default `calls`): a changed contract file makes **any** depth-1
+  dependent's tests direct. The AI prompt now also asks for scope (only flows the diff shows), tests for data/users made
+  under an older, looser rule, and exact expected messages.
 - 2026-12-19 — **Documentation (/docs) rewritten**: 24 guides in FE `lib/docs/portal-articles.ts`, each text written once as [EN, VI]; real
   screenshots in FE `public/docs/*.jpg` with highlight boxes in `lib/docs/shots.ts`. Regenerate after UI changes: copy FE
   `scripts/docs-screenshots.mjs` into Veriqa-BE (it has playwright-core) and run with `FE_ROOT=<FE path>` against a seeded stack.
