@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UnitOfWork } from '../../../db/database.module';
+import { type Executor, UnitOfWork } from '../../../db/database.module';
 import type { CreateSuiteDto, UpdateSuiteDto } from '../dto/suites.dto';
 import { SuitesRepository } from '../repositories/suites.repository';
 import { TestManagementErrors } from '../test-management.errors';
@@ -72,8 +72,8 @@ export class SuitesService {
     return this.suites.subtreeIds(suiteId);
   }
 
-  async require(projectId: string, suiteId: string) {
-    const suite = await this.suites.find(projectId, suiteId);
+  async require(projectId: string, suiteId: string, db?: Executor) {
+    const suite = await this.suites.find(projectId, suiteId, db);
     if (!suite) throw TestManagementErrors.suiteNotFound();
     return suite;
   }

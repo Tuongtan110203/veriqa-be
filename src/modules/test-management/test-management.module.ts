@@ -3,18 +3,25 @@ import { ProjectsModule } from '../projects/projects.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { SuitesController } from './controllers/suites.controller';
 import { TestCasesController } from './controllers/test-cases.controller';
+import { TestomatImportController } from './controllers/testomat-import.controller';
 import { RevisionsRepository } from './repositories/revisions.repository';
 import { SuitesRepository } from './repositories/suites.repository';
 import { TagsRepository } from './repositories/tags.repository';
 import { TestCasesRepository } from './repositories/test-cases.repository';
 import { SuitesService } from './services/suites.service';
 import { TestCasesService } from './services/test-cases.service';
+import { TestomatImportService } from './services/testomat-import.service';
+import { FetchTestomatClient, TestomatClient } from './testomat-client';
 
 /** Phase 1 — suites, test cases, steps, tags and edit history under /projects/:projectId. */
 @Module({
   // ProjectsModule → ProjectAccessGuard + ProjectsService; WorkspacesModule → WorkspaceAccessService.
   imports: [ProjectsModule, WorkspacesModule],
-  controllers: [SuitesController, TestCasesController],
+  controllers: [
+    SuitesController,
+    TestCasesController,
+    TestomatImportController,
+  ],
   providers: [
     SuitesRepository,
     TestCasesRepository,
@@ -22,6 +29,8 @@ import { TestCasesService } from './services/test-cases.service';
     RevisionsRepository,
     SuitesService,
     TestCasesService,
+    TestomatImportService,
+    { provide: TestomatClient, useClass: FetchTestomatClient },
   ],
   // Requirements (phase 2) creates cases from accepted AI suggestions and checks linked cases exist.
   exports: [TestCasesService, SuitesService],

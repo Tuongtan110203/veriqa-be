@@ -1,0 +1,77 @@
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
+import {
+  CurrentMembership,
+  type Membership,
+  RequireRole,
+} from '../../workspaces/roles';
+import { ImportTestomatDto, TestomatConnectionDto } from '../dto/testomat.dto';
+import { TestomatImportService } from '../services/testomat-import.service';
+
+@ApiTags('test-cases')
+@ApiCookieAuth()
+@ApiParam({ name: 'projectId', format: 'uuid' })
+@ApiResponse({
+  status: 404,
+  description: 'PROJECT_NOT_FOUND (also when not a member)',
+})
+@UseGuards(ProjectAccessGuard)
+@Controller('projects/:projectId/testomat')
+export class TestomatImportController {
+  constructor(private readonly testomat: TestomatImportService) {}
+
+  @Post('suites')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Fetch Testomat.io project info and suite tree so the user can choose suites to import (member+)',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'TESTOMAT_AUTH_FAILED | TESTOMAT_INVALID_BASE_URL',
+  })
+  @ApiResponse({ status: 502, description: 'TESTOMAT_API_ERROR' })
+  listSuites(@Body() dto: TestomatConnectionDto) {
+    return this.testomat.listSuites(dto);
+  }
+
+  @Post('import')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Import selected Testomat.io suites and their test cases into this project (member+)',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'TESTOMAT_AUTH_FAILED | TESTOMAT_INVALID_BASE_URL',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'SUITE_NOT_FOUND | TESTOMAT_SUITE_NOT_FOUND',
+  })
+  @ApiResponse({ status: 502, description: 'TESTOMAT_API_ERROR' })
+  importSuites(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: ImportTestomatDto,
+  ) {
+    return this.testomat.importSuites(m, projectId, dto);
+  }
+}

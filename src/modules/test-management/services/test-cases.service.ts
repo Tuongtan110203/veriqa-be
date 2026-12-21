@@ -364,7 +364,7 @@ export class TestCasesService {
   ) {
     const suiteId = dto.suiteId !== undefined ? dto.suiteId : defaultSuite;
     const ownerId = dto.ownerId !== undefined ? dto.ownerId : m.userId;
-    await this.assertRefs(m, projectId, suiteId, ownerId);
+    await this.assertRefs(m, projectId, suiteId, ownerId, tx);
     const { steps, tags, ...fields } = dto;
     const created = await this.cases.create(
       projectId,
@@ -394,8 +394,9 @@ export class TestCasesService {
     projectId: string,
     suiteId: string | null | undefined,
     ownerId: string | null | undefined,
+    tx?: Executor,
   ) {
-    if (suiteId) await this.suites.require(projectId, suiteId);
+    if (suiteId) await this.suites.require(projectId, suiteId, tx);
     if (ownerId && ownerId !== m.userId) {
       try {
         await this.access.require(m.workspaceId, ownerId);
@@ -565,7 +566,9 @@ export class TestCasesService {
         r.updatedAt,
       ]);
       const csv = [header, ...body]
-        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+        .map((r) =>
+          r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','),
+        )
         .join('\n');
       return {
         buffer: Buffer.from('\uFEFF' + csv, 'utf8'),
@@ -597,7 +600,9 @@ export class TestCasesService {
           if (r.tags.length) lines.push(`- **Tags:** ${r.tags.join(', ')}`);
           lines.push(`- **Automated:** ${r.automated ? 'Yes' : 'No'}`);
           if (r.preconditions) {
-            lines.push(`- **Preconditions:** ${r.preconditions.replace(/\n/g, ' ')}`);
+            lines.push(
+              `- **Preconditions:** ${r.preconditions.replace(/\n/g, ' ')}`,
+            );
           }
           if (r.steps.length) {
             lines.push('', '#### Steps');
@@ -657,9 +662,13 @@ export class TestCasesService {
         status: r.status,
         lastResult: r.lastResult ?? 'not_run',
         preconditions: r.preconditions,
-        steps: r.steps
-          .map((s, i) => `${i + 1}. ${s.data ? `${s.action} [${s.data}]` : s.action}`)
-          .join('\n') || r.stepsText,
+        steps:
+          r.steps
+            .map(
+              (s, i) =>
+                `${i + 1}. ${s.data ? `${s.action} [${s.data}]` : s.action}`,
+            )
+            .join('\n') || r.stepsText,
         expected: r.steps
           .map((s, i) => (s.expected ? `${i + 1}. ${s.expected}` : ''))
           .filter(Boolean)

@@ -36,4 +36,29 @@ export const TestManagementErrors = {
       'TAG_ALREADY_EXISTS',
       'A tag with that name already exists in this project.',
     ),
+  testomatInvalidBaseUrl: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'TESTOMAT_INVALID_BASE_URL',
+      'Testomat.io base URL must use HTTPS (or localhost in development).',
+    ),
+  testomatAuthFailed: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'TESTOMAT_AUTH_FAILED',
+      'Testomat.io API token or project ID is invalid or unauthorized.',
+    ),
+  testomatSuiteNotFound: (suiteIds: string[]) =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'TESTOMAT_SUITE_NOT_FOUND',
+      'One or more selected Testomat.io suites were not found.',
+      { suiteIds },
+    ),
+  testomatApiError: (reason: string) =>
+    new AppException(
+      HttpStatus.BAD_GATEWAY,
+      'TESTOMAT_API_ERROR',
+      `Testomat.io API error: ${reason}`,
+    ),
 };
