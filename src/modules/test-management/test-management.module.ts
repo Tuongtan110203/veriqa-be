@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ProjectsModule } from '../projects/projects.module';
+import { SecurityModule } from '../security/security.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { SuitesController } from './controllers/suites.controller';
 import { TestCasesController } from './controllers/test-cases.controller';
@@ -8,6 +9,7 @@ import { RevisionsRepository } from './repositories/revisions.repository';
 import { SuitesRepository } from './repositories/suites.repository';
 import { TagsRepository } from './repositories/tags.repository';
 import { TestCasesRepository } from './repositories/test-cases.repository';
+import { TestomatConnectionRepository } from './repositories/testomat-connection.repository';
 import { SuitesService } from './services/suites.service';
 import { TestCasesService } from './services/test-cases.service';
 import { TestomatImportService } from './services/testomat-import.service';
@@ -16,7 +18,7 @@ import { FetchTestomatClient, TestomatClient } from './testomat-client';
 /** Phase 1 — suites, test cases, steps, tags and edit history under /projects/:projectId. */
 @Module({
   // ProjectsModule → ProjectAccessGuard + ProjectsService; WorkspacesModule → WorkspaceAccessService.
-  imports: [ProjectsModule, WorkspacesModule],
+  imports: [ProjectsModule, WorkspacesModule, SecurityModule],
   controllers: [
     SuitesController,
     TestCasesController,
@@ -27,6 +29,7 @@ import { FetchTestomatClient, TestomatClient } from './testomat-client';
     TestCasesRepository,
     TagsRepository,
     RevisionsRepository,
+    TestomatConnectionRepository,
     SuitesService,
     TestCasesService,
     TestomatImportService,

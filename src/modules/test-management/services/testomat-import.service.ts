@@ -8,6 +8,7 @@ import type {
   TestomatConnectionDto,
 } from '../dto/testomat.dto';
 import { SuitesRepository } from '../repositories/suites.repository';
+import { TestomatConnectionRepository } from '../repositories/testomat-connection.repository';
 import { TestManagementErrors } from '../test-management.errors';
 import {
   type TestomatAuth,
@@ -25,6 +26,7 @@ const FETCH_CONCURRENCY = 5;
 export class TestomatImportService {
   constructor(
     private readonly client: TestomatClient,
+    private readonly connectionRepo: TestomatConnectionRepository,
     private readonly suitesRepo: SuitesRepository,
     private readonly suitesService: SuitesService,
     private readonly testCasesService: TestCasesService,
@@ -33,12 +35,48 @@ export class TestomatImportService {
     private readonly realtime: RealtimeService,
   ) {}
 
-  async listSuites(dto: TestomatConnectionDto) {
-    const auth = this.toAuth(dto);
+  async getConnection(m: Membership, projectId: string) {
+    const saved = await this.connectionRepo.get(m.workspaceId, projectId);
+    if (!saved) {
+      return {
+        connected: false,
+        testomatProjectId: null,
+        baseUrl: null,
+        branch: null,
+        connectedAt: null,
+      };
+    }
+    return {
+      connected: true,
+      testomatProjectId: saved.testomatProjectId,
+      baseUrl: saved.baseUrl ?? null,
+      branch: saved.branch ?? null,
+      connectedAt: saved.connectedAt,
+    };
+  }
+
+  async disconnect(m: Membership, projectId: string) {
+    await this.connectionRepo.remove(m.workspaceId, projectId);
+  }
+
+  async listSuites(
+    m: Membership,
+    projectId: string,
+    dto: TestomatConnectionDto,
+  ) {
+    const { auth, shouldSave } = await this.resolveAuth(m, projectId, dto);
     const [project, suites] = await Promise.all([
       this.client.getProjectInfo(auth),
       this.client.listSuites(auth),
     ]);
+    if (shouldSave) {
+      await this.connectionRepo.save(m.workspaceId, projectId, m.userId, {
+        apiToken: auth.apiToken,
+        testomatProjectId: auth.projectId,
+        baseUrl: auth.baseUrl,
+        branch: auth.branch,
+      });
+    }
     return { project, suites };
   }
 
@@ -47,8 +85,16 @@ export class TestomatImportService {
       await this.suitesService.require(projectId, dto.targetSuiteId);
     }
 
-    const auth = this.toAuth(dto);
+    const { auth, shouldSave } = await this.resolveAuth(m, projectId, dto);
     const tree = await this.client.listSuites(auth);
+    if (shouldSave) {
+      await this.connectionRepo.save(m.workspaceId, projectId, m.userId, {
+        apiToken: auth.apiToken,
+        testomatProjectId: auth.projectId,
+        baseUrl: auth.baseUrl,
+        branch: auth.branch,
+      });
+    }
     const index = this.indexTree(tree);
 
     const missing = dto.suiteIds.filter((id) => !index.has(id));
@@ -169,12 +215,37 @@ export class TestomatImportService {
     return result;
   }
 
-  private toAuth(dto: TestomatConnectionDto): TestomatAuth {
+  private async resolveAuth(
+    m: Membership,
+    projectId: string,
+    dto: TestomatConnectionDto,
+  ): Promise<{ auth: TestomatAuth; shouldSave: boolean }> {
+    if (dto.apiToken && dto.testomatProjectId) {
+      return {
+        auth: {
+          apiToken: dto.apiToken,
+          projectId: dto.testomatProjectId,
+          baseUrl: dto.baseUrl,
+          branch: dto.branch,
+        },
+        shouldSave: true,
+      };
+    }
+
+    const saved = await this.connectionRepo.get(m.workspaceId, projectId);
+    if (!saved) {
+      throw TestManagementErrors.testomatNotConnected();
+    }
     return {
-      apiToken: dto.apiToken,
-      projectId: dto.testomatProjectId,
-      baseUrl: dto.baseUrl,
-      branch: dto.branch,
+      auth: {
+        apiToken: dto.apiToken ?? saved.apiToken,
+        projectId: dto.testomatProjectId ?? saved.testomatProjectId,
+        baseUrl: dto.baseUrl ?? saved.baseUrl,
+        branch: dto.branch ?? saved.branch,
+      },
+      shouldSave: Boolean(
+        dto.apiToken || dto.testomatProjectId || dto.baseUrl || dto.branch,
+      ),
     };
   }
 

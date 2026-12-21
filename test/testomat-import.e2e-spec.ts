@@ -181,7 +181,18 @@ describe('Testomat.io import (e2e)', () => {
     const owner = await ctx.signUp('Owner', 'owner@veriqa.dev');
     const projectId = await createProject(owner.cookie, owner.workspaceId);
 
-    // 1. Preview suites from Testomat.io
+    // 1. Initially not connected
+    const connBefore = await ctx
+      .http()
+      .get(`/projects/${projectId}/testomat/connection`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(connBefore.body.data).toMatchObject({
+      connected: false,
+      testomatProjectId: null,
+    });
+
+    // 2. Preview suites from Testomat.io (saves credentials for this project)
     const preview = await ctx
       .http()
       .post(`/projects/${projectId}/testomat/suites`)
@@ -200,14 +211,31 @@ describe('Testomat.io import (e2e)', () => {
     });
     expect(preview.body.data.suites).toHaveLength(2);
 
-    // 2. Import only the Auth folder (includes Login + Forgot password, excludes Billing)
+    // 3. Connection is now saved (never returns apiToken)
+    const connAfter = await ctx
+      .http()
+      .get(`/projects/${projectId}/testomat/connection`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(connAfter.body.data).toMatchObject({
+      connected: true,
+      testomatProjectId: 'savoy-3e4f3',
+    });
+    expect(connAfter.body.data.apiToken).toBeUndefined();
+
+    // 4. Subsequent suites fetch & import work without re-sending apiToken/testomatProjectId
+    await ctx
+      .http()
+      .post(`/projects/${projectId}/testomat/suites`)
+      .set('Cookie', owner.cookie)
+      .send({})
+      .expect(200);
+
     const imported = await ctx
       .http()
       .post(`/projects/${projectId}/testomat/import`)
       .set('Cookie', owner.cookie)
       .send({
-        apiToken: 'tstmt_valid_token',
-        testomatProjectId: 'savoy-3e4f3',
         suiteIds: ['folder-auth'],
         includeChildSuites: true,
         preserveHierarchy: true,
@@ -376,6 +404,23 @@ describe('Testomat.io import (e2e)', () => {
       .expect(404);
     expect((missingSuite.body as ErrorBody).error.code).toBe(
       'TESTOMAT_SUITE_NOT_FOUND',
+    );
+
+    // Disconnect and verify empty payload is rejected with TESTOMAT_NOT_CONNECTED
+    await ctx
+      .http()
+      .delete(`/projects/${projectId}/testomat/connection`)
+      .set('Cookie', owner.cookie)
+      .expect(204);
+
+    const notConnected = await ctx
+      .http()
+      .post(`/projects/${projectId}/testomat/suites`)
+      .set('Cookie', owner.cookie)
+      .send({})
+      .expect(400);
+    expect((notConnected.body as ErrorBody).error.code).toBe(
+      'TESTOMAT_NOT_CONNECTED',
     );
   });
 

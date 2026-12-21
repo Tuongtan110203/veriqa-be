@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -35,20 +37,52 @@ import { TestomatImportService } from '../services/testomat-import.service';
 export class TestomatImportController {
   constructor(private readonly testomat: TestomatImportService) {}
 
+  @Get('connection')
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Get saved Testomat.io connection status for this project (member+)',
+  })
+  getConnection(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.testomat.getConnection(m, projectId);
+  }
+
+  @Delete('connection')
+  @RequireRole('member')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Disconnect saved Testomat.io credentials for this project (member+)',
+  })
+  disconnect(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.testomat.disconnect(m, projectId);
+  }
+
   @Post('suites')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Fetch Testomat.io project info and suite tree so the user can choose suites to import (member+)',
+      'Fetch Testomat.io project info and suite tree (saves credentials for reuse, member+)',
   })
   @ApiResponse({
     status: 400,
-    description: 'TESTOMAT_AUTH_FAILED | TESTOMAT_INVALID_BASE_URL',
+    description:
+      'TESTOMAT_NOT_CONNECTED | TESTOMAT_AUTH_FAILED | TESTOMAT_INVALID_BASE_URL',
   })
   @ApiResponse({ status: 502, description: 'TESTOMAT_API_ERROR' })
-  listSuites(@Body() dto: TestomatConnectionDto) {
-    return this.testomat.listSuites(dto);
+  listSuites(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: TestomatConnectionDto,
+  ) {
+    return this.testomat.listSuites(m, projectId, dto);
   }
 
   @Post('import')

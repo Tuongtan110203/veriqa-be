@@ -21,26 +21,29 @@ const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class TestomatConnectionDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'tstmt_live_xxxxxxxxxxxx',
-    description: 'Testomat.io API token',
+    description: 'Testomat.io API token (optional once saved for this project)',
   })
+  @IsOptional()
   @Transform(trim)
   @IsString()
   @Length(1, 2000)
-  apiToken!: string;
+  apiToken?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'savoy-3e4f3',
-    description: 'Testomat.io project slug/ID',
+    description:
+      'Testomat.io project slug/ID (optional once saved for this project)',
   })
+  @IsOptional()
   @Transform(trim)
   @IsString()
   @Matches(/^[a-zA-Z0-9_-]{1,120}$/, {
     message:
       'testomatProjectId must contain only letters, numbers, hyphens, or underscores',
   })
-  testomatProjectId!: string;
+  testomatProjectId?: string;
 
   @ApiPropertyOptional({
     example: 'https://app.testomat.io',

@@ -61,4 +61,10 @@ export const TestManagementErrors = {
       'TESTOMAT_API_ERROR',
       `Testomat.io API error: ${reason}`,
     ),
+  testomatNotConnected: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'TESTOMAT_NOT_CONNECTED',
+      'Testomat.io is not connected for this project. Enter your API token and project ID first.',
+    ),
 };
