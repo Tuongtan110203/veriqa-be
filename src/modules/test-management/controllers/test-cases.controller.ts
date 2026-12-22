@@ -260,6 +260,22 @@ export class TestCasesController {
     await this.cases.deleteOne(m, projectId, caseId);
   }
 
+  @Delete('test-cases/:caseId/permanent')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Permanently delete a single archived (soft-deleted) test case (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'TEST_CASE_NOT_FOUND' })
+  permanentDelete(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+  ) {
+    return this.cases.permanentDelete(m, projectId, caseId);
+  }
+
   @Post('test-cases/:caseId/restore')
   @HttpCode(HttpStatus.OK)
   @RequireRole('member')

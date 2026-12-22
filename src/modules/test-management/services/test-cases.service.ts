@@ -307,6 +307,14 @@ export class TestCasesService {
     return { deleted };
   }
 
+  /** Permanently delete a single archived (soft-deleted) test case. */
+  async permanentDelete(m: Membership, projectId: string, caseId: string) {
+    const deleted = await this.cases.permanentDeleteArchived(projectId, caseId);
+    if (!deleted) throw TestManagementErrors.caseNotFound();
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
+    return { deleted: true };
+  }
+
   async history(projectId: string, caseId: string) {
     const row = await this.cases.findRow(projectId, caseId);
     if (!row) throw TestManagementErrors.caseNotFound();

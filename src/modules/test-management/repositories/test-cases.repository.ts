@@ -760,6 +760,25 @@ export class TestCasesRepository {
     return rows.length;
   }
 
+  /** Permanently delete a single archived (soft-deleted) test case in the project. */
+  async permanentDeleteArchived(
+    projectId: string,
+    caseId: string,
+    db: Executor = this.db,
+  ) {
+    const rows = await db
+      .delete(c)
+      .where(
+        and(
+          eq(c.projectId, projectId),
+          eq(c.id, caseId),
+          isNotNull(c.deletedAt),
+        ),
+      )
+      .returning({ id: c.id });
+    return rows.length > 0;
+  }
+
   async replaceSteps(
     caseId: string,
     steps: StepFields[],
