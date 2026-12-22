@@ -16,6 +16,8 @@ export const aiConfig = registerAs('ai', () => ({
     openai: env('OPENAI_API_KEY'),
     gemini: env('GEMINI_API_KEY'),
   },
+  /** Optional OpenAI-compatible gateway URL (e.g. https://api.vcodex.ai/v1). */
+  openaiBaseUrl: env('OPENAI_BASE_URL'),
   /** "<provider>:<model>" from the catalog (src/modules/ai/catalog.ts), e.g. gemini:gemini-3-flash-preview. */
   model: env('AI_MODEL'),
   lightModel: env('AI_LIGHT_MODEL'),

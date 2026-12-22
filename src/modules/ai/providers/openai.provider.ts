@@ -8,7 +8,7 @@ import {
   shortText,
 } from '../llm-client';
 
-const URL = 'https://api.openai.com/v1/chat/completions';
+const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const TIMEOUT_MS = 5 * 60_000;
 
 type ChatCompletion = {
@@ -21,13 +21,21 @@ type ChatCompletion = {
 };
 
 /**
- * OpenAI Chat Completions over REST with a strict JSON Schema response format (our schemas already have
- * every property required and no additional properties, as strict mode needs).
+ * OpenAI Chat Completions over REST (also supports custom OpenAI-compatible gateways via OPENAI_BASE_URL).
  */
 export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
+  const baseUrl = (
+    process.env.OPENAI_BASE_URL?.trim() || DEFAULT_BASE_URL
+  ).replace(/\/+$/, '');
+  const isCustomGateway = !baseUrl.includes('api.openai.com');
+  const url = `${baseUrl}/chat/completions`;
+  const systemContent = isCustomGateway
+    ? `${req.system}\n\nRespond strictly with a single valid JSON object matching this JSON Schema (no markdown fences, no extra prose):\n${JSON.stringify(req.schema)}`
+    : req.system;
+
   let res: Response;
   try {
-    res = await fetch(URL, {
+    res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -36,7 +44,7 @@ export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
       body: JSON.stringify({
         model: req.model,
         messages: [
-          { role: 'system', content: req.system },
+          { role: 'system', content: systemContent },
           {
             role: 'user',
             content: req.images?.length
@@ -53,15 +61,19 @@ export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
               : req.user,
           },
         ],
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'veriqa_result',
-            strict: true,
-            schema: req.schema,
-          },
-        },
-        max_completion_tokens: req.maxTokens,
+        response_format: isCustomGateway
+          ? { type: 'json_object' }
+          : {
+              type: 'json_schema',
+              json_schema: {
+                name: 'veriqa_result',
+                strict: true,
+                schema: req.schema,
+              },
+            },
+        ...(isCustomGateway
+          ? { max_tokens: req.maxTokens }
+          : { max_completion_tokens: req.maxTokens }),
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

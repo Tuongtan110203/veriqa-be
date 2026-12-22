@@ -81,7 +81,24 @@ export class AiCatalog {
   }
 
   find(id: string): CatalogModel | undefined {
-    return this.models.find((x) => x.id === id);
+    const known = this.models.find((x) => x.id === id);
+    if (known) return known;
+    // Allow custom OpenAI-compatible model IDs (e.g. openai:qwen/qwen3.8-flash) when OPENAI_BASE_URL is set.
+    if (this.cfg.openaiBaseUrl && id.startsWith('openai:')) {
+      const model = id.slice('openai:'.length).trim();
+      if (model) {
+        return {
+          id,
+          provider: 'openai',
+          model,
+          label: model,
+          inputUsdPerMTok: null,
+          outputUsdPerMTok: null,
+          tier: 'balanced',
+        };
+      }
+    }
+    return undefined;
   }
 
   isUsable(id: string): boolean {
