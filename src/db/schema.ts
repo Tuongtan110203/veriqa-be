@@ -1158,6 +1158,31 @@ export const pullRequests = pgTable("pull_requests", {
 	unique("pull_requests_project_id_repo_number_key").on(table.number, table.projectId, table.repo),
 ]);
 
+export const assistantMessages = pgTable("assistant_messages", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	conversationId: uuid("conversation_id").notNull(),
+	role: chatRole().notNull(),
+	content: text().notNull(),
+	aiJobId: uuid("ai_job_id"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	feedback: smallint(),
+	feedbackReason: text("feedback_reason"),
+	feedbackNote: text("feedback_note"),
+}, (table) => [
+	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "assistant_messages_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [assistantConversations.id],
+			name: "assistant_messages_conversation_id_fkey"
+		}).onDelete("cascade"),
+	check("assistant_messages_feedback_check", sql`feedback = ANY (ARRAY['-1'::integer, 1])`),
+]);
+
 export const scripts = pgTable("scripts", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	projectId: uuid("project_id").notNull(),
@@ -1240,29 +1265,6 @@ export const prProposedTests = pgTable("pr_proposed_tests", {
 			foreignColumns: [testCases.id],
 			name: "pr_proposed_tests_test_case_id_fkey"
 		}).onDelete("set null"),
-]);
-
-export const assistantMessages = pgTable("assistant_messages", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	conversationId: uuid("conversation_id").notNull(),
-	role: chatRole().notNull(),
-	content: text().notNull(),
-	aiJobId: uuid("ai_job_id"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	feedback: smallint(),
-}, (table) => [
-	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
-	foreignKey({
-			columns: [table.aiJobId],
-			foreignColumns: [aiJobs.id],
-			name: "assistant_messages_ai_job_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.conversationId],
-			foreignColumns: [assistantConversations.id],
-			name: "assistant_messages_conversation_id_fkey"
-		}).onDelete("cascade"),
-	check("assistant_messages_feedback_check", sql`feedback = ANY (ARRAY['-1'::integer, 1])`),
 ]);
 
 export const failureClusters = pgTable("failure_clusters", {

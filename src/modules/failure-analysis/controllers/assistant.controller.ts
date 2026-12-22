@@ -183,6 +183,12 @@ export class AssistantController {
     messageId: string,
     @Body() dto: MessageFeedbackDto,
   ) {
-    return this.assistant.feedback(m, messageId, dto.rating);
+    return this.assistant.feedback(
+      m,
+      messageId,
+      dto.rating,
+      dto.reason,
+      dto.note,
+    );
   }
 }

@@ -103,11 +103,36 @@ export class UpdateFailureClusterDto {
   investigationDone?: number[];
 }
 
+export const FEEDBACK_REASONS = [
+  'inaccurate',
+  'incomplete',
+  'wrong_action',
+  'outdated_docs',
+  'wrong_language',
+  'other',
+] as const;
+
+export type FeedbackReason = (typeof FEEDBACK_REASONS)[number];
+
 export class MessageFeedbackDto {
   @ApiProperty({ enum: ['up', 'down'], nullable: true })
   @ValidateIf((_, v) => v !== null)
   @IsIn(['up', 'down'])
   rating!: 'up' | 'down' | null;
+
+  @ApiPropertyOptional({ enum: FEEDBACK_REASONS, nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(FEEDBACK_REASONS)
+  reason?: FeedbackReason | null;
+
+  @ApiPropertyOptional({ maxLength: 500, nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @Transform(trim)
+  @MaxLength(500)
+  note?: string | null;
 }
 
 export class ListFeedbackQuery {

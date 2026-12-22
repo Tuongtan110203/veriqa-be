@@ -126,15 +126,24 @@ export class AssistantService {
     m: Membership,
     messageId: string,
     rating: 'up' | 'down' | null,
+    reason?: string | null,
+    note?: string | null,
   ) {
     const found = await this.assistant.setFeedback(
       m.workspaceId,
       m.userId,
       messageId,
       rating === 'up' ? 1 : rating === 'down' ? -1 : null,
+      reason,
+      note,
     );
     if (!found) throw FailureAnalysisErrors.messageNotFound();
-    return { id: messageId, rating };
+    return {
+      id: messageId,
+      rating,
+      reason: rating === 'down' ? (reason ?? null) : null,
+      note: rating === 'down' ? note?.trim() || null : null,
+    };
   }
 
   /** Admin insights: feedback rate, 30-day trend, action adoption, and RAG status. */

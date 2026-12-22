@@ -105,6 +105,8 @@ export class AssistantRepository {
         content: assistantMessages.content,
         createdAt: assistantMessages.createdAt,
         feedback: assistantMessages.feedback,
+        feedbackReason: assistantMessages.feedbackReason,
+        feedbackNote: assistantMessages.feedbackNote,
       })
       .from(assistantMessages)
       .where(eq(assistantMessages.conversationId, conversationId))
@@ -117,11 +119,18 @@ export class AssistantRepository {
     userId: string,
     messageId: string,
     feedback: 1 | -1 | null,
+    reason?: string | null,
+    note?: string | null,
     db: Executor = this.db,
   ) {
+    const isDown = feedback === -1;
     const rows = await db
       .update(assistantMessages)
-      .set({ feedback })
+      .set({
+        feedback,
+        feedbackReason: isDown ? (reason ?? null) : null,
+        feedbackNote: isDown ? note?.trim() || null : null,
+      })
       .where(
         and(
           eq(assistantMessages.id, messageId),
@@ -156,6 +165,8 @@ export class AssistantRepository {
             string | null
           >`(select q.content from assistant_messages q where q.conversation_id = "assistant_messages"."conversation_id" and q.role = 'user' and q.created_at <= "assistant_messages"."created_at" order by q.created_at desc limit 1)`,
           answer: m.content,
+          reason: m.feedbackReason,
+          note: m.feedbackNote,
           askedBy: users.name,
           createdAt: m.createdAt,
         })
@@ -187,39 +198,59 @@ export class AssistantRepository {
   async feedbackSummary(workspaceId: string, db: Executor = this.db) {
     const m = assistantMessages;
     const c = assistantConversations;
-    const [totals, last30, actionRows, docCountRows] = await Promise.all([
-      db
-        .select({
-          up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
-          down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
-        })
-        .from(m)
-        .innerJoin(c, eq(c.id, m.conversationId))
-        .where(eq(c.workspaceId, workspaceId)),
-      db
-        .select({
-          up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
-          down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
-        })
-        .from(m)
-        .innerJoin(c, eq(c.id, m.conversationId))
-        .where(
-          and(
-            eq(c.workspaceId, workspaceId),
-            sql`"assistant_messages"."created_at" >= now() - interval '30 days'`,
+    const [totals, last30, actionRows, docCountRows, topReasons] =
+      await Promise.all([
+        db
+          .select({
+            up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
+            down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
+          })
+          .from(m)
+          .innerJoin(c, eq(c.id, m.conversationId))
+          .where(eq(c.workspaceId, workspaceId)),
+        db
+          .select({
+            up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
+            down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
+          })
+          .from(m)
+          .innerJoin(c, eq(c.id, m.conversationId))
+          .where(
+            and(
+              eq(c.workspaceId, workspaceId),
+              sql`"assistant_messages"."created_at" >= now() - interval '30 days'`,
+            ),
           ),
-        ),
-      db
-        .select({
-          pending: sql<number>`count(*) filter (where ${assistantActions.status} = 'pending')::int`,
-          executed: sql<number>`count(*) filter (where ${assistantActions.status} = 'executed')::int`,
-          cancelled: sql<number>`count(*) filter (where ${assistantActions.status} = 'cancelled')::int`,
-          failed: sql<number>`count(*) filter (where ${assistantActions.status} = 'failed')::int`,
-        })
-        .from(assistantActions)
-        .where(eq(assistantActions.workspaceId, workspaceId)),
-      db.select({ count: sql<number>`count(*)::int` }).from(assistantDocChunks),
-    ]);
+        db
+          .select({
+            pending: sql<number>`count(*) filter (where ${assistantActions.status} = 'pending')::int`,
+            executed: sql<number>`count(*) filter (where ${assistantActions.status} = 'executed')::int`,
+            cancelled: sql<number>`count(*) filter (where ${assistantActions.status} = 'cancelled')::int`,
+            failed: sql<number>`count(*) filter (where ${assistantActions.status} = 'failed')::int`,
+          })
+          .from(assistantActions)
+          .where(eq(assistantActions.workspaceId, workspaceId)),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(assistantDocChunks),
+        db
+          .select({
+            reason: m.feedbackReason,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(m)
+          .innerJoin(c, eq(c.id, m.conversationId))
+          .where(
+            and(
+              eq(c.workspaceId, workspaceId),
+              eq(m.feedback, -1),
+              isNotNull(m.feedbackReason),
+            ),
+          )
+          .groupBy(m.feedbackReason)
+          .orderBy(desc(sql`count(*)`))
+          .limit(6),
+      ]);
 
     const up = totals[0]?.up ?? 0;
     const down = totals[0]?.down ?? 0;
@@ -244,6 +275,9 @@ export class AssistantRepository {
         failed: 0,
       },
       ragChunks: docCountRows[0]?.count ?? 0,
+      topReasons: topReasons.filter(
+        (r): r is { reason: string; count: number } => Boolean(r.reason),
+      ),
     };
   }
 
