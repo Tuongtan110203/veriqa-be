@@ -54,4 +54,5 @@ jobs:
             npm ci --include=dev
             npm run build
             npm run db:migrate -- --phase 99
+            npm run assistant:index || echo "WARNING: assistant:index failed; continuing deploy"
             pm2 restart veriqa-be
