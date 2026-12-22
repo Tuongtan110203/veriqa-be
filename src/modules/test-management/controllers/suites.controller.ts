@@ -80,7 +80,7 @@ export class SuitesController {
   @RequireRole('member')
   @ApiOperation({
     summary:
-      'Delete a suite and its sub-suites (member+). Their test cases are kept, without a suite.',
+      'Delete a suite, its sub-suites, and all test cases inside them (member+).',
   })
   @ApiResponse({ status: 404, description: 'SUITE_NOT_FOUND' })
   async remove(

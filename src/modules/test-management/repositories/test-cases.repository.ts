@@ -670,6 +670,25 @@ export class TestCasesRepository {
       );
   }
 
+  /** Soft delete all live test cases belonging to any of the given suites. */
+  async softDeleteBySuites(
+    projectId: string,
+    suiteIds: string[],
+    db: Executor = this.db,
+  ) {
+    if (!suiteIds.length) return;
+    await db
+      .update(c)
+      .set({ deletedAt: sql`now()` })
+      .where(
+        and(
+          eq(c.projectId, projectId),
+          inArray(c.suiteId, suiteIds),
+          isNull(c.deletedAt),
+        ),
+      );
+  }
+
   async replaceSteps(
     caseId: string,
     steps: StepFields[],

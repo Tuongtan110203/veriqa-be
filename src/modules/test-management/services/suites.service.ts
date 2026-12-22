@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { type Executor, UnitOfWork } from '../../../db/database.module';
 import type { CreateSuiteDto, UpdateSuiteDto } from '../dto/suites.dto';
 import { SuitesRepository } from '../repositories/suites.repository';
+import { TestCasesRepository } from '../repositories/test-cases.repository';
 import { TestManagementErrors } from '../test-management.errors';
 
 /** Suite tree of a project. Callers are authorised by ProjectAccessGuard. */
@@ -9,6 +10,7 @@ import { TestManagementErrors } from '../test-management.errors';
 export class SuitesService {
   constructor(
     private readonly suites: SuitesRepository,
+    private readonly cases: TestCasesRepository,
     private readonly uow: UnitOfWork,
   ) {}
 
@@ -63,7 +65,11 @@ export class SuitesService {
 
   async delete(projectId: string, suiteId: string) {
     await this.require(projectId, suiteId);
-    await this.suites.delete(suiteId);
+    await this.uow.run(async (tx) => {
+      const ids = await this.suites.subtreeIds(suiteId, tx);
+      await this.cases.softDeleteBySuites(projectId, ids, tx);
+      await this.suites.delete(suiteId, tx);
+    });
   }
 
   /** The suite and its sub-suites — for "cases in this folder". 404 when not in the project. */
