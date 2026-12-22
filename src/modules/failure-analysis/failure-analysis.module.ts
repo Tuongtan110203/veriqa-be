@@ -8,6 +8,7 @@ import { AssistantRepository } from './repositories/assistant.repository';
 import { FailureClustersRepository } from './repositories/failure-clusters.repository';
 import { FlakyRepository } from './repositories/flaky.repository';
 import { AssistantService } from './services/assistant.service';
+import { AssistantToolsService } from './services/assistant-tools.service';
 import { FailureAnalysisService } from './services/failure-analysis.service';
 import { FailureClusteringService } from './services/failure-clustering.service';
 import { FlakyService } from './services/flaky.service';
@@ -23,6 +24,7 @@ import { FlakyService } from './services/flaky.service';
     FailureClusteringService,
     FailureAnalysisService,
     FlakyService,
+    AssistantToolsService,
     AssistantService,
   ],
   exports: [FlakyService, FailureAnalysisService],

@@ -13,7 +13,34 @@ import { buildVeriqaKnowledge } from '../assistant-knowledge';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantRepository } from '../repositories/assistant.repository';
 
+import {
+  ASSISTANT_TOOLS,
+  AssistantToolsService,
+} from './assistant-tools.service';
+
 const VERIQA_KNOWLEDGE = buildVeriqaKnowledge();
+const MAX_TOOL_ROUNDS = 3;
+
+const AgentStepSchema = z.object({
+  action: z.enum(['call_tool', 'answer']).optional(),
+  tool: z.string().optional(),
+  args: z.record(z.string(), z.unknown()).optional(),
+  answer: z.string().optional(),
+  followUps: z.array(z.string().min(1)).max(4).optional(),
+});
+
+const AGENT_STEP_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: { type: 'string', enum: ['call_tool', 'answer'] },
+    tool: { type: 'string' },
+    args: { type: 'object' },
+    answer: { type: 'string' },
+    followUps: { type: 'array', items: { type: 'string' } },
+  },
+};
 
 const AssistantReplySchema = z.object({
   answer: z.string().min(1),
@@ -34,6 +61,7 @@ const ASSISTANT_JSON_SCHEMA = {
 export class AssistantService {
   constructor(
     private readonly assistant: AssistantRepository,
+    private readonly tools: AssistantToolsService,
     private readonly aiJobs: AiJobsService,
   ) {}
 
@@ -136,18 +164,20 @@ export class AssistantService {
     });
 
     const system = [
-      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform.',
+      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database tools.',
       'You can answer questions about:',
-      '1) Live workspace data (`workspaceData`: workspace name/plan, projects, test case counts, requirements coverage, recent runs, failures, flaky tests) and your currently active AI model (`activeModel`).',
-      '2) Full Veriqa platform map, landing page & public pages (`veriqaDocs.productOverview`, `veriqaDocs.screenDirectory`) and setup guides (`veriqaDocs.setupGuides`: quickstart, Testomat.io import, Archive/delete, CI/CD & GitHub, PR Impact, Visual Regression, Self-Healing, AI Explorer, MCP/OAuth, Slack/notifications, auth/security, analytics/GA4).',
-      '3) Billing plans, pricing, limits, and features (`veriqaDocs.plans` & `workspaceData.workspace.plan` — explain clearly what the user’s current plan includes and compare with other plans when asked).',
-      '4) Roles & permissions (`veriqaDocs.rolesAndPermissions` & `callerRole` — explain owner, admin, member, viewer, and per-project roles/hiding).',
+      '1) Live workspace data (`workspaceData` and tool results) and your currently active AI model (`activeModel`).',
+      '2) Full Veriqa platform map, landing page & public pages (`veriqaDocs.productOverview`, `veriqaDocs.screenDirectory`) and setup guides (`veriqaDocs.setupGuides`).',
+      '3) Billing plans, pricing, limits, and features (`veriqaDocs.plans` & `workspaceData.workspace.plan`).',
+      '4) Roles & permissions (`veriqaDocs.rolesAndPermissions` & `callerRole`).',
+      'You have read-only tools listed in `availableTools`. Whenever a user asks for specific details not already in `workspaceData` (such as live billing/storage usage, specific test cases or steps, run failure details, requirements list, or archived cases), respond with `{"action":"call_tool","tool":"<name>","args":{...}}` to fetch real data first.',
+      'When you have enough data (or for general docs/how-to/greeting questions), respond with `{"action":"answer","answer":"...","followUps":["..."]}`.',
       'Answer concisely in the SAME language as the user question (Vietnamese or English).',
-      'Use ONLY the facts provided in `workspaceData` and `veriqaDocs`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features; if something is missing or empty, state it clearly.',
-      'Format with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
+      'Use ONLY facts from `workspaceData`, `toolResults`, and `veriqaDocs`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
+      'Format `answer` with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
     ].join(' ');
 
-    const userPrompt = JSON.stringify({
+    const basePayload = {
       currentScreen: dto.pathname ?? null,
       callerRole: m.role,
       activeModel: {
@@ -158,26 +188,65 @@ export class AssistantService {
       },
       workspaceData: ctx,
       veriqaDocs: VERIQA_KNOWLEDGE,
+      availableTools: ASSISTANT_TOOLS,
       recentConversation: history.slice(-10).map((h) => ({
         role: h.role,
         content: h.content,
       })),
       question: dto.message,
-    });
+    };
 
     const reply = await this.aiJobs
-      .execute(job.id, target, async (call) =>
-        call(
+      .execute(job.id, target, async (call) => {
+        const toolResults: {
+          tool: string;
+          args: Record<string, unknown>;
+          result: unknown;
+        }[] = [];
+
+        for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+          const step = await call(
+            {
+              system,
+              user: JSON.stringify({
+                ...basePayload,
+                ...(toolResults.length ? { toolResults } : {}),
+              }),
+              schema: AGENT_STEP_JSON_SCHEMA,
+              effort: 'low',
+              maxTokens: 4096,
+            },
+            AgentStepSchema,
+          );
+
+          if (step.action === 'call_tool' && step.tool) {
+            const safeArgs = step.args ?? {};
+            const result = await this.tools.execute(m, step.tool, safeArgs);
+            toolResults.push({ tool: step.tool, args: safeArgs, result });
+            continue;
+          }
+
+          if (step.answer?.trim()) {
+            return {
+              answer: step.answer.trim(),
+              followUps: step.followUps,
+            };
+          }
+          break;
+        }
+
+        // Final synthesis turn if all tool rounds were used.
+        return call(
           {
-            system,
-            user: userPrompt,
+            system: `${system} You MUST return {"action":"answer","answer":"...","followUps":[...]} now using the gathered toolResults.`,
+            user: JSON.stringify({ ...basePayload, toolResults }),
             schema: ASSISTANT_JSON_SCHEMA,
             effort: 'low',
             maxTokens: 4096,
           },
           AssistantReplySchema,
-        ),
-      )
+        );
+      })
       .catch((e: unknown) => {
         throw e instanceof LlmError
           ? FailureAnalysisErrors.assistantFailed(e.message)
