@@ -689,6 +689,77 @@ export class TestCasesRepository {
       );
   }
 
+  /** Paginated list of soft-deleted (archived) test cases, newest deletion first. */
+  async listArchived(
+    projectId: string,
+    q: string | undefined,
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const conds: SQL[] = [eq(c.projectId, projectId), isNotNull(c.deletedAt)];
+    const term = q?.trim();
+    if (term) {
+      const pattern = `%${term}%`;
+      const cond = or(
+        ilike(c.title, pattern),
+        ilike(sql`${projects.key} || ${c.number}`, pattern),
+      );
+      if (cond) conds.push(cond);
+    }
+    const where = and(...conds);
+
+    const [{ total }] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(c)
+      .innerJoin(projects, eq(projects.id, c.projectId))
+      .where(where);
+
+    const items = await db
+      .select({
+        id: c.id,
+        number: c.number,
+        code: sql<string>`${projects.key} || ${c.number}`,
+        title: c.title,
+        priority: c.priority,
+        type: c.type,
+        status: c.status,
+        automated: c.automated,
+        deletedAt: c.deletedAt,
+        updatedAt: c.updatedAt,
+      })
+      .from(c)
+      .innerJoin(projects, eq(projects.id, c.projectId))
+      .where(where)
+      .orderBy(desc(c.deletedAt), desc(c.id))
+      .limit(page.pageSize)
+      .offset((page.page - 1) * page.pageSize);
+
+    return { items, total };
+  }
+
+  /** Ids of archived (soft-deleted) cases in the project, optionally filtered by `ids`. */
+  async archivedIds(projectId: string, ids?: string[], db: Executor = this.db) {
+    const conds: SQL[] = [eq(c.projectId, projectId), isNotNull(c.deletedAt)];
+    if (ids) {
+      if (!ids.length) return [];
+      conds.push(inArray(c.id, ids));
+    }
+    const rows = await db
+      .select({ id: c.id })
+      .from(c)
+      .where(and(...conds));
+    return rows.map((r) => r.id);
+  }
+
+  /** Permanently delete all archived (soft-deleted) test cases in the project. */
+  async emptyArchive(projectId: string, db: Executor = this.db) {
+    const rows = await db
+      .delete(c)
+      .where(and(eq(c.projectId, projectId), isNotNull(c.deletedAt)))
+      .returning({ id: c.id });
+    return rows.length;
+  }
+
   async replaceSteps(
     caseId: string,
     steps: StepFields[],

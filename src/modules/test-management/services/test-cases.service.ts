@@ -269,7 +269,42 @@ export class TestCasesService {
           tx,
         );
       });
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return this.get(projectId, caseId);
+  }
+
+  /** Paginated list of soft-deleted (archived) test cases. */
+  async listArchived(projectId: string, q: ListTestCasesQuery) {
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 50;
+    const { items, total } = await this.cases.listArchived(projectId, q.q, {
+      page,
+      pageSize,
+    });
+    return new WithMeta(items, { page, pageSize, total });
+  }
+
+  /** Restore many archived test cases at once. */
+  async bulkRestore(m: Membership, projectId: string, ids: string[]) {
+    const archived = await this.cases.archivedIds(projectId, ids);
+    if (!archived.length) return { restored: 0 };
+    await this.uow.run(async (tx) => {
+      await this.cases.setDeleted(archived, false, tx);
+      await this.revisions.append(
+        await this.entries(projectId, archived, ['restored'], tx),
+        m.userId,
+        tx,
+      );
+    });
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
+    return { restored: archived.length };
+  }
+
+  /** Permanently delete all archived (soft-deleted) test cases in the project. */
+  async emptyArchive(m: Membership, projectId: string) {
+    const deleted = await this.cases.emptyArchive(projectId);
+    this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
+    return { deleted };
   }
 
   async history(projectId: string, caseId: string) {

@@ -166,6 +166,47 @@ export class TestCasesController {
     return this.cases.deleteUnsuited(m, projectId);
   }
 
+  // Declared before 'test-cases/:caseId' so "archive" isn't taken for a case id.
+  @Get('test-cases/archive')
+  @ApiOperation({
+    summary:
+      'List soft-deleted (archived) test cases, paginated, newest deletion first (any member)',
+  })
+  listArchived(
+    @Param('projectId') projectId: string,
+    @Query() query: ListTestCasesQuery,
+  ) {
+    return this.cases.listArchived(projectId, query);
+  }
+
+  @Post('test-cases/bulk-restore')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiOperation({
+    summary: 'Restore many archived (soft-deleted) test cases (member+)',
+  })
+  bulkRestore(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: CaseIdsDto,
+  ) {
+    return this.cases.bulkRestore(m, projectId, dto.ids);
+  }
+
+  @Delete('test-cases/archive')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Permanently delete all archived (soft-deleted) test cases in the project (member+)',
+  })
+  emptyArchive(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.cases.emptyArchive(m, projectId);
+  }
+
   // Declared before 'test-cases/:caseId' so "stats" isn't taken for a case id.
   @Get('test-cases/stats')
   @ApiOperation({
