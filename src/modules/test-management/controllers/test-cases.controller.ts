@@ -105,7 +105,10 @@ export class TestCasesController {
 
   @Post('test-cases/export')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Export test cases (xlsx, csv, or md) with preconditions, steps, and expected results' })
+  @ApiOperation({
+    summary:
+      'Export test cases (xlsx, csv, or md) with preconditions, steps, and expected results',
+  })
   async exportCases(
     @Param('projectId') projectId: string,
     @Body() dto: ExportTestCasesDto,
@@ -147,6 +150,20 @@ export class TestCasesController {
     @Body() dto: CaseIdsDto,
   ) {
     return this.cases.delete(m, projectId, dto.ids);
+  }
+
+  @Post('test-cases/delete-unsuited')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiOperation({
+    summary:
+      'Delete all live cases in "No suite" (member+, restorable one by one)',
+  })
+  deleteUnsuited(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+  ) {
+    return this.cases.deleteUnsuited(m, projectId);
   }
 
   // Declared before 'test-cases/:caseId' so "stats" isn't taken for a case id.

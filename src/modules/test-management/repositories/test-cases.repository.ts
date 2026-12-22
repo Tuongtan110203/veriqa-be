@@ -508,8 +508,19 @@ export class TestCasesRepository {
   async listDetailsForExport(caseIds: string[], db: Executor = this.db) {
     if (!caseIds.length) {
       return {
-        metaByCase: new Map<string, { preconditions: string; body: string | null; format: string }>(),
-        stepsByCase: new Map<string, { position: number; action: string; data: string | null; expected: string }[]>(),
+        metaByCase: new Map<
+          string,
+          { preconditions: string; body: string | null; format: string }
+        >(),
+        stepsByCase: new Map<
+          string,
+          {
+            position: number;
+            action: string;
+            data: string | null;
+            expected: string;
+          }[]
+        >(),
       };
     }
     const [caseRows, stepRows] = await Promise.all([
@@ -535,15 +546,28 @@ export class TestCasesRepository {
         .orderBy(asc(testSteps.testCaseId), asc(testSteps.position)),
     ]);
     const metaByCase = new Map(
-      caseRows.map((r) => [r.id, { preconditions: r.preconditions, body: r.body, format: r.format }]),
+      caseRows.map((r) => [
+        r.id,
+        { preconditions: r.preconditions, body: r.body, format: r.format },
+      ]),
     );
     const stepsByCase = new Map<
       string,
-      { position: number; action: string; data: string | null; expected: string }[]
+      {
+        position: number;
+        action: string;
+        data: string | null;
+        expected: string;
+      }[]
     >();
     for (const s of stepRows) {
       const list = stepsByCase.get(s.testCaseId) ?? [];
-      list.push({ position: s.position, action: s.action, data: s.data, expected: s.expected });
+      list.push({
+        position: s.position,
+        action: s.action,
+        data: s.data,
+        expected: s.expected,
+      });
       stepsByCase.set(s.testCaseId, list);
     }
     return { metaByCase, stepsByCase };
@@ -561,6 +585,17 @@ export class TestCasesRepository {
           inArray(c.id, ids),
           isNull(c.deletedAt),
         ),
+      );
+    return rows.map((r) => r.id);
+  }
+
+  /** Ids of all live cases in the project that are not assigned to any suite. */
+  async unsuitedIds(projectId: string, db: Executor = this.db) {
+    const rows = await db
+      .select({ id: c.id })
+      .from(c)
+      .where(
+        and(eq(c.projectId, projectId), isNull(c.suiteId), isNull(c.deletedAt)),
       );
     return rows.map((r) => r.id);
   }

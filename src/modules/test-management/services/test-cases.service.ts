@@ -244,6 +244,13 @@ export class TestCasesService {
     return { deleted: live.length };
   }
 
+  /** Soft delete all live test cases that are not in any suite. */
+  async deleteUnsuited(m: Membership, projectId: string) {
+    const ids = await this.cases.unsuitedIds(projectId);
+    if (!ids.length) return { deleted: 0 };
+    return this.delete(m, projectId, ids);
+  }
+
   async deleteOne(m: Membership, projectId: string, caseId: string) {
     const { deleted } = await this.delete(m, projectId, [caseId]);
     if (!deleted) throw TestManagementErrors.caseNotFound();
