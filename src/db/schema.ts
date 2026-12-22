@@ -42,6 +42,7 @@ export const runStatus = pgEnum("run_status", ['queued', 'running', 'passed', 'f
 export const runTrigger = pgEnum("run_trigger", ['manual', 'ci', 'schedule', 'api'])
 export const scenarioKind = pgEnum("scenario_kind", ['positive', 'negative', 'boundary', 'security', 'decision_table', 'equivalence_partitioning', 'state_transition', 'error_guessing'])
 export const scriptStatus = pgEnum("script_status", ['ai_generated', 'draft', 'in_review', 'approved'])
+export const serviceDependencyKind = pgEnum("service_dependency_kind", ['calls', 'library', 'contract', 'event'])
 export const suiteKind = pgEnum("suite_kind", ['folder', 'suite'])
 export const testResult = pgEnum("test_result", ['passed', 'failed', 'flaky', 'skipped', 'not_run', 'blocked', 'retest'])
 export const testType = pgEnum("test_type", ['functional', 'regression', 'smoke', 'api', 'ui', 'e2e', 'performance', 'security'])
@@ -49,7 +50,6 @@ export const tokenPurpose = pgEnum("token_purpose", ['email_verify', 'password_r
 export const visualCheckStatus = pgEnum("visual_check_status", ['running', 'done', 'failed'])
 export const visualStatus = pgEnum("visual_status", ['new', 'changed', 'passed', 'approved', 'rejected'])
 export const workspacePlan = pgEnum("workspace_plan", ['free', 'team', 'business', 'enterprise'])
-export const serviceDependencyKind = pgEnum("service_dependency_kind", ['calls', 'library', 'contract', 'event'])
 
 
 export const users = pgTable("users", {
@@ -138,27 +138,54 @@ export const apiTokens = pgTable("api_tokens", {
 	unique("api_tokens_token_hash_key").on(table.tokenHash),
 ]);
 
-export const runGroups = pgTable("run_groups", {
+export const workspaces = pgTable("workspaces", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	parentId: uuid("parent_id"),
-	kind: runKind().default('manual').notNull(),
+	slug: citext("slug").notNull(),
 	name: text().notNull(),
-	position: integer().default(0).notNull(),
+	plan: workspacePlan().default('free').notNull(),
+	color: text(),
+	ssoDomain: citext("sso_domain"),
+	createdBy: uuid("created_by"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	logoKey: text("logo_key"),
+	planCycle: text("plan_cycle"),
+	planExpiresAt: timestamp("plan_expires_at", { withTimezone: true, mode: 'string' }),
+	aiModel: text("ai_model"),
 }, (table) => [
-	index("run_groups_project_parent_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.parentId.asc().nullsLast().op("uuid_ops"), table.position.asc().nullsLast().op("int4_ops")),
 	foreignKey({
-			columns: [table.parentId],
-			foreignColumns: [table.id],
-			name: "run_groups_parent_id_fkey"
-		}).onDelete("cascade"),
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "workspaces_created_by_fkey"
+		}).onDelete("set null"),
+	unique("workspaces_slug_key").on(table.slug),
+	unique("workspaces_sso_domain_key").on(table.ssoDomain),
+	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
+]);
+
+export const integrations = pgTable("integrations", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	provider: integrationProvider().notNull(),
+	status: integrationStatus().default('connected').notNull(),
+	externalAccount: text("external_account"),
+	config: jsonb().default({}).notNull(),
+	credentialsEncrypted: text("credentials_encrypted"),
+	connectedBy: uuid("connected_by"),
+	connectedAt: timestamp("connected_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	lastError: text("last_error"),
+}, (table) => [
 	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "run_groups_project_id_fkey"
+			columns: [table.connectedBy],
+			foreignColumns: [users.id],
+			name: "integrations_connected_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "integrations_workspace_id_fkey"
 		}).onDelete("cascade"),
+	unique("integrations_workspace_id_provider_key").on(table.provider, table.workspaceId),
 ]);
 
 export const testRuns = pgTable("test_runs", {
@@ -200,7 +227,7 @@ export const testRuns = pgTable("test_runs", {
 	index("test_runs_active_idx").using("btree", table.status.asc().nullsLast().op("enum_ops")).where(sql`(status = ANY (ARRAY['queued'::run_status, 'running'::run_status]))`),
 	index("test_runs_group_idx").using("btree", table.runGroupId.asc().nullsLast().op("uuid_ops")).where(sql`(run_group_id IS NOT NULL)`),
 	index("test_runs_plan_idx").using("btree", table.testPlanId.asc().nullsLast().op("uuid_ops")).where(sql`(test_plan_id IS NOT NULL)`),
-	index("test_runs_project_time_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	index("test_runs_project_time_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
 	index("test_runs_rerun_idx").using("btree", table.rerunOfId.asc().nullsLast().op("uuid_ops")).where(sql`(rerun_of_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.apiTokenId],
@@ -234,55 +261,6 @@ export const testRuns = pgTable("test_runs", {
 		}).onDelete("set null"),
 	unique("test_runs_project_id_number_key").on(table.number, table.projectId),
 	check("test_runs_progress_check", sql`(progress >= 0) AND (progress <= 100)`),
-]);
-
-export const integrations = pgTable("integrations", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	workspaceId: uuid("workspace_id").notNull(),
-	provider: integrationProvider().notNull(),
-	status: integrationStatus().default('connected').notNull(),
-	externalAccount: text("external_account"),
-	config: jsonb().default({}).notNull(),
-	credentialsEncrypted: text("credentials_encrypted"),
-	connectedBy: uuid("connected_by"),
-	connectedAt: timestamp("connected_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	lastError: text("last_error"),
-}, (table) => [
-	foreignKey({
-			columns: [table.connectedBy],
-			foreignColumns: [users.id],
-			name: "integrations_connected_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.workspaceId],
-			foreignColumns: [workspaces.id],
-			name: "integrations_workspace_id_fkey"
-		}).onDelete("cascade"),
-	unique("integrations_workspace_id_provider_key").on(table.provider, table.workspaceId),
-]);
-
-export const workspaces = pgTable("workspaces", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	slug: citext("slug").notNull(),
-	name: text().notNull(),
-	plan: workspacePlan().default('free').notNull(),
-	color: text(),
-	ssoDomain: citext("sso_domain"),
-	createdBy: uuid("created_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	logoKey: text("logo_key"),
-	planCycle: text("plan_cycle"),
-	planExpiresAt: timestamp("plan_expires_at", { withTimezone: true, mode: 'string' }),
-}, (table) => [
-	foreignKey({
-			columns: [table.createdBy],
-			foreignColumns: [users.id],
-			name: "workspaces_created_by_fkey"
-		}).onDelete("set null"),
-	unique("workspaces_slug_key").on(table.slug),
-	unique("workspaces_sso_domain_key").on(table.ssoDomain),
-	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
 ]);
 
 export const requirements = pgTable("requirements", {
@@ -696,101 +674,6 @@ export const suites = pgTable("suites", {
 			foreignColumns: [projects.id],
 			name: "suites_project_id_fkey"
 		}).onDelete("cascade"),
-]);
-
-export const projectCiConnections = pgTable("project_ci_connections", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	provider: text().default('github_actions').notNull(),
-	repoOwner: text("repo_owner").notNull(),
-	repoName: text("repo_name").notNull(),
-	workflowId: text("workflow_id").default('playwright.yml').notNull(),
-	defaultBranch: text("default_branch").default('main').notNull(),
-	tokenEncrypted: text("token_encrypted"),
-	tokenLast4: text("token_last4"),
-	connectedBy: uuid("connected_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	foreignKey({
-			columns: [table.connectedBy],
-			foreignColumns: [users.id],
-			name: "project_ci_connections_connected_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "project_ci_connections_project_id_fkey"
-		}).onDelete("cascade"),
-	unique("project_ci_connections_project_id_key").on(table.projectId),
-]);
-
-export const projectServices = pgTable("project_services", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	name: text().notNull(),
-	description: text().default('').notNull(),
-	repoOwner: text("repo_owner").notNull(),
-	repoName: text("repo_name").notNull(),
-	defaultBranch: text("default_branch").default('main').notNull(),
-	pathPrefix: text("path_prefix").default('').notNull(),
-	tokenEncrypted: text("token_encrypted"),
-	tokenLast4: text("token_last4"),
-	createdBy: uuid("created_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	contractPaths: text("contract_paths").array().default([]).notNull(),
-}, (table) => [
-	uniqueIndex("project_services_name_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.name.asc().nullsLast().op("text_ops")),
-	uniqueIndex("project_services_place_uq").using("btree", sql`project_id`, sql`lower(repo_owner)`, sql`lower(repo_name)`, sql`path_prefix`),
-	foreignKey({
-			columns: [table.createdBy],
-			foreignColumns: [users.id],
-			name: "project_services_created_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "project_services_project_id_fkey"
-		}).onDelete("cascade"),
-	check("project_services_name_format", sql`name ~ '^[a-z0-9][a-z0-9._-]{0,49}$'::text`),
-	check("project_services_prefix_format", sql`(path_prefix = ''::text) OR (path_prefix ~ '^[^/].*/$'::text)`),
-]);
-
-export const serviceDependencies = pgTable("service_dependencies", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	fromServiceId: uuid("from_service_id").notNull(),
-	toServiceId: uuid("to_service_id").notNull(),
-	kind: serviceDependencyKind().default('calls').notNull(),
-	note: text().default('').notNull(),
-	createdBy: uuid("created_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("service_dependencies_project_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops")),
-	index("service_dependencies_to_idx").using("btree", table.toServiceId.asc().nullsLast().op("uuid_ops")),
-	uniqueIndex("service_dependencies_uq").using("btree", table.fromServiceId.asc().nullsLast().op("enum_ops"), table.toServiceId.asc().nullsLast().op("uuid_ops"), table.kind.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.createdBy],
-			foreignColumns: [users.id],
-			name: "service_dependencies_created_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.fromServiceId],
-			foreignColumns: [projectServices.id],
-			name: "service_dependencies_from_service_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "service_dependencies_project_id_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.toServiceId],
-			foreignColumns: [projectServices.id],
-			name: "service_dependencies_to_service_id_fkey"
-		}).onDelete("cascade"),
-	check("service_dependencies_not_self", sql`from_service_id <> to_service_id`),
 ]);
 
 export const workspaceGithubConnections = pgTable("workspace_github_connections", {
@@ -1239,20 +1122,6 @@ export const healingPolicies = pgTable("healing_policies", {
 			name: "healing_policies_updated_by_fkey"
 		}).onDelete("set null"),
 	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
-]);
-
-export const prChangeSets = pgTable("pr_change_sets", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	key: text().notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "pr_change_sets_project_id_fkey"
-		}).onDelete("cascade"),
-	unique("pr_change_sets_key_uq").on(table.key, table.projectId),
 ]);
 
 export const pullRequests = pgTable("pull_requests", {
@@ -2128,6 +1997,139 @@ export const testCaseVersions = pgTable("test_case_versions", {
 			foreignColumns: [testCases.id],
 			name: "test_case_versions_test_case_id_fkey"
 		}).onDelete("cascade"),
+]);
+
+export const runGroups = pgTable("run_groups", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	parentId: uuid("parent_id"),
+	name: text().notNull(),
+	position: integer().default(0).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	kind: runKind().default('manual').notNull(),
+}, (table) => [
+	index("run_groups_project_kind_idx").using("btree", table.projectId.asc().nullsLast().op("enum_ops"), table.kind.asc().nullsLast().op("int4_ops"), table.parentId.asc().nullsLast().op("enum_ops"), table.position.asc().nullsLast().op("uuid_ops")),
+	index("run_groups_project_parent_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.parentId.asc().nullsLast().op("int4_ops"), table.position.asc().nullsLast().op("int4_ops")),
+	foreignKey({
+			columns: [table.parentId],
+			foreignColumns: [table.id],
+			name: "run_groups_parent_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "run_groups_project_id_fkey"
+		}).onDelete("cascade"),
+]);
+
+export const prChangeSets = pgTable("pr_change_sets", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	key: text().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "pr_change_sets_project_id_fkey"
+		}).onDelete("cascade"),
+	unique("pr_change_sets_key_uq").on(table.key, table.projectId),
+]);
+
+export const projectServices = pgTable("project_services", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	name: text().notNull(),
+	description: text().default('').notNull(),
+	repoOwner: text("repo_owner").notNull(),
+	repoName: text("repo_name").notNull(),
+	defaultBranch: text("default_branch").default('main').notNull(),
+	pathPrefix: text("path_prefix").default('').notNull(),
+	tokenEncrypted: text("token_encrypted"),
+	tokenLast4: text("token_last4"),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	contractPaths: text("contract_paths").array().default([]).notNull(),
+}, (table) => [
+	uniqueIndex("project_services_name_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.name.asc().nullsLast().op("text_ops")),
+	uniqueIndex("project_services_place_uq").using("btree", sql`project_id`, sql`lower(repo_owner)`, sql`lower(repo_name)`, sql`path_prefix`),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "project_services_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "project_services_project_id_fkey"
+		}).onDelete("cascade"),
+	check("project_services_name_format", sql`name ~ '^[a-z0-9][a-z0-9._-]{0,49}$'::text`),
+	check("project_services_prefix_format", sql`(path_prefix = ''::text) OR (path_prefix ~ '^[^/].*/$'::text)`),
+]);
+
+export const serviceDependencies = pgTable("service_dependencies", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	fromServiceId: uuid("from_service_id").notNull(),
+	toServiceId: uuid("to_service_id").notNull(),
+	kind: serviceDependencyKind().default('calls').notNull(),
+	note: text().default('').notNull(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("service_dependencies_project_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops")),
+	index("service_dependencies_to_idx").using("btree", table.toServiceId.asc().nullsLast().op("uuid_ops")),
+	uniqueIndex("service_dependencies_uq").using("btree", table.fromServiceId.asc().nullsLast().op("enum_ops"), table.toServiceId.asc().nullsLast().op("uuid_ops"), table.kind.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "service_dependencies_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.fromServiceId],
+			foreignColumns: [projectServices.id],
+			name: "service_dependencies_from_service_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "service_dependencies_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.toServiceId],
+			foreignColumns: [projectServices.id],
+			name: "service_dependencies_to_service_id_fkey"
+		}).onDelete("cascade"),
+	check("service_dependencies_not_self", sql`from_service_id <> to_service_id`),
+]);
+
+export const projectCiConnections = pgTable("project_ci_connections", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	provider: text().default('github_actions').notNull(),
+	repoOwner: text("repo_owner").notNull(),
+	repoName: text("repo_name").notNull(),
+	workflowId: text("workflow_id").default('playwright.yml').notNull(),
+	defaultBranch: text("default_branch").default('main').notNull(),
+	tokenEncrypted: text("token_encrypted"),
+	tokenLast4: text("token_last4"),
+	connectedBy: uuid("connected_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.connectedBy],
+			foreignColumns: [users.id],
+			name: "project_ci_connections_connected_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "project_ci_connections_project_id_fkey"
+		}).onDelete("cascade"),
+	unique("project_ci_connections_project_id_key").on(table.projectId),
 ]);
 
 export const testCaseTags = pgTable("test_case_tags", {

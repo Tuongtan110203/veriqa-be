@@ -67,6 +67,154 @@ export const GEMINI_QUOTA_FALLBACKS = [
   'gemini-4-hydrogen',
 ] as const;
 
+export interface SelectableModelDef {
+  id: string;
+  label: string;
+  tier: CatalogModel['tier'];
+  vision: boolean;
+  minPlan: 'free' | 'team' | 'business' | 'enterprise';
+  multiplier: number;
+}
+
+const PLAN_RANK: Record<SelectableModelDef['minPlan'], number> = {
+  free: 0,
+  team: 1,
+  business: 2,
+  enterprise: 3,
+};
+
+export function planAllowsModel(
+  plan: SelectableModelDef['minPlan'],
+  minPlan: SelectableModelDef['minPlan'],
+): boolean {
+  return (PLAN_RANK[plan] ?? 0) >= (PLAN_RANK[minPlan] ?? 0);
+}
+
+/** Models exposed in Plan & Billing selector (Enterprise unlocks ALL models + unlimited turns). */
+export const SELECTABLE_GATEWAY_MODELS: SelectableModelDef[] = [
+  {
+    id: 'openai:qwen/qwen3.8-flash',
+    label: 'Qwen 3.8 Flash',
+    tier: 'fast',
+    vision: true,
+    minPlan: 'free',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen3.7-plus',
+    label: 'Qwen 3.7 Plus',
+    tier: 'balanced',
+    vision: true,
+    minPlan: 'team',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/deepseek-v4.1-flash-1214',
+    label: 'DeepSeek V4.1 Flash',
+    tier: 'balanced',
+    vision: true,
+    minPlan: 'team',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen4-35b-a3b',
+    label: 'Qwen 4 35B',
+    tier: 'balanced',
+    vision: true,
+    minPlan: 'team',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen3.8-max',
+    label: 'Qwen 3.8 Max',
+    tier: 'best',
+    vision: true,
+    minPlan: 'business',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen4-max',
+    label: 'Qwen 4 Max',
+    tier: 'best',
+    vision: true,
+    minPlan: 'business',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/kimi-k3.1-pro',
+    label: 'Kimi K3.1 Pro',
+    tier: 'best',
+    vision: true,
+    minPlan: 'business',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:openai/gpt-6-luna',
+    label: 'GPT-6 Luna',
+    tier: 'best',
+    vision: false,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen-plus',
+    label: 'Qwen Plus',
+    tier: 'balanced',
+    vision: false,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/qwen3.7-max',
+    label: 'Qwen 3.7 Max',
+    tier: 'best',
+    vision: false,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:qwen/glm-5.3',
+    label: 'GLM 5.3',
+    tier: 'balanced',
+    vision: false,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  // Flagship first-party models (Enterprise tier; require matching provider API key on server).
+  {
+    id: 'anthropic:claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    tier: 'best',
+    vision: true,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'anthropic:claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    tier: 'balanced',
+    vision: true,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'openai:gpt-6.2-astra',
+    label: 'GPT-6.2 Astra',
+    tier: 'best',
+    vision: true,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+  {
+    id: 'gemini:gemini-4-argon',
+    label: 'Gemini 4 Argon',
+    tier: 'best',
+    vision: true,
+    minPlan: 'enterprise',
+    multiplier: 1,
+  },
+];
+
 export const DEFAULT_MODEL = 'anthropic:claude-opus-5-5';
 export const DEFAULT_LIGHT_MODEL = 'anthropic:claude-haiku-5-5';
 

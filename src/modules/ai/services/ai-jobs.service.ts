@@ -79,7 +79,11 @@ export class AiJobsService implements OnApplicationBootstrap {
     input: Record<string, unknown>;
   }): Promise<{ job: AiJobRow; target: AiTarget }> {
     await this.planLimits.assertAiTurnAllowed(input.workspaceId, input.kind);
-    const target = await this.settings.target(input.workspaceId, input.tier);
+    const target = await this.settings.target(
+      input.workspaceId,
+      input.tier,
+      input.kind,
+    );
     const job = await this.jobs.create({
       workspaceId: input.workspaceId,
       projectId: input.projectId,
