@@ -145,6 +145,13 @@ class FakeTestomatClient extends TestomatClient {
     suiteId: string,
   ): Promise<TestomatTestItem[]> {
     this.checkAuth(auth);
+    // Simulate Testomat.io returning all subtree tests when queried with a folder ID.
+    if (suiteId === 'folder-auth') {
+      return Promise.resolve([
+        ...(this.testsBySuite['suite-login'] ?? []),
+        ...(this.testsBySuite['suite-forgot'] ?? []),
+      ]);
+    }
     return Promise.resolve(this.testsBySuite[suiteId] ?? []);
   }
 }

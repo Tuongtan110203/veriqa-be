@@ -112,20 +112,26 @@ export class TestomatImportService {
       includeChildren,
     );
 
-    // Fetch tests for suites that can hold tests (file suites, or any suite when testCount > 0).
+    // Only fetch leaf/file suites (folder queries in Testomat.io return the whole subtree).
     const suitesToFetch = selectedNodes.filter(
-      (n) => n.fileType === 'file' || n.testCount > 0,
+      (n) =>
+        n.fileType === 'file' || (n.children.length === 0 && n.testCount > 0),
     );
     const testsBySuite = await this.fetchTestsInBatches(auth, suitesToFetch);
 
-    // Deduplicate tests by Testomat test ID in case a test appears in multiple responses.
+    // Deduplicate tests by Testomat test ID and assign each to its own suiteId.
+    const selectedIdSet = new Set(selectedNodes.map((n) => n.id));
     const seenTestIds = new Set<string>();
     const orderedTests: { suiteId: string; test: TestomatTestItem }[] = [];
     for (const node of suitesToFetch) {
       for (const test of testsBySuite.get(node.id) ?? []) {
         if (seenTestIds.has(test.id)) continue;
         seenTestIds.add(test.id);
-        orderedTests.push({ suiteId: node.id, test });
+        const suiteId =
+          test.suiteId && selectedIdSet.has(test.suiteId)
+            ? test.suiteId
+            : node.id;
+        orderedTests.push({ suiteId, test });
       }
     }
 
