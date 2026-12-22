@@ -54,4 +54,16 @@ export const AuthErrors = {
       'UNSUPPORTED_SSO_PROVIDER',
       `Unknown sign-in provider "${provider}".`,
     ),
+  captchaRequired: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CAPTCHA_REQUIRED',
+      'Please complete the human verification check.',
+    ),
+  captchaFailed: () =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'CAPTCHA_FAILED',
+      'Human verification failed. Please try again.',
+    ),
 };

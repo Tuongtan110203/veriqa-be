@@ -28,6 +28,7 @@ import { AuthService } from '../services/auth.service';
 import { EmailVerificationService } from '../services/email-verification.service';
 import { PasswordResetService } from '../services/password-reset.service';
 import { SsoAuthService } from '../services/sso-auth.service';
+import { TurnstileService } from '../services/turnstile.service';
 import { SessionCookie } from '../session-cookie';
 import type { SsoProvider } from '../sso-client';
 
@@ -43,6 +44,7 @@ export class AuthController {
     private readonly verification: EmailVerificationService,
     private readonly passwordReset: PasswordResetService,
     private readonly sso: SsoAuthService,
+    private readonly turnstile: TurnstileService,
     private readonly cookie: SessionCookie,
   ) {}
 
@@ -133,8 +135,10 @@ export class AuthController {
   })
   async register(
     @Body() dto: RegisterDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    await this.turnstile.verify(dto.turnstileToken, req.ip);
     const result = await this.auth.register(dto);
     if (!result.verificationRequired) {
       const { session, ...rest } = result;
@@ -219,7 +223,8 @@ export class AuthController {
     summary:
       'Email a reset link (same answer whether or not the account exists)',
   })
-  forgot(@Body() dto: EmailDto) {
+  async forgot(@Body() dto: EmailDto, @Req() req: Request) {
+    await this.turnstile.verify(dto.turnstileToken, req.ip);
     return this.passwordReset.request(dto.email);
   }
 

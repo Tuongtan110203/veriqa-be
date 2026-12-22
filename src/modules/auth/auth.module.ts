@@ -14,6 +14,7 @@ import { EmailVerificationService } from './services/email-verification.service'
 import { PasswordResetService } from './services/password-reset.service';
 import { SessionService } from './services/session.service';
 import { SsoAuthService } from './services/sso-auth.service';
+import { TurnstileService } from './services/turnstile.service';
 import { FetchSsoClient, SsoClient } from './sso-client';
 
 @Module({
@@ -29,6 +30,7 @@ import { FetchSsoClient, SsoClient } from './sso-client';
     PasswordResetService,
     AuthService,
     SsoAuthService,
+    TurnstileService,
     { provide: SsoClient, useClass: FetchSsoClient },
     // http
     SessionCookie,

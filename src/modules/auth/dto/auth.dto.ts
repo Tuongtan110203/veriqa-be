@@ -75,6 +75,15 @@ export class RegisterDto {
   })
   @IsVeriqaPassword()
   password!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cloudflare Turnstile token (required when TURNSTILE_SECRET_KEY is configured)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  turnstileToken?: string;
 }
 
 export class LoginDto {
@@ -100,6 +109,15 @@ export class EmailDto {
   @ApiProperty({ example: 'linh@aurora.dev' })
   @IsEmailField()
   email!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cloudflare Turnstile token (required on /forgot-password when TURNSTILE_SECRET_KEY is configured)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  turnstileToken?: string;
 }
 
 export class VerifyEmailDto extends EmailDto {
