@@ -13,6 +13,12 @@ import { buildVeriqaKnowledge } from '../assistant-knowledge';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantRepository } from '../repositories/assistant.repository';
 
+import {
+  ASSISTANT_ACTION_TOOLS,
+  AssistantActionsService,
+  isActionTool,
+  type PendingActionProposal,
+} from './assistant-actions.service';
 import { AssistantRagService } from './assistant-rag.service';
 import {
   ASSISTANT_TOOLS,
@@ -63,6 +69,7 @@ export class AssistantService {
   constructor(
     private readonly assistant: AssistantRepository,
     private readonly tools: AssistantToolsService,
+    private readonly actions: AssistantActionsService,
     private readonly rag: AssistantRagService,
     private readonly aiJobs: AiJobsService,
   ) {}
@@ -70,6 +77,16 @@ export class AssistantService {
   /** Admin action: incrementally re-embed Veriqa docs into `assistant_doc_chunks`. */
   reindexDocs() {
     return this.rag.reindex();
+  }
+
+  /** Executes a pending server-stored action proposal after explicit user approval. */
+  confirmAction(m: Membership, actionId: string) {
+    return this.actions.confirm(m, actionId);
+  }
+
+  /** Marks a pending action proposal as cancelled without touching project data. */
+  cancelAction(m: Membership, actionId: string) {
+    return this.actions.cancel(m, actionId);
   }
 
   listConversations(m: Membership) {
@@ -83,8 +100,11 @@ export class AssistantService {
       conversationId,
     );
     if (!conv) throw FailureAnalysisErrors.conversationNotFound();
-    const messages = await this.assistant.listMessages(conv.id);
-    return { conversation: conv, messages };
+    const [messages, actions] = await Promise.all([
+      this.assistant.listMessages(conv.id),
+      this.actions.listByConversation(m.workspaceId, m.userId, conv.id),
+    ]);
+    return { conversation: conv, messages, actions };
   }
 
   /** The caller deletes one of their own conversations; a conversation of someone else is "not found". */
@@ -172,14 +192,16 @@ export class AssistantService {
     });
 
     const system = [
-      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database and documentation search tools.',
+      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database tools, semantic docs search, and confirmation-gated action tools.',
       'You can answer questions about:',
       '1) Live workspace data (`workspaceData` and tool results) and your currently active AI model (`activeModel`).',
       '2) Veriqa docs, screen directory, and setup guides (`relevantDocs` contains the top semantically matched chunks for the user question; call `search_docs` if you need more docs or details).',
       '3) Billing plans, pricing, limits, and features (`plans`, `aiTurnWeights`, & `workspaceData.workspace.plan`).',
       '4) Roles & permissions (`rolesSummary` & `callerRole`).',
-      'You have read-only tools listed in `availableTools`. Whenever a user asks for specific details not already in `workspaceData` or `relevantDocs` (such as live billing/storage usage, specific test cases or steps, run failure details, requirements list, archived cases, or deeper setup documentation), respond with `{"action":"call_tool","tool":"<name>","args":{...}}` to fetch real data first.',
-      'When you have enough data (or for general docs/how-to/greeting questions), respond with `{"action":"answer","answer":"...","followUps":["..."]}`.',
+      'You have read-only tools AND `propose_*` action tools listed in `availableTools`.',
+      'Whenever a user asks to fetch specific details not in `workspaceData` or `relevantDocs`, call a read-only tool with `{"action":"call_tool","tool":"<name>","args":{...}}`.',
+      'Whenever a user explicitly asks you to perform a change (create a bug, create draft test cases, add/remove tags on test cases, or update a failure cluster status/classification), call the matching `propose_*` tool (gather real IDs/details first if needed). `propose_*` tools NEVER execute immediately — they generate a confirmation card for the user. Never claim a proposed action is already executed; tell the user to review the card below and click Confirm.',
+      'When you have enough data (or after queuing proposals, or for general docs/how-to/greeting questions), respond with `{"action":"answer","answer":"...","followUps":["..."]}`.',
       'Answer concisely in the SAME language as the user question (Vietnamese or English).',
       'Use ONLY facts from `workspaceData`, `toolResults`, `relevantDocs`, `plans`, `rolesSummary`, and `productSummary`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
       'Format `answer` with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
@@ -209,13 +231,15 @@ export class AssistantService {
         content: d.content,
       })),
       workspaceData: ctx,
-      availableTools: ASSISTANT_TOOLS,
+      availableTools: [...ASSISTANT_TOOLS, ...ASSISTANT_ACTION_TOOLS],
       recentConversation: history.slice(-10).map((h) => ({
         role: h.role,
         content: h.content,
       })),
       question: dto.message,
     };
+
+    const queuedProposals: PendingActionProposal[] = [];
 
     const reply = await this.aiJobs
       .execute(job.id, target, async (call) => {
@@ -242,8 +266,42 @@ export class AssistantService {
 
           if (step.action === 'call_tool' && step.tool) {
             const safeArgs = step.args ?? {};
-            const result = await this.tools.execute(m, step.tool, safeArgs);
-            toolResults.push({ tool: step.tool, args: safeArgs, result });
+            if (isActionTool(step.tool)) {
+              const prepared = await this.actions.prepareProposal(
+                m,
+                step.tool,
+                safeArgs,
+              );
+              if (prepared.ok) {
+                const dup = queuedProposals.some(
+                  (p) =>
+                    p.tool === prepared.proposal.tool &&
+                    p.summary === prepared.proposal.summary,
+                );
+                if (!dup && queuedProposals.length < 5) {
+                  queuedProposals.push(prepared.proposal);
+                }
+                toolResults.push({
+                  tool: step.tool,
+                  args: safeArgs,
+                  result: {
+                    status: 'proposal_ready_for_user_confirmation',
+                    title: prepared.proposal.title,
+                    summary: prepared.proposal.summary,
+                    note: 'NOT executed yet. Ask the user to review the confirmation card below and click Confirm.',
+                  },
+                });
+              } else {
+                toolResults.push({
+                  tool: step.tool,
+                  args: safeArgs,
+                  result: { error: prepared.error },
+                });
+              }
+            } else {
+              const result = await this.tools.execute(m, step.tool, safeArgs);
+              toolResults.push({ tool: step.tool, args: safeArgs, result });
+            }
             continue;
           }
 
@@ -281,10 +339,19 @@ export class AssistantService {
       job.id,
     );
 
+    const proposedActions = await this.actions.persistProposals(
+      m.workspaceId,
+      conversationId,
+      assistantMsg.id,
+      m.userId,
+      queuedProposals,
+    );
+
     return {
       conversationId,
       userMessage: userMsg,
       assistantMessage: assistantMsg,
+      proposedActions,
       followUps: reply.followUps ?? [],
     };
   }

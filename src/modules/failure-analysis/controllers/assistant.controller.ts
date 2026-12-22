@@ -37,6 +37,10 @@ const conversationIdPipe = new ParseUUIDPipe({
   exceptionFactory: () => FailureAnalysisErrors.conversationNotFound(),
 });
 
+const actionIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => FailureAnalysisErrors.actionNotFound(),
+});
+
 @ApiTags('assistant')
 @ApiCookieAuth()
 @ApiParam({ name: 'workspaceId', format: 'uuid' })
@@ -117,6 +121,39 @@ export class AssistantController {
   @ApiResponse({ status: 502, description: 'AI_FAILED' })
   chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {
     return this.assistant.chat(m, dto);
+  }
+
+  @Post('actions/:actionId/confirm')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'actionId', format: 'uuid' })
+  @ApiOperation({
+    summary:
+      'Confirm and execute a pending assistant action proposal (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'ASSISTANT_ACTION_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'ASSISTANT_ACTION_NOT_PENDING' })
+  confirmAction(
+    @CurrentMembership() m: Membership,
+    @Param('actionId', actionIdPipe) actionId: string,
+  ) {
+    return this.assistant.confirmAction(m, actionId);
+  }
+
+  @Post('actions/:actionId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'actionId', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Cancel a pending assistant action proposal (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'ASSISTANT_ACTION_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'ASSISTANT_ACTION_NOT_PENDING' })
+  cancelAction(
+    @CurrentMembership() m: Membership,
+    @Param('actionId', actionIdPipe) actionId: string,
+  ) {
+    return this.assistant.cancelAction(m, actionId);
   }
 
   @Put('messages/:messageId/feedback')

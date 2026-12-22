@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { AiModule } from '../ai/ai.module';
+import { BugsModule } from '../bugs/bugs.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { TestManagementModule } from '../test-management/test-management.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { AssistantController } from './controllers/assistant.controller';
 import { FailureAnalysisController } from './controllers/failure-analysis.controller';
 import { AssistantRepository } from './repositories/assistant.repository';
 import { FailureClustersRepository } from './repositories/failure-clusters.repository';
 import { FlakyRepository } from './repositories/flaky.repository';
+import { AssistantActionsService } from './services/assistant-actions.service';
 import { AssistantRagService } from './services/assistant-rag.service';
 import { AssistantService } from './services/assistant.service';
 import { AssistantToolsService } from './services/assistant-tools.service';
@@ -16,7 +19,13 @@ import { FlakyService } from './services/flaky.service';
 
 /** Phase 4 — AI failure analysis, flaky detection & quarantine, and AI assistant (⌘J). */
 @Module({
-  imports: [WorkspacesModule, ProjectsModule, AiModule],
+  imports: [
+    WorkspacesModule,
+    ProjectsModule,
+    AiModule,
+    BugsModule,
+    TestManagementModule,
+  ],
   controllers: [FailureAnalysisController, AssistantController],
   providers: [
     FailureClustersRepository,
@@ -27,6 +36,7 @@ import { FlakyService } from './services/flaky.service';
     FlakyService,
     AssistantRagService,
     AssistantToolsService,
+    AssistantActionsService,
     AssistantService,
   ],
   exports: [FlakyService, FailureAnalysisService],

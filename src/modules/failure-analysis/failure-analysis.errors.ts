@@ -40,4 +40,16 @@ export const FailureAnalysisErrors = {
       'CONVERSATION_NOT_FOUND',
       'Assistant conversation not found.',
     ),
+  actionNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'ASSISTANT_ACTION_NOT_FOUND',
+      'Assistant action not found.',
+    ),
+  actionNotPending: (status: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'ASSISTANT_ACTION_NOT_PENDING',
+      `This action was already ${status}.`,
+    ),
 };

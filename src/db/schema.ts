@@ -2145,6 +2145,47 @@ export const assistantDocChunks = pgTable("assistant_doc_chunks", {
 	unique("assistant_doc_chunks_source_key").on(table.source),
 ]);
 
+export const assistantActions = pgTable("assistant_actions", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	conversationId: uuid("conversation_id").notNull(),
+	messageId: uuid("message_id"),
+	userId: uuid("user_id").notNull(),
+	tool: text().notNull(),
+	title: text().notNull(),
+	summary: text().notNull(),
+	payload: jsonb().notNull(),
+	status: text().default('pending').notNull(),
+	result: jsonb(),
+	error: text(),
+	executedAt: timestamp("executed_at", { withTimezone: true, mode: 'string' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("assistant_actions_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	index("assistant_actions_ws_user_idx").using("btree", table.workspaceId.asc().nullsLast().op("text_ops"), table.userId.asc().nullsLast().op("text_ops"), table.status.asc().nullsLast().op("text_ops")),
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [assistantConversations.id],
+			name: "assistant_actions_conversation_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.messageId],
+			foreignColumns: [assistantMessages.id],
+			name: "assistant_actions_message_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "assistant_actions_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "assistant_actions_workspace_id_fkey"
+		}).onDelete("cascade"),
+	check("assistant_actions_status_check", sql`status = ANY (ARRAY['pending'::text, 'executed'::text, 'cancelled'::text, 'failed'::text])`),
+]);
+
 export const testCaseTags = pgTable("test_case_tags", {
 	testCaseId: uuid("test_case_id").notNull(),
 	tagId: uuid("tag_id").notNull(),
