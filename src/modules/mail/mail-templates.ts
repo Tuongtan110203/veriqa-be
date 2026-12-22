@@ -72,10 +72,7 @@ function layout(o: {
   <tr><td align="center" style="padding:40px 16px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;">
       <tr><td style="padding:0 4px 24px 4px;">
-        <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-          <td style="width:30px;height:30px;border-radius:8px;background:${BRAND};color:#ffffff;font:700 16px/30px ${FONT};text-align:center;">&#10003;</td>
-          <td class="vq-ink" style="padding-left:10px;font:600 18px ${FONT};color:${INK};letter-spacing:-0.3px;">Veriqa</td>
-        </tr></table>
+        <a href="${esc(o.appUrl)}" class="vq-ink" style="text-decoration:none;font:700 20px/24px ${FONT};color:${INK};letter-spacing:-0.4px;">Veri<span style="color:${BRAND};">qa</span></a>
       </td></tr>
       <tr><td class="vq-card" style="background:#ffffff;border:1px solid ${LINE};border-radius:16px;padding:36px 40px 32px 40px;font:15px/24px ${FONT};color:${MUTED};">
         <div style="margin:0 0 14px 0;"><span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${BRAND_SOFT};color:${BRAND};font:600 12px/16px ${FONT};letter-spacing:0.2px;">${esc(o.eyebrow)}</span></div>
@@ -103,8 +100,8 @@ const strong = (s: string) =>
 /** A quiet security note at the bottom of the card. */
 const security = (title: string, text: string) => `
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0 0 0;"><tr>
-  <td class="vq-box" style="background:#fafafa;border:1px solid ${LINE};border-radius:12px;padding:14px 16px;">
-    <div class="vq-ink" style="font:600 13px/20px ${FONT};color:${INK};">&#128274;&nbsp; ${title}</div>
+  <td class="vq-box" style="background:#fafafa;border:1px solid ${LINE};border-left:3px solid ${BRAND};border-radius:10px;padding:14px 16px;">
+    <div class="vq-ink" style="font:600 13px/20px ${FONT};color:${INK};">${title}</div>
     <div class="vq-faint" style="margin-top:2px;font:13px/20px ${FONT};color:${FAINT};">${text}</div>
   </td>
 </tr></table>`;
@@ -129,7 +126,7 @@ const codeBoxes = (code: string, ttlMin: number) => {
     .join('<td style="width:8px;"></td>');
   return `
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 10px 0;"><tr>${cells}</tr></table>
-<p class="vq-faint" style="margin:0 0 20px 0;font:13px/20px ${FONT};color:${FAINT};">&#9201;&nbsp; Expires in ${ttlMin} minutes</p>`;
+<p class="vq-faint" style="margin:0 0 20px 0;font:13px/20px ${FONT};color:${FAINT};">Expires in ${ttlMin} minutes</p>`;
 };
 
 export const MailTemplates = {
