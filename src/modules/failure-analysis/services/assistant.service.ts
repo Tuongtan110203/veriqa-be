@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { WithMeta } from '../../../common/http/api-response';
+import { SELECTABLE_GATEWAY_MODELS } from '../../ai/catalog';
 import { LlmError } from '../../ai/llm-client';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
 import { type Membership, Roles } from '../../workspaces/roles';
@@ -137,7 +138,7 @@ export class AssistantService {
     const system = [
       'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform.',
       'You can answer questions about:',
-      '1) Live workspace data (`workspaceData`: workspace name/plan, projects, test case counts, requirements coverage, recent runs, failures, flaky tests).',
+      '1) Live workspace data (`workspaceData`: workspace name/plan, projects, test case counts, requirements coverage, recent runs, failures, flaky tests) and your currently active AI model (`activeModel`).',
       '2) Full Veriqa platform map, landing page & public pages (`veriqaDocs.productOverview`, `veriqaDocs.screenDirectory`) and setup guides (`veriqaDocs.setupGuides`: quickstart, Testomat.io import, Archive/delete, CI/CD & GitHub, PR Impact, Visual Regression, Self-Healing, AI Explorer, MCP/OAuth, Slack/notifications, auth/security, analytics/GA4).',
       '3) Billing plans, pricing, limits, and features (`veriqaDocs.plans` & `workspaceData.workspace.plan` — explain clearly what the user’s current plan includes and compare with other plans when asked).',
       '4) Roles & permissions (`veriqaDocs.rolesAndPermissions` & `callerRole` — explain owner, admin, member, viewer, and per-project roles/hiding).',
@@ -149,6 +150,12 @@ export class AssistantService {
     const userPrompt = JSON.stringify({
       currentScreen: dto.pathname ?? null,
       callerRole: m.role,
+      activeModel: {
+        id: target.model.id,
+        label:
+          SELECTABLE_GATEWAY_MODELS.find((x) => x.id === target.model.id)
+            ?.label ?? target.model.label,
+      },
       workspaceData: ctx,
       veriqaDocs: VERIQA_KNOWLEDGE,
       recentConversation: history.slice(-10).map((h) => ({
