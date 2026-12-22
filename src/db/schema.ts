@@ -2132,6 +2132,19 @@ export const projectCiConnections = pgTable("project_ci_connections", {
 	unique("project_ci_connections_project_id_key").on(table.projectId),
 ]);
 
+export const assistantDocChunks = pgTable("assistant_doc_chunks", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	source: text().notNull(),
+	title: text().notNull(),
+	lang: text().default('all').notNull(),
+	content: text().notNull(),
+	contentHash: text("content_hash").notNull(),
+	embedding: jsonb().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	unique("assistant_doc_chunks_source_key").on(table.source),
+]);
+
 export const testCaseTags = pgTable("test_case_tags", {
 	testCaseId: uuid("test_case_id").notNull(),
 	tagId: uuid("tag_id").notNull(),

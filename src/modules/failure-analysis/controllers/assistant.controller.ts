@@ -73,7 +73,8 @@ export class AssistantController {
   @RequireRole('member')
   @ApiParam({ name: 'conversationId', format: 'uuid' })
   @ApiOperation({
-    summary: 'Delete one of your own assistant conversations, with its messages (member+)',
+    summary:
+      'Delete one of your own assistant conversations, with its messages (member+)',
   })
   @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
   deleteConversation(
@@ -94,6 +95,16 @@ export class AssistantController {
     @Query() q: ListFeedbackQuery,
   ) {
     return this.assistant.listFeedback(m, q);
+  }
+
+  @Post('reindex')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('admin')
+  @ApiOperation({
+    summary: 'Incrementally re-index assistant RAG doc chunks (admin+)',
+  })
+  reindex() {
+    return this.assistant.reindexDocs();
   }
 
   @Post('chat')

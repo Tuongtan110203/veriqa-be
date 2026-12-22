@@ -13,6 +13,7 @@ import { buildVeriqaKnowledge } from '../assistant-knowledge';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantRepository } from '../repositories/assistant.repository';
 
+import { AssistantRagService } from './assistant-rag.service';
 import {
   ASSISTANT_TOOLS,
   AssistantToolsService,
@@ -62,8 +63,14 @@ export class AssistantService {
   constructor(
     private readonly assistant: AssistantRepository,
     private readonly tools: AssistantToolsService,
+    private readonly rag: AssistantRagService,
     private readonly aiJobs: AiJobsService,
   ) {}
+
+  /** Admin action: incrementally re-embed Veriqa docs into `assistant_doc_chunks`. */
+  reindexDocs() {
+    return this.rag.reindex();
+  }
 
   listConversations(m: Membership) {
     return this.assistant.listConversations(m.workspaceId, m.userId);
@@ -146,12 +153,13 @@ export class AssistantService {
       dto.message,
     );
 
-    const [history, ctx] = await Promise.all([
+    const [history, ctx, relevantDocs] = await Promise.all([
       this.assistant.listMessages(conversationId),
       this.assistant.getWorkspaceContext(
         m.workspaceId,
         Roles.atLeast(m.role, 'admin') ? undefined : m.userId,
       ),
+      this.rag.search(dto.message, 4),
     ]);
 
     const { job, target } = await this.aiJobs.begin({
@@ -164,16 +172,16 @@ export class AssistantService {
     });
 
     const system = [
-      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database tools.',
+      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database and documentation search tools.',
       'You can answer questions about:',
       '1) Live workspace data (`workspaceData` and tool results) and your currently active AI model (`activeModel`).',
-      '2) Full Veriqa platform map, landing page & public pages (`veriqaDocs.productOverview`, `veriqaDocs.screenDirectory`) and setup guides (`veriqaDocs.setupGuides`).',
-      '3) Billing plans, pricing, limits, and features (`veriqaDocs.plans` & `workspaceData.workspace.plan`).',
-      '4) Roles & permissions (`veriqaDocs.rolesAndPermissions` & `callerRole`).',
-      'You have read-only tools listed in `availableTools`. Whenever a user asks for specific details not already in `workspaceData` (such as live billing/storage usage, specific test cases or steps, run failure details, requirements list, or archived cases), respond with `{"action":"call_tool","tool":"<name>","args":{...}}` to fetch real data first.',
+      '2) Veriqa docs, screen directory, and setup guides (`relevantDocs` contains the top semantically matched chunks for the user question; call `search_docs` if you need more docs or details).',
+      '3) Billing plans, pricing, limits, and features (`plans`, `aiTurnWeights`, & `workspaceData.workspace.plan`).',
+      '4) Roles & permissions (`rolesSummary` & `callerRole`).',
+      'You have read-only tools listed in `availableTools`. Whenever a user asks for specific details not already in `workspaceData` or `relevantDocs` (such as live billing/storage usage, specific test cases or steps, run failure details, requirements list, archived cases, or deeper setup documentation), respond with `{"action":"call_tool","tool":"<name>","args":{...}}` to fetch real data first.',
       'When you have enough data (or for general docs/how-to/greeting questions), respond with `{"action":"answer","answer":"...","followUps":["..."]}`.',
       'Answer concisely in the SAME language as the user question (Vietnamese or English).',
-      'Use ONLY facts from `workspaceData`, `toolResults`, and `veriqaDocs`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
+      'Use ONLY facts from `workspaceData`, `toolResults`, `relevantDocs`, `plans`, `rolesSummary`, and `productSummary`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
       'Format `answer` with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
     ].join(' ');
 
@@ -186,8 +194,21 @@ export class AssistantService {
           SELECTABLE_GATEWAY_MODELS.find((x) => x.id === target.model.id)
             ?.label ?? target.model.label,
       },
+      productSummary: {
+        name: VERIQA_KNOWLEDGE.productOverview.name,
+        tagline: VERIQA_KNOWLEDGE.productOverview.tagline,
+        positioning: VERIQA_KNOWLEDGE.productOverview.positioning,
+      },
+      plans: VERIQA_KNOWLEDGE.plans,
+      aiTurnWeights: VERIQA_KNOWLEDGE.aiTurnWeights,
+      rolesSummary: VERIQA_KNOWLEDGE.rolesAndPermissions,
+      relevantDocs: relevantDocs.map((d) => ({
+        source: d.source,
+        title: d.title,
+        score: d.score,
+        content: d.content,
+      })),
       workspaceData: ctx,
-      veriqaDocs: VERIQA_KNOWLEDGE,
       availableTools: ASSISTANT_TOOLS,
       recentConversation: history.slice(-10).map((h) => ({
         role: h.role,

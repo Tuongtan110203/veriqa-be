@@ -7,6 +7,7 @@ import { FailureAnalysisController } from './controllers/failure-analysis.contro
 import { AssistantRepository } from './repositories/assistant.repository';
 import { FailureClustersRepository } from './repositories/failure-clusters.repository';
 import { FlakyRepository } from './repositories/flaky.repository';
+import { AssistantRagService } from './services/assistant-rag.service';
 import { AssistantService } from './services/assistant.service';
 import { AssistantToolsService } from './services/assistant-tools.service';
 import { FailureAnalysisService } from './services/failure-analysis.service';
@@ -24,6 +25,7 @@ import { FlakyService } from './services/flaky.service';
     FailureClusteringService,
     FailureAnalysisService,
     FlakyService,
+    AssistantRagService,
     AssistantToolsService,
     AssistantService,
   ],

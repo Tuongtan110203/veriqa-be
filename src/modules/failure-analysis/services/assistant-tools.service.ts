@@ -32,6 +32,7 @@ import {
 } from '../../../db/schema';
 import { aiTurnWeight, WORKSPACE_PLANS } from '../../workspaces/plans';
 import { type Membership, Roles } from '../../workspaces/roles';
+import { AssistantRagService } from './assistant-rag.service';
 
 export interface AssistantToolSpec {
   name: string;
@@ -111,6 +112,15 @@ export const ASSISTANT_TOOLS: AssistantToolSpec[] = [
       limit: 'optional number (default 10, max 20)',
     },
   },
+  {
+    name: 'search_docs',
+    description:
+      'Semantically search Veriqa documentation, setup guides (EN & VI), screen directory, RBAC, and billing guides. Use this for deeper how-to, setup, Playwright convention, CI/CD, Testomat.io import, PR Impact, Self-Healing, Visual Regression, or AI Explorer questions.',
+    args: {
+      query: 'required search query in EN or VI',
+      limit: 'optional number (default 5, max 8)',
+    },
+  },
 ];
 
 const clampLimit = (v: unknown, def = 10, max = 20) => {
@@ -125,7 +135,10 @@ const clampLimit = (v: unknown, def = 10, max = 20) => {
  */
 @Injectable()
 export class AssistantToolsService {
-  constructor(@InjectDb() private readonly db: Database) {}
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly rag: AssistantRagService,
+  ) {}
 
   async execute(
     m: Membership,
@@ -153,6 +166,12 @@ export class AssistantToolsService {
         return this.listRequirements(m.workspaceId, visibleToUserId, args);
       case 'list_archived_cases':
         return this.listArchivedCases(m.workspaceId, visibleToUserId, args);
+      case 'search_docs': {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) return { error: 'Missing required argument: query' };
+        const hits = await this.rag.search(query, clampLimit(args.limit, 5, 8));
+        return { query, hits };
+      }
       default:
         return { error: `Unknown tool: ${toolName}` };
     }
