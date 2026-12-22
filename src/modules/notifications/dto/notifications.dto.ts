@@ -41,6 +41,17 @@ export class SavePreferencesDto {
   events!: PreferenceDto[];
 }
 
+export class InboxQueryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Scope notifications and sidebar counts to this project (plus workspace-level notices)',
+  })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+}
+
 export class MarkReadDto {
   @ApiPropertyOptional({
     type: [String],
@@ -52,4 +63,13 @@ export class MarkReadDto {
   @ArrayMaxSize(100)
   @IsUUID(undefined, { each: true })
   ids?: string[];
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Scope mark-as-read to this project (plus workspace-level notices)',
+  })
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
 }

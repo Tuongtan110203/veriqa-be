@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { MailTemplates } from '../../mail/mail-templates';
 import { Mailer } from '../../mail/mailer';
+import { ProjectErrors } from '../../projects/projects.errors';
 import {
   type MemberRole,
   type Membership,
@@ -85,11 +86,13 @@ export class NotificationsService {
         off.find((o) => o.userId === userId && o.channel === channel)
           ?.enabled ?? (channel === 'in_app' ? DEFAULTS.app : DEFAULTS.email);
 
+      const projectId = project ? (notice.projectId ?? null) : null;
       const rows = told
         .filter((p) => wants(p.userId, 'in_app'))
         .map((p) => ({
           userId: p.userId,
           workspaceId,
+          projectId,
           kind: notice.kind,
           title: notice.title,
           body: body.slice(0, 500),
@@ -97,7 +100,8 @@ export class NotificationsService {
         }));
       if (rows.length) {
         await this.repo.insert(rows);
-        for (const r of rows) this.realtime.emitToUser(r.userId, workspaceId);
+        for (const r of rows)
+          this.realtime.emitToUser(r.userId, workspaceId, projectId);
       }
 
       // not awaited: a slow mail server must not slow down what the notice is about
@@ -158,22 +162,45 @@ export class NotificationsService {
     return this.preferences(m);
   }
 
-  async inbox(m: Membership) {
+  async inbox(m: Membership, projectId?: string) {
     const visibleToUserId = Roles.atLeast(m.role, 'admin')
       ? undefined
       : m.userId;
+    if (projectId) {
+      const visible = await this.repo.isProjectVisible(
+        m.workspaceId,
+        projectId,
+        visibleToUserId,
+      );
+      if (!visible) throw ProjectErrors.notFound();
+    }
+    const filter = { projectId, visibleToUserId };
     const [items, unread, runningRuns, newFailures] = await Promise.all([
-      this.repo.list(m.workspaceId, m.userId, LIMIT),
-      this.repo.unread(m.workspaceId, m.userId),
-      this.repo.runningRuns(m.workspaceId, visibleToUserId),
-      this.repo.newFailures(m.workspaceId, visibleToUserId),
+      this.repo.list(m.workspaceId, m.userId, LIMIT, filter),
+      this.repo.unread(m.workspaceId, m.userId, filter),
+      this.repo.runningRuns(m.workspaceId, visibleToUserId, projectId),
+      this.repo.newFailures(m.workspaceId, visibleToUserId, projectId),
     ]);
     return { unread, badges: { runningRuns, newFailures }, items };
   }
 
-  async markRead(m: Membership, ids?: string[]) {
-    await this.repo.markRead(m.workspaceId, m.userId, ids);
-    this.realtime.emitToUser(m.userId, m.workspaceId);
-    return this.inbox(m);
+  async markRead(m: Membership, ids?: string[], projectId?: string) {
+    const visibleToUserId = Roles.atLeast(m.role, 'admin')
+      ? undefined
+      : m.userId;
+    if (projectId) {
+      const visible = await this.repo.isProjectVisible(
+        m.workspaceId,
+        projectId,
+        visibleToUserId,
+      );
+      if (!visible) throw ProjectErrors.notFound();
+    }
+    await this.repo.markRead(m.workspaceId, m.userId, ids, {
+      projectId,
+      visibleToUserId,
+    });
+    this.realtime.emitToUser(m.userId, m.workspaceId, projectId ?? null);
+    return this.inbox(m, projectId);
   }
 }

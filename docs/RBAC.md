@@ -41,7 +41,8 @@ Thứ bậc: **owner > admin > member > viewer**. Không phải thành viên →
 | Dùng thử Business 14 ngày, tạo đơn nâng cấp (SePay), đồng bộ/huỷ đơn | — | — | ✓ | ✓ |
 | **Project** | | | | |
 | Xem project, test plan, môi trường, trạng thái tuỳ chỉnh | ✓ | ✓ | ✓ | ✓ |
-| Tạo/sửa/lưu trữ project, cấu hình project, shared steps, test plans | — | ✓ | ✓ | ✓ |
+| Tạo/sửa/lưu trữ/khôi phục project | — | — | ✓ | ✓ |
+| Cấu hình project (trạng thái tuỳ chỉnh), shared steps, test plans, môi trường | — | ✓ | ✓ | ✓ |
 | Xoá vĩnh viễn project | — | — | ✓ | ✓ |
 | Đặt role theo project, cấu hình Jira/Linear | — | — | ✓ | ✓ |
 | **Test management** | | | | |

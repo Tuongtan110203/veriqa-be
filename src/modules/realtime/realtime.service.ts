@@ -30,7 +30,7 @@ export type RealtimeDomain =
 
 export type RealtimeEvent =
   | { type: 'connected'; userId: string }
-  | { type: 'inbox.updated'; workspaceId: string }
+  | { type: 'inbox.updated'; workspaceId: string; projectId?: string | null }
   | {
       type: 'data.changed';
       workspaceId: string;
@@ -225,11 +225,15 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     ws.send(JSON.stringify(event));
   }
 
-  emitToUser(userId: string, workspaceId: string) {
+  emitToUser(userId: string, workspaceId: string, projectId?: string | null) {
     try {
       for (const [ws, state] of this.clients) {
         if (state.userId === userId && state.workspaceIds.has(workspaceId)) {
-          this.send(ws, { type: 'inbox.updated', workspaceId });
+          this.send(ws, {
+            type: 'inbox.updated',
+            workspaceId,
+            ...(projectId !== undefined ? { projectId } : {}),
+          });
         }
       }
     } catch {

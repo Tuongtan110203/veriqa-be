@@ -6,6 +6,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -67,15 +68,52 @@ export class NotificationsRepository {
     await db.insert(n).values(rows);
   }
 
+  async isProjectVisible(
+    workspaceId: string,
+    projectId: string,
+    visibleToUserId?: string,
+    db: Executor = this.db,
+  ) {
+    const [row] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          eq(projects.id, projectId),
+          eq(projects.workspaceId, workspaceId),
+          visibleToUserId
+            ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
+            : undefined,
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
+  private scopeWhere(
+    workspaceId: string,
+    userId: string,
+    filter: { projectId?: string; visibleToUserId?: string },
+  ) {
+    const scope = filter.projectId
+      ? or(eq(n.projectId, filter.projectId), isNull(n.projectId))
+      : filter.visibleToUserId
+        ? sql`(${n.projectId} is null or not exists (select 1 from ${projectMembers} pm where pm.project_id = ${n.projectId} and pm.user_id = ${filter.visibleToUserId} and pm.hidden))`
+        : undefined;
+    return and(eq(n.workspaceId, workspaceId), eq(n.userId, userId), scope);
+  }
+
   list(
     workspaceId: string,
     userId: string,
     limit: number,
+    filter: { projectId?: string; visibleToUserId?: string } = {},
     db: Executor = this.db,
   ) {
     return db
       .select({
         id: n.id,
+        projectId: n.projectId,
         kind: n.kind,
         title: n.title,
         body: n.body,
@@ -84,21 +122,22 @@ export class NotificationsRepository {
         createdAt: n.createdAt,
       })
       .from(n)
-      .where(and(eq(n.workspaceId, workspaceId), eq(n.userId, userId)))
+      .where(this.scopeWhere(workspaceId, userId, filter))
       .orderBy(desc(n.createdAt), desc(n.id))
       .limit(limit);
   }
 
-  async unread(workspaceId: string, userId: string, db: Executor = this.db) {
+  async unread(
+    workspaceId: string,
+    userId: string,
+    filter: { projectId?: string; visibleToUserId?: string } = {},
+    db: Executor = this.db,
+  ) {
     const [row] = await db
       .select({ n: count() })
       .from(n)
       .where(
-        and(
-          eq(n.workspaceId, workspaceId),
-          eq(n.userId, userId),
-          isNull(n.readAt),
-        ),
+        and(this.scopeWhere(workspaceId, userId, filter), isNull(n.readAt)),
       );
     return row.n;
   }
@@ -108,6 +147,7 @@ export class NotificationsRepository {
     workspaceId: string,
     userId: string,
     ids: string[] | undefined,
+    filter: { projectId?: string; visibleToUserId?: string } = {},
     db: Executor = this.db,
   ) {
     await db
@@ -115,8 +155,7 @@ export class NotificationsRepository {
       .set({ readAt: new Date().toISOString() })
       .where(
         and(
-          eq(n.workspaceId, workspaceId),
-          eq(n.userId, userId),
+          this.scopeWhere(workspaceId, userId, filter),
           isNull(n.readAt),
           ids ? inArray(n.id, ids) : undefined,
         ),
@@ -161,6 +200,7 @@ export class NotificationsRepository {
   async runningRuns(
     workspaceId: string,
     visibleToUserId?: string,
+    projectId?: string,
     db: Executor = this.db,
   ) {
     const [row] = await db
@@ -172,6 +212,7 @@ export class NotificationsRepository {
           eq(projects.workspaceId, workspaceId),
           isNull(projects.archivedAt),
           eq(testRuns.status, 'running'),
+          projectId ? eq(testRuns.projectId, projectId) : undefined,
           visibleToUserId
             ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
             : undefined,
@@ -183,6 +224,7 @@ export class NotificationsRepository {
   async newFailures(
     workspaceId: string,
     visibleToUserId?: string,
+    projectId?: string,
     db: Executor = this.db,
   ) {
     const [row] = await db
@@ -194,6 +236,7 @@ export class NotificationsRepository {
           eq(projects.workspaceId, workspaceId),
           isNull(projects.archivedAt),
           eq(failureClusters.status, 'new'),
+          projectId ? eq(failureClusters.projectId, projectId) : undefined,
           visibleToUserId
             ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
             : undefined,

@@ -56,16 +56,17 @@ describe('Notifications and sidebar counts (e2e)', () => {
   type Ctx = Awaited<ReturnType<typeof setup>>;
   type Who = { cookie: string };
 
-  async function inbox(c: Ctx, who: Who): Promise<Inbox> {
+  async function inbox(c: Ctx, who: Who, projectId?: string): Promise<Inbox> {
+    const query = projectId ? `?projectId=${projectId}` : '';
     const res = await t
       .http()
-      .get(`/workspaces/${c.ws}/inbox`)
+      .get(`/workspaces/${c.ws}/inbox${query}`)
       .set('Cookie', who.cookie)
       .expect(200);
     return res.body.data as Inbox;
   }
-  const titles = async (c: Ctx, who: Who) =>
-    (await inbox(c, who)).items.map((i) => i.title).reverse();
+  const titles = async (c: Ctx, who: Who, projectId?: string) =>
+    (await inbox(c, who, projectId)).items.map((i) => i.title).reverse();
 
   it('tells the people a bug concerns, never the one who did it', async () => {
     const c = await setup();
@@ -431,5 +432,118 @@ describe('Notifications and sidebar counts (e2e)', () => {
       ]),
     );
     expect(await titles(c, c.owner)).toEqual([]);
+  });
+
+  it('scopes notifications, sidebar badges, and mark-all-read to the selected project', async () => {
+    const c = await setup();
+    const otherProj = await t
+      .http()
+      .post(`/workspaces/${c.ws}/projects`)
+      .set('Cookie', c.owner.cookie)
+      .send({ key: 'BYL', name: 'Bylateral' })
+      .expect(201);
+    const otherId = (otherProj.body.data as { id: string }).id;
+
+    // Create a running run + new failure in Savoy (c.projectId) only
+    await t
+      .http()
+      .post(`/projects/${c.projectId}/test-cases`)
+      .set('Cookie', c.owner.cookie)
+      .send({ title: 'Login test' })
+      .expect(201);
+    await t
+      .http()
+      .post(`/projects/${c.projectId}/runs`)
+      .set('Cookie', c.owner.cookie)
+      .send({ name: 'Savoy Smoke', environment: 'staging', all: true })
+      .expect(201);
+    await t.db.execute(
+      sql`insert into failure_clusters (project_id, number, fingerprint, title, error_message, status, first_seen_at, last_seen_at) values (${c.projectId}, 1, 'fp-savoy', 'Login timeout', 'Timeout', 'new', now(), now())`,
+    );
+
+    // Assign a bug in Savoy (c.projectId) and one in Bylateral (otherId) to dev
+    await t
+      .http()
+      .post(`/projects/${c.projectId}/bugs`)
+      .set('Cookie', c.owner.cookie)
+      .send({ title: 'Savoy bug', assigneeId: c.dev.userId })
+      .expect(201);
+    await t
+      .http()
+      .post(`/projects/${otherId}/bugs`)
+      .set('Cookie', c.owner.cookie)
+      .send({ title: 'Bylateral bug', assigneeId: c.dev.userId })
+      .expect(201);
+
+    const savoyInbox = await inbox(c, c.dev, c.projectId);
+    const bylInbox = await inbox(c, c.dev, otherId);
+    expect(savoyInbox.badges).toEqual({ runningRuns: 1, newFailures: 1 });
+    expect(bylInbox.badges).toEqual({ runningRuns: 0, newFailures: 0 });
+    expect(savoyInbox.items.map((i) => i.body)).toContain(
+      'Pay · BUG-1 Savoy bug',
+    );
+    expect(savoyInbox.items.map((i) => i.body)).not.toContain(
+      'Bylateral · BUG-1 Bylateral bug',
+    );
+    expect(bylInbox.items.map((i) => i.body)).toContain(
+      'Bylateral · BUG-1 Bylateral bug',
+    );
+    expect(bylInbox.items.map((i) => i.body)).not.toContain(
+      'Pay · BUG-1 Savoy bug',
+    );
+    // Workspace-level notice ("A new project was created") appears in both projects
+    expect(savoyInbox.items.map((i) => i.title)).toContain(
+      'A new project was created',
+    );
+    expect(bylInbox.items.map((i) => i.title)).toContain(
+      'A new project was created',
+    );
+
+    // Marking all read inside Bylateral leaves Savoy's bug notification unread
+    const markedByl = await t
+      .http()
+      .post(`/workspaces/${c.ws}/inbox/read`)
+      .set('Cookie', c.dev.cookie)
+      .send({ projectId: otherId })
+      .expect(200);
+    expect((markedByl.body.data as Inbox).unread).toBe(0);
+    expect((await inbox(c, c.dev, c.projectId)).unread).toBe(1);
+
+    // Hidden project returns 404 and is excluded from unfiltered inbox
+    await t
+      .http()
+      .put(`/projects/${c.projectId}/members/${c.dev.userId}`)
+      .set('Cookie', c.owner.cookie)
+      .send({ role: 'none' })
+      .expect(200);
+    await t
+      .http()
+      .get(`/workspaces/${c.ws}/inbox?projectId=${c.projectId}`)
+      .set('Cookie', c.dev.cookie)
+      .expect(404);
+    const hubInbox = await inbox(c, c.dev);
+    expect(hubInbox.items.map((i) => i.body)).not.toContain(
+      'Pay · BUG-1 Savoy bug',
+    );
+
+    // Foreign workspace projectId -> 404, invalid UUID -> 400
+    const stranger = await t.signUp('Stranger', 'stranger@veriqa.test');
+    const foreignProj = await t
+      .http()
+      .post(`/workspaces/${stranger.workspaceId}/projects`)
+      .set('Cookie', stranger.cookie)
+      .send({ key: 'EXT', name: 'External' })
+      .expect(201);
+    const foreignId = (foreignProj.body.data as { id: string }).id;
+    await t
+      .http()
+      .get(`/workspaces/${c.ws}/inbox?projectId=${foreignId}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(404);
+    await t
+      .http()
+      .get(`/workspaces/${c.ws}/inbox?projectId=not-a-uuid`)
+      .set('Cookie', c.owner.cookie)
+      .expect(400);
   });
 });

@@ -69,8 +69,8 @@ export class WorkspaceProjectsController {
   }
 
   @Post()
-  @RequireRole('member')
-  @ApiOperation({ summary: 'Create a project (member+)' })
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Create a project (admin+)' })
   @ApiResponse({ status: 409, description: 'PROJECT_KEY_TAKEN' })
   create(
     @CurrentMembership() membership: Membership,
@@ -103,8 +103,8 @@ export class ProjectsController {
   }
 
   @Patch()
-  @RequireRole('member')
-  @ApiOperation({ summary: 'Edit a project (member+)' })
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Edit a project (admin+)' })
   @ApiResponse({ status: 409, description: 'PROJECT_KEY_TAKEN' })
   update(
     @CurrentMembership() membership: Membership,
@@ -116,8 +116,8 @@ export class ProjectsController {
 
   @Post('archive')
   @HttpCode(HttpStatus.OK)
-  @RequireRole('member')
-  @ApiOperation({ summary: 'Archive (member+) — hidden from the active list' })
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Archive (admin+) — hidden from the active list' })
   archive(
     @CurrentMembership() membership: Membership,
     @Param('projectId') projectId: string,
@@ -127,10 +127,10 @@ export class ProjectsController {
 
   @Post('restore')
   @HttpCode(HttpStatus.OK)
-  @RequireRole('member')
+  @RequireRole('admin')
   @ApiOperation({
     summary:
-      'Restore an archived project — the "Undo" after archiving (member+)',
+      'Restore an archived project — the "Undo" after archiving (admin+)',
   })
   restore(
     @CurrentMembership() membership: Membership,
@@ -170,7 +170,7 @@ export class ProjectsController {
 
   @Post('avatar')
   @HttpCode(HttpStatus.OK)
-  @RequireRole('member')
+  @RequireRole('admin')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: MAX_PROJECT_AVATAR_BYTES } }),
   )
@@ -182,7 +182,7 @@ export class ProjectsController {
       properties: { file: { type: 'string', format: 'binary' } },
     },
   })
-  @ApiOperation({ summary: 'Upload project image/logo (member+, max 5 MB)' })
+  @ApiOperation({ summary: 'Upload project image/logo (admin+, max 5 MB)' })
   uploadAvatar(
     @CurrentMembership() membership: Membership,
     @Param('projectId') projectId: string,
@@ -203,8 +203,8 @@ export class ProjectsController {
   }
 
   @Delete('avatar')
-  @RequireRole('member')
-  @ApiOperation({ summary: 'Remove project image/logo (member+)' })
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Remove project image/logo (admin+)' })
   removeAvatar(
     @CurrentMembership() membership: Membership,
     @Param('projectId') projectId: string,

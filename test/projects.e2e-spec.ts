@@ -202,23 +202,26 @@ describe('Projects (e2e)', () => {
     const linh = await signUp('Linh', 'linh@aurora.dev');
     const viewer = await addMember(linh, 'David', 'david@aurora.dev', 'viewer');
     const member = await addMember(linh, 'Ha', 'ha@aurora.dev', 'member');
+    const admin = await addMember(linh, 'Minh', 'minh@aurora.dev', 'admin');
     const outsider = await signUp('Eve', 'eve@other.dev');
     const url = `/workspaces/${linh.workspaceId}/projects`;
 
-    const denied = await http()
-      .post(url)
-      .set('Cookie', viewer.cookie)
-      .send(vinapay)
-      .expect(403);
-    expect((denied.body as ErrorBody).error.code).toBe('INSUFFICIENT_ROLE');
+    for (const actor of [viewer, member]) {
+      const denied = await http()
+        .post(url)
+        .set('Cookie', actor.cookie)
+        .send(vinapay)
+        .expect(403);
+      expect((denied.body as ErrorBody).error.code).toBe('INSUFFICIENT_ROLE');
+    }
 
     const created = await http()
       .post(url)
-      .set('Cookie', member.cookie)
+      .set('Cookie', admin.cookie)
       .send(vinapay)
       .expect(201);
     const id = (created.body.data as Project).id;
-    expect((created.body.data as Project).owner?.name).toBe('Ha');
+    expect((created.body.data as Project).owner?.name).toBe('Minh');
 
     await http()
       .patch(`/projects/${id}`)
@@ -228,7 +231,28 @@ describe('Projects (e2e)', () => {
     await http()
       .patch(`/projects/${id}`)
       .set('Cookie', member.cookie)
+      .send({ name: 'X' })
+      .expect(403);
+    await http()
+      .post(`/projects/${id}/archive`)
+      .set('Cookie', member.cookie)
+      .expect(403);
+    await http()
+      .post(`/projects/${id}/restore`)
+      .set('Cookie', member.cookie)
+      .expect(403);
+    await http()
+      .patch(`/projects/${id}`)
+      .set('Cookie', admin.cookie)
       .send({ name: 'VinaPay 2' })
+      .expect(200);
+    await http()
+      .post(`/projects/${id}/archive`)
+      .set('Cookie', admin.cookie)
+      .expect(200);
+    await http()
+      .post(`/projects/${id}/restore`)
+      .set('Cookie', admin.cookie)
       .expect(200);
     await http()
       .delete(`/projects/${id}`)
@@ -245,7 +269,7 @@ describe('Projects (e2e)', () => {
     // owner must be a member of the workspace
     const badOwner = await http()
       .patch(`/projects/${id}`)
-      .set('Cookie', member.cookie)
+      .set('Cookie', admin.cookie)
       .send({ ownerId: outsider.userId })
       .expect(400);
     expect((badOwner.body as ErrorBody).error.code).toBe('OWNER_NOT_MEMBER');
