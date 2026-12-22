@@ -19,7 +19,10 @@ import {
   isActionTool,
   type PendingActionProposal,
 } from './assistant-actions.service';
-import { AssistantRagService } from './assistant-rag.service';
+import {
+  getEmbeddingConfig,
+  AssistantRagService,
+} from './assistant-rag.service';
 import {
   ASSISTANT_TOOLS,
   AssistantToolsService,
@@ -132,6 +135,16 @@ export class AssistantService {
     );
     if (!found) throw FailureAnalysisErrors.messageNotFound();
     return { id: messageId, rating };
+  }
+
+  /** Admin insights: feedback rate, 30-day trend, action adoption, and RAG status. */
+  async feedbackSummary(m: Membership) {
+    const summary = await this.assistant.feedbackSummary(m.workspaceId);
+    const { model } = getEmbeddingConfig();
+    return {
+      ...summary,
+      ragModel: model,
+    };
   }
 
   /** For admins: which answers people found helpful or not. */

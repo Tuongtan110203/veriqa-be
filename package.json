@@ -22,7 +22,8 @@
     "db:status": "tsx scripts/migrate.ts --status",
     "db:pull": "tsx scripts/pull.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "assistant:index": "tsx scripts/index-assistant-docs.ts"
+    "assistant:index": "tsx scripts/index-assistant-docs.ts",
+    "assistant:eval": "tsx scripts/eval-assistant.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",

@@ -88,6 +88,17 @@ export class AssistantController {
     return this.assistant.deleteConversation(m, conversationId);
   }
 
+  @Get('feedback/summary')
+  @RequireRole('admin')
+  @ApiOperation({
+    summary:
+      'Aggregated assistant quality, RAG index status, and action adoption metrics (admin+)',
+  })
+  @ApiResponse({ status: 403, description: 'INSUFFICIENT_ROLE' })
+  feedbackSummary(@CurrentMembership() m: Membership) {
+    return this.assistant.feedbackSummary(m);
+  }
+
   @Get('feedback')
   @RequireRole('admin')
   @ApiOperation({

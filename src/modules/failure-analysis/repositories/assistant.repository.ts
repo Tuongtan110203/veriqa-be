@@ -15,7 +15,9 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import {
+  assistantActions,
   assistantConversations,
+  assistantDocChunks,
   assistantMessages,
   failureClusters,
   projectMembers,
@@ -179,6 +181,70 @@ export class AssistantRepository {
         .where(eq(c.workspaceId, workspaceId)),
     ]);
     return { items, total, counts: counts[0] };
+  }
+
+  /** Aggregated assistant quality metrics for workspace admins (Stage 4). */
+  async feedbackSummary(workspaceId: string, db: Executor = this.db) {
+    const m = assistantMessages;
+    const c = assistantConversations;
+    const [totals, last30, actionRows, docCountRows] = await Promise.all([
+      db
+        .select({
+          up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
+          down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
+        })
+        .from(m)
+        .innerJoin(c, eq(c.id, m.conversationId))
+        .where(eq(c.workspaceId, workspaceId)),
+      db
+        .select({
+          up: sql<number>`count(*) filter (where "assistant_messages"."feedback" = 1)::int`,
+          down: sql<number>`count(*) filter (where "assistant_messages"."feedback" = -1)::int`,
+        })
+        .from(m)
+        .innerJoin(c, eq(c.id, m.conversationId))
+        .where(
+          and(
+            eq(c.workspaceId, workspaceId),
+            sql`"assistant_messages"."created_at" >= now() - interval '30 days'`,
+          ),
+        ),
+      db
+        .select({
+          pending: sql<number>`count(*) filter (where ${assistantActions.status} = 'pending')::int`,
+          executed: sql<number>`count(*) filter (where ${assistantActions.status} = 'executed')::int`,
+          cancelled: sql<number>`count(*) filter (where ${assistantActions.status} = 'cancelled')::int`,
+          failed: sql<number>`count(*) filter (where ${assistantActions.status} = 'failed')::int`,
+        })
+        .from(assistantActions)
+        .where(eq(assistantActions.workspaceId, workspaceId)),
+      db.select({ count: sql<number>`count(*)::int` }).from(assistantDocChunks),
+    ]);
+
+    const up = totals[0]?.up ?? 0;
+    const down = totals[0]?.down ?? 0;
+    const total = up + down;
+    const l30Up = last30[0]?.up ?? 0;
+    const l30Down = last30[0]?.down ?? 0;
+
+    return {
+      total,
+      up,
+      down,
+      helpfulRate: total > 0 ? Math.round((up / total) * 100) : null,
+      last30Days: {
+        total: l30Up + l30Down,
+        up: l30Up,
+        down: l30Down,
+      },
+      actions: actionRows[0] ?? {
+        pending: 0,
+        executed: 0,
+        cancelled: 0,
+        failed: 0,
+      },
+      ragChunks: docCountRows[0]?.count ?? 0,
+    };
   }
 
   async addMessage(
