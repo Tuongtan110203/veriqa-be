@@ -8,8 +8,11 @@ import type {
   AssistantChatDto,
   ListFeedbackQuery,
 } from '../dto/failure-analysis.dto';
+import { buildVeriqaKnowledge } from '../assistant-knowledge';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { AssistantRepository } from '../repositories/assistant.repository';
+
+const VERIQA_KNOWLEDGE = buildVeriqaKnowledge();
 
 const AssistantReplySchema = z.object({
   answer: z.string().min(1),
@@ -132,15 +135,22 @@ export class AssistantService {
     });
 
     const system = [
-      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa workspace.',
-      'Answer concisely using ONLY the live workspace data provided below.',
-      'If data is missing or empty (e.g., no runs or failures yet), state that clearly rather than inventing numbers.',
-      'Format with short bullet points, **bold** emphasis, and `code` spans where helpful.',
+      'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform.',
+      'You can answer questions about:',
+      '1) Live workspace data (`workspaceData`: workspace name/plan, projects, test case counts, requirements coverage, recent runs, failures, flaky tests).',
+      '2) Veriqa setup guides & documentation (`veriqaDocs.setupGuides`: quickstart, Testomat.io import, Archive/delete, CI/CD & GitHub, PR Impact, Visual Regression, Self-Healing, AI Explorer, MCP/OAuth, Slack/notifications, auth/security).',
+      '3) Billing plans, pricing, limits, and features (`veriqaDocs.plans` & `workspaceData.workspace.plan` — explain clearly what the user’s current plan includes and compare with other plans when asked).',
+      '4) Roles & permissions (`veriqaDocs.rolesAndPermissions` & `callerRole` — explain owner, admin, member, viewer, and per-project roles/hiding).',
+      'Answer concisely in the SAME language as the user question (Vietnamese or English).',
+      'Use ONLY the facts provided in `workspaceData` and `veriqaDocs`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features; if something is missing or empty, state it clearly.',
+      'Format with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
     ].join(' ');
 
     const userPrompt = JSON.stringify({
       currentScreen: dto.pathname ?? null,
+      callerRole: m.role,
       workspaceData: ctx,
+      veriqaDocs: VERIQA_KNOWLEDGE,
       recentConversation: history.slice(-10).map((h) => ({
         role: h.role,
         content: h.content,

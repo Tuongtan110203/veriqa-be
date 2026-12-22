@@ -25,6 +25,7 @@ import {
   testCases,
   testRuns,
   users,
+  workspaces,
 } from '../../../db/schema';
 
 @Injectable()
@@ -208,12 +209,30 @@ export class AssistantRepository {
     return row;
   }
 
-  /** Gathers live workspace metrics so the AI Assistant answers from real DB data. */
+  /** Gathers live workspace metrics + plan info so the AI Assistant answers from real DB data. */
   async getWorkspaceContext(
     workspaceId: string,
     visibleToUserId?: string,
     db: Executor = this.db,
   ) {
+    const [wsRow] = await db
+      .select({
+        name: workspaces.name,
+        plan: workspaces.plan,
+        planCycle: workspaces.planCycle,
+        planExpiresAt: workspaces.planExpiresAt,
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+
+    const workspaceInfo = wsRow ?? {
+      name: null,
+      plan: 'free',
+      planCycle: null,
+      planExpiresAt: null,
+    };
+
     const projectFilters = [
       eq(projects.workspaceId, workspaceId),
       isNull(projects.archivedAt),
@@ -239,6 +258,7 @@ export class AssistantRepository {
     const projectIds = projectRows.map((p) => p.id);
     if (projectIds.length === 0) {
       return {
+        workspace: workspaceInfo,
         projects: [],
         recentRuns: [],
         recentFailures: [],
@@ -308,6 +328,7 @@ export class AssistantRepository {
       ]);
 
     return {
+      workspace: workspaceInfo,
       projects: projectRows,
       recentRuns,
       recentFailures,
