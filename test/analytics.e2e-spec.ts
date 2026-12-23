@@ -1,4 +1,6 @@
 import { INestApplication } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import type { Database } from '../src/db/database.module';
 import { App } from 'supertest/types';
 import { createTestApp, ErrorBody } from './test-app';
 
@@ -7,6 +9,7 @@ describe('Analytics Overview (e2e)', () => {
   let http: ReturnType<Awaited<ReturnType<typeof createTestApp>>['http']>;
   let reset: () => Promise<void>;
   let signUp: Awaited<ReturnType<typeof createTestApp>>['signUp'];
+  let db: Database;
 
   beforeAll(async () => {
     const ctx = await createTestApp();
@@ -14,6 +17,7 @@ describe('Analytics Overview (e2e)', () => {
     http = ctx.http();
     reset = ctx.reset;
     signUp = ctx.signUp;
+    db = ctx.db;
   });
 
   beforeEach(async () => {
@@ -127,7 +131,9 @@ describe('Analytics Overview (e2e)', () => {
     expect(days.length).toBeGreaterThanOrEqual(30);
     expect(days.length).toBeLessThanOrEqual(31);
     expect(afterOverview.body.data.trends).toHaveLength(days.length);
-    const dates = (afterOverview.body.data.trends as Array<{ date: string }>).map((d) => d.date);
+    const dates = (
+      afterOverview.body.data.trends as Array<{ date: string }>
+    ).map((d) => d.date);
     expect([...dates].sort()).toEqual(dates);
     expect(afterOverview.body.data.topFlaky).toEqual([]);
     expect(afterOverview.body.data).not.toHaveProperty('caseStatus');
@@ -146,5 +152,33 @@ describe('Analytics Overview (e2e)', () => {
       .set('Cookie', owner.cookie)
       .expect(404);
     expect((bad.body as ErrorBody).error.code).toBe('PROJECT_NOT_FOUND');
+  });
+  it('gives one pass rate everywhere: passed over executed (passed, failed, flaky, blocked), skipped left out', async () => {
+    const owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
+    const projectId = (
+      await http
+        .post(`/workspaces/${owner.workspaceId}/projects`)
+        .set('Cookie', owner.cookie)
+        .send({ key: 'PAY', name: 'Payments' })
+        .expect(201)
+    ).body.data.id as string;
+    // 95 passed, 6 failed, 4 flaky, 1 blocked, 4 skipped → 95 / 106 = 89.6 %
+    await db.execute(sql`
+      insert into test_runs (project_id, number, name, kind, status, trigger, environment, passed, failed, flaky, blocked, skipped, total)
+      values (${projectId}, 1, 'Release', 'manual', 'passed', 'manual', 'staging', 95, 6, 4, 1, 4, 110)`);
+    const res = await http
+      .get(`/workspaces/${owner.workspaceId}/analytics/overview?days=7`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    const d = res.body.data as {
+      summary: { passRate: number };
+      projects: { passRate: number }[];
+      trends: { runs: number; passRate: number | null }[];
+      byKind: { manual: { passRate: number } };
+    };
+    expect(d.summary.passRate).toBe(89.6);
+    expect(d.projects[0].passRate).toBe(89.6);
+    expect(d.trends.find((x) => x.runs > 0)?.passRate).toBe(89.6);
+    expect(d.byKind.manual.passRate).toBe(89.6);
   });
 });

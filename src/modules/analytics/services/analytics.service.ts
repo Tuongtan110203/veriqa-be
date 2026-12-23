@@ -188,9 +188,11 @@ export class AnalyticsService {
         failed: 0,
         skipped: 0,
         flaky: 0,
+        blocked: 0,
         avgDurationMs: 0,
       };
-      const dayExec = d.passed + d.failed + d.flaky;
+      // the same definition everywhere: passed over executed (passed, failed, flaky, blocked)
+      const dayExec = d.passed + d.failed + d.flaky + d.blocked;
       return {
         ...d,
         passRate: pct(d.passed, dayExec),
@@ -198,7 +200,7 @@ export class AnalyticsService {
     });
 
     const projects = rawProjects.map((p) => {
-      const pExec = p.passed + p.failed + p.flaky;
+      const pExec = p.passed + p.failed + p.flaky + p.blocked;
       return {
         id: p.id,
         key: p.key,

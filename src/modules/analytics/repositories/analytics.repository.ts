@@ -236,6 +236,7 @@ export class AnalyticsRepository {
         failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
         skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
         flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
         avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
       })
       .from(testRuns)
@@ -343,6 +344,7 @@ export class AnalyticsRepository {
         passed: sql<number>`coalesce((select sum(r.passed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
         failed: sql<number>`coalesce((select sum(r.failed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
         flaky: sql<number>`coalesce((select sum(r.flaky) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        blocked: sql<number>`coalesce((select sum(r.blocked) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
         avgDurationMs: sql<number>`coalesce((select round(avg(r.duration_ms)) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
       })
       .from(projects)
