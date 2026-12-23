@@ -785,6 +785,66 @@ describe('Pull request impact (e2e)', () => {
     expect((await detail()).analyzeError).toBeNull();
   });
 
+  it('names each covering test with its id and title, and forgets a test case once it is deleted', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    t.llm.queue.push({
+      json: {
+        summary: 'Fee.',
+        changes: [
+          {
+            id: 'C1',
+            title: 'A service fee is added',
+            kind: 'behavior_change',
+            description: '',
+            files: ['src/payments/fee.ts'],
+          },
+        ],
+        covered: [{ changeId: 'C1', code: c.codes.qr, reason: 'pays by QR' }],
+        missing: [],
+      },
+      model: 'm',
+      inputTokens: 1,
+      outputTokens: 1,
+    });
+    type Covered = { code: string; testCaseId: string; title: string };
+    const a = (
+      (await call(c, 'post', `/${id}/analyze`).expect(200)).body.data as Detail
+    ).analysis!;
+    const covered = a.changes[0].covered as Covered[];
+    const caseId = (a.tests[0] as unknown as { testCaseId: string }).testCaseId;
+    expect(covered).toEqual([
+      {
+        code: c.codes.qr,
+        reason: 'pays by QR',
+        testCaseId: caseId,
+        title: 'Pay merchant with QR payment code',
+      },
+    ]);
+    const listed = async () =>
+      (
+        (await call(c, 'get', '').expect(200)).body.data as {
+          items: { id: string; analysis: { selectedTests: number } | null }[];
+        }
+      ).items.find((p) => p.id === id)!.analysis!.selectedTests;
+    expect(await listed()).toBe(1);
+
+    // deleted after the analysis: gone from the tests, the change and both counts
+    await t
+      .http()
+      .delete(`/projects/${c.projectId}/test-cases/${caseId}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(204);
+    const after = (
+      (await call(c, 'get', `/${id}`).expect(200)).body.data as Detail
+    ).analysis!;
+    expect(after.tests).toEqual([]);
+    expect(after.changes[0].covered).toEqual([]);
+    expect(after.selectedTests).toBe(0);
+    expect(await listed()).toBe(0);
+  });
+
   it('runs the affected scripts on the pull request branch', async () => {
     const c = await setup();
     await call(c, 'post', '/sync');

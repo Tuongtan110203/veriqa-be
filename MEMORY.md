@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — PR Impact reads tests **live**: `impacted()` skips deleted cases, list `selectedTests` is counted now
+  (`directCounts`), and each `change.covered` carries `testCaseId` + `title` (deleted ones dropped). Links to a case go to
+  `/test-cases?project=&open=<id>&q=<code>` — the Test Cases page switches to Table and searches the code. The stored
+  `services` of an analysis are not recomputed when the graph changes (re-analyze). veriqa.xyz project declared
+  veriqa-be → veriqa-fe as well as fe → be; a backend rarely depends on its frontend.
+
 - 2026-12-23 — **vcodex (Qwen) thinking is off below high effort** (`gatewayThinking` in `openai.provider.ts`): prod and dev
   use `OPENAI_BASE_URL=https://api.vcodex.ai/v1` + `openai:qwen/qwen3.8-flash`. Measured with PR #5: 93 s / 9,500 output
   tokens (~8,700 unseen thinking, still billed) → 7–10 s / ~900 with `thinking: {type:"disabled"}`. `enable_thinking`,

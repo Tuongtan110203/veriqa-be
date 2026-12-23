@@ -157,6 +157,9 @@ export class PrImpactService {
       this.repo.list(projectId, repos, openOnly),
       this.changeSets.sizes(projectId),
     ]);
+    const live = await this.repo.directCounts(
+      items.flatMap((r) => (r.analysis ? [r.analysis.id] : [])),
+    );
     return {
       connected: true as const,
       repos,
@@ -185,7 +188,8 @@ export class PrImpactService {
         analysis: r.analysis && {
           riskScore: r.analysis.riskScore,
           riskLevel: r.analysis.riskLevel,
-          selectedTests: r.analysis.selectedTests,
+          // counted now, as the detail shows them: test cases deleted since the analysis are gone
+          selectedTests: live.get(r.analysis.id) ?? 0,
           totalTests: r.analysis.totalTests,
           services: (r.analysis.services as ServiceImpact[])
             .filter((x) => x.role === 'changed')
@@ -207,6 +211,32 @@ export class PrImpactService {
         ])
       : [[], [], []];
     const together = await this.changeSets.view(projectId, pr, analysis);
+    // the tests a change names, as they are now: each with its id and title to open it, deleted ones left out
+    const byCode = new Map(
+      analysis
+        ? (await this.repo.cases(projectId)).map((c) => [
+            c.code.toUpperCase(),
+            c,
+          ])
+        : [],
+    );
+    type Change = {
+      id: string;
+      title: string;
+      kind: string;
+      description: string;
+      files: string[];
+      covered: { code: string; reason: string }[];
+    };
+    const changes = ((analysis?.changes ?? []) as Change[]).map((c) => ({
+      ...c,
+      covered: c.covered.flatMap((x) => {
+        const found = byCode.get(x.code.toUpperCase());
+        return found
+          ? [{ ...x, testCaseId: found.id, title: found.title }]
+          : [];
+      }),
+    }));
     return {
       ...together,
       id: pr.id,
@@ -229,7 +259,7 @@ export class PrImpactService {
         riskLevel: analysis.riskLevel,
         factors: analysis.factors as { label: string; weight: number }[],
         areas: analysis.areas as { id: string; label: string; tests: number }[],
-        selectedTests: analysis.selectedTests,
+        selectedTests: impacted.filter((x) => x.kind === 'direct').length,
         totalTests: analysis.totalTests,
         smartDurationMs: analysis.smartDurationMs,
         fullDurationMs: analysis.fullDurationMs,
@@ -237,14 +267,7 @@ export class PrImpactService {
         // 'done': the AI read the change. Otherwise the tests are a rough match by words
         aiStatus: analysis.aiStatus as 'done' | 'skipped' | 'failed' | null,
         aiNote: analysis.aiNote,
-        changes: analysis.changes as {
-          id: string;
-          title: string;
-          kind: string;
-          description: string;
-          files: string[];
-          covered: { code: string; reason: string }[];
-        }[],
+        changes,
         proposed: proposed.map((p) => ({
           id: p.id,
           changeId: p.changeId,

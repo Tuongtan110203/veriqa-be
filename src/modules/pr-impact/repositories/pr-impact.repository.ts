@@ -51,6 +51,7 @@ export class PrImpactRepository {
     // the newest analysis of each
     const latest = await db
       .selectDistinctOn([a.pullRequestId], {
+        id: a.id,
         pullRequestId: a.pullRequestId,
         headSha: a.headSha,
         riskScore: a.riskScore,
@@ -147,23 +148,45 @@ export class PrImpactRepository {
 
   impacted(analysisId: string, db: Executor = this.db) {
     const t = prImpactedTests;
-    return db
-      .select({
-        testCaseId: t.testCaseId,
-        code: sql<string>`${projects.key} || ${testCases.number}`,
-        title: testCases.title,
-        automated: testCases.automated,
-        hasScript: sql<boolean>`exists (select 1 from script_test_cases j where j.test_case_id = ${testCases.id})`,
-        lastResult: testCases.lastResult,
-        area: t.area,
-        kind: t.kind,
-        reason: t.reason,
-      })
+    return (
+      db
+        .select({
+          testCaseId: t.testCaseId,
+          code: sql<string>`${projects.key} || ${testCases.number}`,
+          title: testCases.title,
+          automated: testCases.automated,
+          hasScript: sql<boolean>`exists (select 1 from script_test_cases j where j.test_case_id = ${testCases.id})`,
+          lastResult: testCases.lastResult,
+          area: t.area,
+          kind: t.kind,
+          reason: t.reason,
+        })
+        .from(t)
+        .innerJoin(testCases, eq(testCases.id, t.testCaseId))
+        .innerJoin(projects, eq(projects.id, testCases.projectId))
+        // a deleted test case is no test to run
+        .where(and(eq(t.analysisId, analysisId), isNull(testCases.deletedAt)))
+        .orderBy(asc(t.kind), asc(testCases.number))
+    );
+  }
+
+  /** Tests to run of each analysis, counted now: a test case deleted since the analysis no longer counts. */
+  async directCounts(analysisIds: string[], db: Executor = this.db) {
+    if (!analysisIds.length) return new Map<string, number>();
+    const t = prImpactedTests;
+    const rows = await db
+      .select({ analysisId: t.analysisId, n: sql<number>`count(*)::int` })
       .from(t)
       .innerJoin(testCases, eq(testCases.id, t.testCaseId))
-      .innerJoin(projects, eq(projects.id, testCases.projectId))
-      .where(eq(t.analysisId, analysisId))
-      .orderBy(asc(t.kind), asc(testCases.number));
+      .where(
+        and(
+          inArray(t.analysisId, analysisIds),
+          eq(t.kind, 'direct'),
+          isNull(testCases.deletedAt),
+        ),
+      )
+      .groupBy(t.analysisId);
+    return new Map(rows.map((r) => [r.analysisId, r.n]));
   }
 
   /** One analysis per pull request and commit: analyzing again replaces it. */
