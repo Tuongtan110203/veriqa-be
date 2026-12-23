@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AppException } from '../app.exception';
+import { reportSystemEvent } from '../system-events';
 import type { ApiFailure } from './api-response';
 
 /** Code for HttpExceptions thrown by Nest or libraries (not by our AppException). */
@@ -41,11 +42,37 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const res = http.getResponse<Response>();
 
     const { status, code, message, details } = this.describe(exception);
+    const path = req.originalUrl.split('?')[0];
+    const webhook = path.startsWith('/webhooks/');
     if (status >= 500) {
       this.logger.error(
         `${req.method} ${req.originalUrl} → ${status}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+    }
+    if (status >= 500 || (webhook && status !== 404)) {
+      const user = (req as Request & { user?: { id?: string; email?: string } })
+        .user;
+      reportSystemEvent({
+        kind: webhook ? 'webhook' : 'http',
+        message:
+          exception instanceof Error
+            ? exception.message || exception.name
+            : String(exception),
+        details: {
+          method: req.method,
+          path,
+          status,
+          code,
+          error: exception instanceof Error ? exception.name : typeof exception,
+          stack:
+            status >= 500 && exception instanceof Error
+              ? exception.stack?.split('\n').slice(0, 12).join('\n')
+              : undefined,
+          userId: user?.id,
+          userEmail: user?.email,
+        },
+      });
     }
 
     const body: ApiFailure = {

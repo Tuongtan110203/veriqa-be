@@ -532,4 +532,45 @@ describe('Platform admin (e2e)', () => {
       'admin.sign_out',
     );
   });
+  it('counts the activity log up to 10,000 lines and filters it', async () => {
+    const { as, ann } = await setup();
+    await t.db.execute(sql`
+      insert into audit_log (workspace_id, actor_type, actor_user_id, action, entity_type, entity_id, metadata, created_at)
+      select ${ann.workspaceId}, 'user', ${ann.userId},
+        case when g % 10 = 0 then 'auth.login.failed' else 'test-cases.update' end,
+        case when g % 10 = 0 then null else 'test_case' end, g::text,
+        jsonb_build_object('label', 'Case ' || g, 'ip', '10.0.0.' || (g % 7)),
+        now() - (g || ' seconds')::interval
+      from generate_series(1, 10050) g`);
+    const all = await as('get', '/activity?days=0&page=3&pageSize=10').expect(
+      200,
+    );
+    expect(all.body.meta).toMatchObject({
+      total: 10000,
+      more: true,
+      page: 3,
+      pageSize: 10,
+    });
+    expect(all.body.data).toHaveLength(10);
+
+    const failed = await as('get', '/activity?failed=true').expect(200);
+    expect(failed.body.meta).toMatchObject({ total: 1005, more: false });
+    const mine = await as(
+      'get',
+      `/activity?workspaceId=${ann.workspaceId}&q=Case 1234&days=0`,
+    ).expect(200);
+    expect(
+      (mine.body.data as { metadata: { label: string } }[]).map(
+        (a) => a.metadata.label,
+      ),
+    ).toContain('Case 1234');
+    const signIns = await as('get', '/activity?types=auth&days=0').expect(200);
+    expect(
+      (signIns.body.data as { action: string }[]).every((a) =>
+        a.action.startsWith('auth.'),
+      ),
+    ).toBe(true);
+    // deep pages still answer
+    await as('get', '/activity?days=0&page=1005').expect(200);
+  });
 });

@@ -9,6 +9,8 @@ import {
 } from './controllers/billing.controller';
 import { FetchSepayClient, SepayClient } from './sepay-client';
 import { BillingRepository } from './repositories/billing.repository';
+import { CouponsRepository } from './repositories/coupons.repository';
+import { CouponsService } from './services/coupons.service';
 import { BillingService } from './services/billing.service';
 import {
   InvitationsController,
@@ -41,12 +43,14 @@ import { WorkspacesService } from './services/workspaces.service';
     // repositories
     WorkspacesRepository,
     BillingRepository,
+    CouponsRepository,
     MembersRepository,
     InvitationsRepository,
     // services
     WorkspaceAccessService,
     WorkspacesService,
     BillingService,
+    CouponsService,
     PlanLimitsService,
     { provide: SepayClient, useClass: FetchSepayClient },
     WorkspaceLogoService,
@@ -63,6 +67,7 @@ import { WorkspacesService } from './services/workspaces.service';
     InvitationsService,
     PlanLimitsService,
     BillingService,
+    CouponsService,
   ],
 })
 export class WorkspacesModule {}

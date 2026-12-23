@@ -148,6 +148,8 @@ export class BillingRepository {
         plan: workspaces.plan,
         planCycle: workspaces.planCycle,
         planExpiresAt: workspaces.planExpiresAt,
+        limitOverrides: workspaces.limitOverrides,
+        name: workspaces.name,
       })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
@@ -169,6 +171,8 @@ export class BillingRepository {
       paymentLinkId?: string | null;
       checkoutUrl?: string | null;
       qrCode?: string | null;
+      couponId?: string | null;
+      discountVnd?: number;
     },
     db: Executor = this.db,
   ) {
@@ -187,6 +191,8 @@ export class BillingRepository {
         paymentLinkId: data.paymentLinkId ?? null,
         checkoutUrl: data.checkoutUrl ?? null,
         qrCode: data.qrCode ?? null,
+        couponId: data.couponId ?? null,
+        discountVnd: data.discountVnd ?? 0,
       })
       .returning();
     return row;

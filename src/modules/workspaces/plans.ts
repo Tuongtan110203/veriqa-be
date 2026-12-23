@@ -159,3 +159,32 @@ export function aiTurnWeight(kind: string): number {
   if (kind === 'explorer') return 10;
   return 1;
 }
+
+/** Limits a Veriqa admin can set per workspace: a key missing = the plan's, null = unlimited. */
+export type LimitOverrides = Partial<
+  Record<
+    'editors' | 'projects' | 'testCases' | 'aiTurnsPerMonth' | 'storageBytes',
+    number | null
+  >
+>;
+export const OVERRIDABLE_LIMITS = [
+  'editors',
+  'projects',
+  'testCases',
+  'aiTurnsPerMonth',
+  'storageBytes',
+] as const;
+
+/** The plan as this workspace has it: its own limits (if an admin set any) over the plan's. */
+export function withOverrides(
+  plan: PlanDefinition,
+  overrides: LimitOverrides | null | undefined,
+): PlanDefinition {
+  if (!overrides || !Object.keys(overrides).length) return plan;
+  const limits = { ...plan.limits };
+  for (const key of OVERRIDABLE_LIMITS)
+    if (key in overrides) limits[key] = overrides[key] ?? null;
+  // a set AI limit is for the whole workspace, not per editor
+  if ('aiTurnsPerMonth' in overrides) limits.aiTurnsPerEditor = false;
+  return { ...plan, limits };
+}

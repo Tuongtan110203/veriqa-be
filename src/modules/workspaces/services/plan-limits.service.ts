@@ -1,5 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { aiTurnWeight, WORKSPACE_PLANS, type PlanDefinition } from '../plans';
+import {
+  aiTurnWeight,
+  type LimitOverrides,
+  type PlanDefinition,
+  WORKSPACE_PLANS,
+  withOverrides,
+} from '../plans';
 import { BillingRepository } from '../repositories/billing.repository';
 import type { MemberRole } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
@@ -21,7 +27,10 @@ export class PlanLimitsService {
       state.plan !== 'free' &&
       state.planExpiresAt &&
       new Date(state.planExpiresAt).getTime() < Date.now();
-    return WORKSPACE_PLANS[expired ? 'free' : state.plan];
+    return withOverrides(
+      WORKSPACE_PLANS[expired ? 'free' : state.plan],
+      state.limitOverrides as LimitOverrides,
+    );
   }
 
   async assertEditorSlot(workspaceId: string, role: MemberRole) {

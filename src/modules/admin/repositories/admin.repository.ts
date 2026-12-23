@@ -9,6 +9,9 @@ import {
 type Row = Record<string, unknown>;
 export type Page = { page: number; pageSize: number };
 
+/** The activity log counts its lines up to this many; past it the total reads "10,000+". */
+export const ACTIVITY_COUNT_CAP = 10_000;
+
 const offset = (p: Page) => (p.page - 1) * p.pageSize;
 const like = (q: string) => `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
 
@@ -60,6 +63,38 @@ export class AdminRepository {
         (select count(*)::int from ai_jobs where created_at > now() - interval '1 day') as "aiJobs24h",
         (select count(*)::int from ai_jobs where status = 'failed' and created_at > now() - interval '1 day') as "aiFailed24h",
         (select coalesce(sum(amount_vnd), 0)::bigint from billing_orders where status = 'paid' and paid_at > date_trunc('month', now())) as "revenueMonthVnd"`);
+    return row;
+  }
+
+  /** Workspaces on a paid plan right now (not a trial, not past its end), by plan and billing cycle. */
+  paying() {
+    return this.rows<{ plan: string; cycle: string; n: number }>(sql`
+      select plan, coalesce(plan_cycle, 'monthly') as cycle, count(*)::int as n from workspaces
+      where plan <> 'free' and coalesce(plan_cycle, '') <> 'trial'
+        and (plan_expires_at is null or plan_expires_at > now()) and suspended_at is null
+      group by 1, 2`);
+  }
+
+  /** What needs an admin now: people waiting, orders not paid, errors today, plans about to end. */
+  async attention() {
+    const [row] = await this.rows<{
+      supportWaiting: number;
+      supportReplied: number;
+      ordersPending: number;
+      serverErrors24h: number;
+      otherErrors24h: number;
+      plansEnding7d: number;
+      trials: number;
+    }>(sql`
+      select
+        (select count(*)::int from assistant_conversations where support_status = 'waiting') as "supportWaiting",
+        (select count(*)::int from assistant_conversations c where c.support_status = 'active' and (
+          select m.role::text from assistant_messages m where m.conversation_id = c.id order by m.created_at desc limit 1) = 'user') as "supportReplied",
+        (select count(*)::int from billing_orders where status = 'pending') as "ordersPending",
+        (select count(*)::int from system_events where kind = 'http' and created_at > now() - interval '1 day') as "serverErrors24h",
+        (select count(*)::int from system_events where kind <> 'http' and created_at > now() - interval '1 day') as "otherErrors24h",
+        (select count(*)::int from workspaces where plan <> 'free' and plan_expires_at between now() and now() + interval '7 days') as "plansEnding7d",
+        (select count(*)::int from workspaces where plan_cycle = 'trial' and plan_expires_at > now()) as trials`);
     return row;
   }
 
@@ -336,7 +371,10 @@ export class AdminRepository {
     const [ws] = await this.rows(sql`
       select w.id, w.name, w.slug, w.plan, w.plan_cycle as "planCycle", w.plan_expires_at as "planExpiresAt",
         w.created_at as "createdAt", w.suspended_at as "suspendedAt", w.suspended_reason as "suspendedReason",
-        w.sso_domain as "ssoDomain", w.ai_model as "aiModel",
+        w.sso_domain as "ssoDomain", w.ai_model as "aiModel", w.limit_overrides as "limitOverrides",
+        (select count(*)::int from projects p where p.workspace_id = w.id and p.archived_at is null) as "activeProjects",
+        (select count(*)::int from test_cases c join projects p on p.id = c.project_id where p.workspace_id = w.id and c.deleted_at is null) as "testCases",
+        (select count(*)::int from workspace_members m where m.workspace_id = w.id and m.role <> 'viewer') as editors,
         (select count(*)::int from test_runs r join projects p on p.id = r.project_id where p.workspace_id = w.id) as runs,
         (select count(*)::int from bugs b join projects p on p.id = b.project_id where p.workspace_id = w.id) as bugs,
         (select count(*)::int from ai_jobs j where j.workspace_id = w.id and j.created_at > date_trunc('month', now())) as "aiJobsMonth",
@@ -356,6 +394,15 @@ export class AdminRepository {
         from billing_orders o where o.workspace_id = ${id} order by o.created_at desc limit 50`),
     ]);
     return { ...ws, members, projects, orders };
+  }
+
+  async setLimitOverrides(
+    id: string,
+    overrides: Record<string, number | null>,
+  ) {
+    await this.db.execute(
+      sql`update workspaces set limit_overrides = ${JSON.stringify(overrides)}::jsonb where id = ${id}`,
+    );
   }
 
   async workspaceBrief(id: string) {
@@ -548,8 +595,11 @@ export class AdminRepository {
   /**
    * The activity log of every workspace. Filters: text (action, email, name of the thing, IP), workspace,
    * person, kinds of thing (entity types; "auth" = sign-ins), only failures, and how many days back.
+   * Only the filters in use reach the query (so the indexes on time / person / action work), and the total is
+   * counted up to ACTIVITY_COUNT_CAP: past that the page says "10,000+" instead of counting every line again
+   * on each page.
    */
-  activity(
+  async activity(
     f: {
       q: string;
       workspaceId: string;
@@ -560,37 +610,66 @@ export class AdminRepository {
     },
     p: Page,
   ) {
-    const types = f.types.length
-      ? sql`and (a.entity_type = any(${sql.join(
-          [
-            sql`array[${sql.join(
-              f.types.map((x) => sql`${x}`),
-              sql`, `,
-            )}]::text[]`,
-          ],
-          sql``,
-        )})
-          or (${f.types.includes('auth')} and a.action like 'auth.%'))`
+    const where: SQL[] = [];
+    if (f.workspaceId) where.push(sql`a.workspace_id = ${f.workspaceId}::uuid`);
+    if (f.actorUserId)
+      where.push(sql`a.actor_user_id = ${f.actorUserId}::uuid`);
+    if (f.days > 0)
+      where.push(
+        sql`a.created_at > now() - make_interval(days => ${f.days}::int)`,
+      );
+    if (f.failed) where.push(sql`a.action like '%.failed'`);
+    if (f.types.length) {
+      const list = sql`array[${sql.join(
+        f.types.map((x) => sql`${x}`),
+        sql`, `,
+      )}]::text[]`;
+      where.push(
+        f.types.includes('auth')
+          ? sql`(a.entity_type = any(${list}) or a.action like 'auth.%')`
+          : sql`a.entity_type = any(${list})`,
+      );
+    }
+    const q = f.q.trim();
+    if (q) {
+      const l = like(q);
+      where.push(sql`(a.action ilike ${l} or a.entity_type ilike ${l}
+          or coalesce(u.email, a.metadata->>'actorEmail') ilike ${l}
+          or a.metadata->>'label' ilike ${l} or a.metadata->>'ip' ilike ${l})`);
+    }
+    const filter = where.length
+      ? sql`where ${sql.join(where, sql` and `)}`
       : sql``;
-    const base = sql`
-      select a.id, a.action, a.entity_type as "entityType", a.entity_id as "entityId", a.actor_type as "actorType",
-        a.metadata, a.created_at as "createdAt", a.workspace_id as "workspaceId",
-        coalesce(w.name, a.metadata->>'workspaceName') as "workspaceName",
-        a.actor_user_id as "actorUserId",
-        coalesce(u.email, a.metadata->>'actorEmail') as "actorEmail",
-        coalesce(u.name, a.metadata->>'actorName') as "actorName"
-      from audit_log a
-      left join workspaces w on w.id = a.workspace_id
-      left join users u on u.id = a.actor_user_id
-      where (${f.workspaceId} = '' or a.workspace_id::text = ${f.workspaceId})
-        and (${f.actorUserId} = '' or a.actor_user_id::text = ${f.actorUserId})
-        and (${f.days} = 0 or a.created_at > now() - (${f.days} || ' days')::interval)
-        and (not ${f.failed} or a.action like '%.failed')
-        and (${f.q} = '' or a.action ilike ${like(f.q)} or a.entity_type ilike ${like(f.q)}
-          or coalesce(u.email, a.metadata->>'actorEmail') ilike ${like(f.q)}
-          or a.metadata->>'label' ilike ${like(f.q)} or a.metadata->>'ip' ilike ${like(f.q)})
-        ${types}`;
-    return this.page(base, sql`order by a.created_at desc, a.id desc`, p);
+    // the person is joined for the count only when the text search needs their email
+    const countJoin = q
+      ? sql`left join users u on u.id = a.actor_user_id`
+      : sql``;
+
+    const [items, counted] = await Promise.all([
+      this.rows(sql`
+        select a.id, a.action, a.entity_type as "entityType", a.entity_id as "entityId", a.actor_type as "actorType",
+          a.metadata, a.created_at as "createdAt", a.workspace_id as "workspaceId",
+          coalesce(w.name, a.metadata->>'workspaceName') as "workspaceName",
+          a.actor_user_id as "actorUserId",
+          coalesce(u.email, a.metadata->>'actorEmail') as "actorEmail",
+          coalesce(u.name, a.metadata->>'actorName') as "actorName"
+        from audit_log a
+        left join workspaces w on w.id = a.workspace_id
+        left join users u on u.id = a.actor_user_id
+        ${filter}
+        order by a.created_at desc, a.id desc
+        limit ${p.pageSize} offset ${offset(p)}`),
+      this.rows<{ n: number }>(sql`
+        select count(*)::int as n from (
+          select 1 from audit_log a ${countJoin} ${filter} limit ${ACTIVITY_COUNT_CAP + 1}
+        ) as counted`),
+    ]);
+    const n = counted[0]?.n ?? 0;
+    return {
+      items,
+      total: Math.min(n, ACTIVITY_COUNT_CAP),
+      more: n > ACTIVITY_COUNT_CAP,
+    };
   }
 
   adminActions(p: Page & { adminId?: string }) {

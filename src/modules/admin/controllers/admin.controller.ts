@@ -461,24 +461,28 @@ export class AdminController {
   @Get('activity')
   @ApiOperation({ summary: 'The audit log of every workspace' })
   async activity(@Query() q: ActivityQueryDto) {
-    return paged(
-      await this.insights.activity(
-        {
-          q: q.q,
-          workspaceId: q.workspaceId ?? '',
-          actorUserId: q.actorUserId ?? '',
-          types: q.types
-            .split(',')
-            .map((x) => x.trim())
-            .filter(Boolean)
-            .slice(0, 40),
-          failed: q.failed,
-          days: q.days,
-        },
-        q,
-      ),
+    const r = await this.insights.activity(
+      {
+        q: q.q,
+        workspaceId: q.workspaceId ?? '',
+        actorUserId: q.actorUserId ?? '',
+        types: q.types
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean)
+          .slice(0, 40),
+        failed: q.failed,
+        days: q.days,
+      },
       q,
     );
+    // `more`: there are more lines than `total` (the count stops at 10,000)
+    return new WithMeta(r.items, {
+      page: q.page,
+      pageSize: q.pageSize,
+      total: r.total,
+      more: r.more,
+    });
   }
 
   @Get('actions')

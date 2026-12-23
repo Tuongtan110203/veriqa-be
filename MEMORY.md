@@ -199,6 +199,20 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Running Veriqa alone** (user's call: 1 daily digest, 2 alerts, 3 system errors, 5 own limits + discount codes,
+  6 announcements; `0041_admin_ops.sql`, dev + test). `src/modules/ops/` (global): `reportSystemEvent()` in
+  `common/system-events.ts` is the sink — the exception filter (5xx, and any refused `/webhooks/*`), SmtpMailer failures and
+  failed AI jobs write `system_events` (kept 30 days, pruned by ActivityRetentionService). AdminAlertsService emails every
+  admin (deduped in `admin_alerts` by kind+key+quiet hours): payment, SePay money matching no order, errors ≥ N/10 min,
+  failed sign-ins ≥ N/IP/15 min, AI cost/day; checks every 5 min. AdminDigestService: daily at `digest.hour` in
+  OPS_TIME_ZONE (default Asia/Ho_Chi_Minh), `platform_settings.digest_state` stops a second send. Settings in
+  `platform_settings` key `ops`. Timers off under NODE_ENV=test (tests call runChecks/send). `workspaces.limit_overrides`
+  (missing key = plan, null = unlimited) is read by PlanLimitsService and billing overview (`limits`). `coupons` (percent or
+  amount, plans, cycles, max uses, expiry): checkout `coupon`, `POST …/billing/coupon` preview, 100 % → order paid at once
+  (provider `coupon`), redemption counted when paid. `announcements`: `GET /announcements` (product bar, dismiss per device).
+  Admin overview now returns `attention` + `totals.mrrVnd/workspacesPaying`; the activity log counts to 10,000 ("10,000+").
+  Landing page: pricing, integrations, trust sections, no implementation talk, no gradients, no invented numbers.
+
 - 2026-12-23 — **Admins count as active too**: signing in to the admin site sets users.last_sign_in_at, using it sets
   last_seen_at (Online), and admin_actions records `admin.sign_in` / `admin.sign_out`. `GET /admin/actions?adminId=`
   lists one admin's lines (user page "On the admin site"). Payments: default filter Paid; mark paid / cancel / refund only
@@ -525,7 +539,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0040 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0041 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

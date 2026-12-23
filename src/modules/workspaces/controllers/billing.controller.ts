@@ -18,7 +18,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Public } from '../../../common/auth.decorators';
-import { CreateCheckoutDto, SyncOrderDto } from '../dto/billing.dto';
+import {
+  CouponPreviewDto,
+  CreateCheckoutDto,
+  SyncOrderDto,
+} from '../dto/billing.dto';
 import { WorkspaceRoleGuard } from '../guards/workspace-role.guard';
 import { CurrentMembership, RequireRole, type Membership } from '../roles';
 import type { SepayWebhookPayload } from '../sepay-client';
@@ -58,13 +62,30 @@ export class BillingController {
   @Post('checkout')
   @RequireRole('admin')
   @ApiOperation({
-    summary: 'Create a SePay VietQR payment order to upgrade plan (admin+)',
+    summary:
+      'Create a SePay VietQR payment order to upgrade plan, optionally with a discount code; nothing to pay starts the plan at once (admin+)',
   })
+  @ApiResponse({ status: 422, description: 'COUPON_INVALID' })
   checkout(
     @CurrentMembership() membership: Membership,
     @Body() dto: CreateCheckoutDto,
   ) {
     return this.billing.checkout(membership, dto);
+  }
+
+  @Post('coupon')
+  @RequireRole('admin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'What a discount code takes off a plan, before checkout; the code is not used (admin+)',
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'COUPON_INVALID (unknown, expired, used up, other plan)',
+  })
+  previewCoupon(@Body() dto: CouponPreviewDto) {
+    return this.billing.previewCoupon(dto.code, dto.plan, dto.cycle);
   }
 
   @Post('orders/:orderCode/sync')

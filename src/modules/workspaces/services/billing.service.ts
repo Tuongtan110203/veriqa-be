@@ -8,8 +8,18 @@ import { UnitOfWork } from '../../../db/database.module';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
 import { CreateCheckoutDto } from '../dto/billing.dto';
-import { PLAN_ORDER, WORKSPACE_PLANS } from '../plans';
+import { AdminAlertsService } from '../../ops/services/admin-alerts.service';
+import {
+  type LimitOverrides,
+  PLAN_ORDER,
+  WORKSPACE_PLANS,
+  withOverrides,
+} from '../plans';
 import { BillingRepository } from '../repositories/billing.repository';
+import {
+  type CouponRow,
+  CouponsRepository,
+} from '../repositories/coupons.repository';
 import type { Membership } from '../roles';
 import {
   buildVietQrImageUrl,
@@ -23,6 +33,8 @@ import { WorkspaceErrors } from '../workspaces.errors';
 export class BillingService {
   constructor(
     private readonly billing: BillingRepository,
+    private readonly coupons: CouponsRepository,
+    private readonly alerts: AdminAlertsService,
     private readonly sepay: SepayClient,
     private readonly uow: UnitOfWork,
     private readonly notifications: NotificationsService,
@@ -58,7 +70,10 @@ export class BillingService {
       state.planExpiresAt &&
       new Date(state.planExpiresAt).getTime() < Date.now();
     const effectivePlanId = expired ? 'free' : state.plan;
-    const effectivePlan = WORKSPACE_PLANS[effectivePlanId];
+    const effectivePlan = withOverrides(
+      WORKSPACE_PLANS[effectivePlanId],
+      state.limitOverrides as LimitOverrides,
+    );
     const turnsLimit =
       effectivePlan.limits.aiTurnsPerMonth === null
         ? null
@@ -83,6 +98,8 @@ export class BillingService {
           }
         : null,
       plans: PLAN_ORDER.map((id) => WORKSPACE_PLANS[id]),
+      /** This workspace's limits: the plan's, or what a Veriqa admin set for it. */
+      limits: effectivePlan.limits,
       usage: {
         editors: members.editors,
         viewers: members.viewers,
@@ -114,10 +131,15 @@ export class BillingService {
     const members = await this.billing.memberCounts(m.workspaceId);
     // Flat price per workspace; the editor count is kept on the order for the record only.
     const editorsBilled = members.editors;
-    const amountVnd =
+    const priceVnd =
       dto.cycle === 'annual'
         ? (planDef.monthlyPriceVnd ?? 0) * 10
         : (planDef.monthlyPriceVnd ?? 0);
+    const coupon = dto.coupon
+      ? await this.validCoupon(dto.coupon, dto.plan, dto.cycle)
+      : null;
+    const discountVnd = coupon ? this.discountOf(coupon, priceVnd) : 0;
+    const amountVnd = priceVnd - discountVnd;
 
     const orderCode = Number(
       `${String(Date.now()).slice(-8)}${randomInt(100, 999)}`,
@@ -134,7 +156,7 @@ export class BillingService {
         })
       : `SANDBOX:SEPAY:${orderCode}:${amountVnd}`;
 
-    return this.billing.createOrder({
+    const order = await this.billing.createOrder({
       workspaceId: m.workspaceId,
       createdBy: m.userId,
       orderCode,
@@ -143,11 +165,69 @@ export class BillingService {
       editorsBilled,
       amountVnd,
       status: 'pending',
-      provider: 'sepay',
+      provider: amountVnd === 0 ? 'coupon' : 'sepay',
       paymentLinkId: transferContent,
       checkoutUrl: null,
-      qrCode,
+      qrCode: amountVnd === 0 ? null : qrCode,
+      couponId: coupon?.id ?? null,
+      discountVnd,
     });
+    // nothing to pay (a 100 % code): the plan starts at once
+    if (amountVnd === 0)
+      return this.activatePaidOrder(orderCode, { coupon: coupon?.code });
+    return order;
+  }
+
+  /** What a discount code takes off a plan, before checkout (the code is checked, not used). */
+  async previewCoupon(
+    code: string,
+    plan: 'team' | 'business',
+    cycle: 'monthly' | 'annual',
+  ) {
+    const planDef = WORKSPACE_PLANS[plan];
+    const priceVnd =
+      cycle === 'annual'
+        ? (planDef.monthlyPriceVnd ?? 0) * 10
+        : (planDef.monthlyPriceVnd ?? 0);
+    const coupon = await this.validCoupon(code, plan, cycle);
+    const discountVnd = this.discountOf(coupon, priceVnd);
+    return {
+      code: coupon.code,
+      percentOff: coupon.percentOff,
+      amountOffVnd: coupon.amountOffVnd,
+      priceVnd,
+      discountVnd,
+      amountVnd: priceVnd - discountVnd,
+    };
+  }
+
+  private async validCoupon(
+    code: string,
+    plan: string,
+    cycle: string,
+  ): Promise<CouponRow> {
+    const c = await this.coupons.byCode(code);
+    const refuse = (message: string) =>
+      new AppException(422, 'COUPON_INVALID', message, { field: 'coupon' });
+    if (!c || !c.active) throw refuse('This discount code does not exist.');
+    if (c.expiresAt && new Date(c.expiresAt).getTime() < Date.now())
+      throw refuse('This discount code has expired.');
+    if (c.maxRedemptions !== null && c.redemptions >= c.maxRedemptions)
+      throw refuse('This discount code has been used up.');
+    if (c.plans?.length && !c.plans.includes(plan))
+      throw refuse(
+        `This code is not for the ${WORKSPACE_PLANS[plan as 'team']?.name ?? plan} plan.`,
+      );
+    if (c.cycles?.length && !c.cycles.includes(cycle))
+      throw refuse(`This code is only for ${c.cycles.join(' or ')} billing.`);
+    return c;
+  }
+
+  private discountOf(c: CouponRow, priceVnd: number) {
+    const off = c.percentOff
+      ? Math.round((priceVnd * c.percentOff) / 100)
+      : (c.amountOffVnd ?? 0);
+    return Math.min(priceVnd, Math.max(0, off));
   }
 
   async startTrial(m: Membership) {
@@ -273,18 +353,32 @@ export class BillingService {
     }
 
     const text = `${payload.code ?? ''} ${payload.content ?? ''} ${payload.description ?? ''}`;
+    const amount = Number(payload.transferAmount ?? 0);
+    const unmatched = (reason: string, orderCode?: number) => {
+      void this.alerts.unmatchedPayment({
+        reason,
+        amountVnd: amount,
+        content: text.trim(),
+        orderCode,
+      });
+      return { success: true, activated: false };
+    };
     const match = /VQ(\d{6,16})/i.exec(text);
-    if (!match) return { success: true, activated: false };
+    if (!match)
+      return unmatched('The transfer text has no Veriqa order code (VQ…).');
 
     const orderCode = Number(match[1]);
     const existing = await this.billing.findOrderByCode(orderCode);
-    if (!existing || existing.status === 'paid') {
+    if (!existing) return unmatched(`No order ${orderCode} exists.`, orderCode);
+    if (existing.status === 'paid') {
       return { success: true, activated: false };
     }
 
-    const amount = Number(payload.transferAmount ?? 0);
     if (amount < existing.amountVnd) {
-      return { success: true, activated: false };
+      return unmatched(
+        `Order ${orderCode} costs ${existing.amountVnd.toLocaleString('vi-VN')} ₫ but less arrived.`,
+        orderCode,
+      );
     }
 
     await this.activatePaidOrder(orderCode, payload);
@@ -332,6 +426,31 @@ export class BillingService {
       ),
     );
     if (!activated) return existing;
+    if (activated.couponId)
+      await this.coupons.redeem(activated.couponId).catch(() => undefined);
+    const manual =
+      typeof rawWebhook === 'object' &&
+      rawWebhook !== null &&
+      'manual' in rawWebhook;
+    if (!manual)
+      void this.billing
+        .workspaceBillingState(activated.workspaceId)
+        .then((ws) =>
+          this.alerts.paymentReceived({
+            orderCode: activated.orderCode,
+            workspaceName: ws?.name ?? '',
+            plan: activated.plan,
+            cycle: activated.cycle,
+            amountVnd: activated.amountVnd,
+            coupon:
+              typeof rawWebhook === 'object' &&
+              rawWebhook &&
+              'coupon' in rawWebhook
+                ? String((rawWebhook as { coupon?: string }).coupon ?? '')
+                : null,
+          }),
+        )
+        .catch(() => undefined);
 
     const planName =
       WORKSPACE_PLANS[activated.plan as 'team' | 'business']?.name ??

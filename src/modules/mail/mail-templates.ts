@@ -129,7 +129,99 @@ const codeBoxes = (code: string, ttlMin: number) => {
 <p class="vq-faint" style="margin:0 0 20px 0;font:13px/20px ${FONT};color:${FAINT};">Expires in ${ttlMin} minutes</p>`;
 };
 
+/** A grid of numbers (label + value), two per row; a value may be flagged to stand out. */
+const stats = (items: { label: string; value: string; flag?: boolean }[]) => {
+  const cell = (s?: { label: string; value: string; flag?: boolean }) =>
+    s
+      ? `<td class="vq-box" width="50%" style="padding:12px 14px;border:1px solid ${LINE};border-radius:10px;background:#fafafa;">
+          <div class="vq-faint" style="font:12px/16px ${FONT};color:${FAINT};">${esc(s.label)}</div>
+          <div class="vq-ink" style="margin-top:2px;font:600 20px/26px ${FONT};color:${s.flag ? '#e11d48' : INK};">${esc(s.value)}</div>
+        </td>`
+      : '<td width="50%"></td>';
+  const rows: string[] = [];
+  for (let i = 0; i < items.length; i += 2)
+    rows.push(
+      `<tr>${cell(items[i])}<td style="width:8px;"></td>${cell(items[i + 1])}</tr><tr><td colspan="3" style="height:8px;"></td></tr>`,
+    );
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 14px 0;">${rows.join('')}</table>`;
+};
+
 export const MailTemplates = {
+  /** Something an admin of Veriqa should know now (a payment, a spike of errors…). */
+  adminAlert: (o: {
+    to: string;
+    title: string;
+    body: string;
+    url: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    subject: `Veriqa alert: ${o.title}`,
+    text: `${o.title}\n\n${o.body}\n\n${o.url}\n\nChange alerts in the admin site → Alerts & digest.`,
+    html: layout({
+      appUrl: o.appUrl,
+      eyebrow: 'Admin alert',
+      preheader: o.body.slice(0, 120),
+      reason:
+        'You are receiving this because you are a Veriqa platform admin. Change alerts in the admin site → Alerts & digest.',
+      body:
+        h1(esc(o.title)) +
+        p(esc(o.body).replace(/\n/g, '<br>')) +
+        button(o.url, 'Open the admin site'),
+    }),
+  }),
+
+  /** What happened on Veriqa in the last 24 hours, for its admins. */
+  adminDigest: (o: {
+    to: string;
+    date: string;
+    headline: string;
+    sections: {
+      title: string;
+      items: { label: string; value: string; flag?: boolean }[];
+    }[];
+    notes: string[];
+    url: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    subject: `Veriqa daily digest · ${o.date}`,
+    text: [
+      `Veriqa daily digest · ${o.date}`,
+      o.headline,
+      ...o.sections.map(
+        (s) =>
+          `\n${s.title}\n${s.items.map((i) => `  ${i.label}: ${i.value}`).join('\n')}`,
+      ),
+      ...(o.notes.length
+        ? ['\nTo look at:', ...o.notes.map((n) => `  • ${n}`)]
+        : []),
+      `\n${o.url}`,
+    ].join('\n'),
+    html: layout({
+      appUrl: o.appUrl,
+      eyebrow: `Daily digest · ${o.date}`,
+      preheader: o.headline,
+      reason:
+        'You are receiving this because you are a Veriqa platform admin. Turn the digest off in the admin site → Alerts & digest.',
+      body:
+        h1('Your day on Veriqa') +
+        p(esc(o.headline)) +
+        o.sections
+          .map(
+            (s) =>
+              `<div class="vq-ink" style="margin:18px 0 8px 0;font:600 13px/18px ${FONT};color:${INK};text-transform:uppercase;letter-spacing:0.6px;">${esc(s.title)}</div>` +
+              stats(s.items),
+          )
+          .join('') +
+        (o.notes.length
+          ? `<div class="vq-ink" style="margin:18px 0 8px 0;font:600 13px/18px ${FONT};color:${INK};text-transform:uppercase;letter-spacing:0.6px;">To look at</div>` +
+            `<ul style="margin:0 0 18px 0;padding-left:20px;">${o.notes.map((n) => `<li class="vq-muted" style="margin:0 0 6px 0;">${esc(n)}</li>`).join('')}</ul>`
+          : '') +
+        button(o.url, 'Open the admin site'),
+    }),
+  }),
+
   /** To every platform admin: a customer needs a person in the assistant chat. */
   supportRequest: (o: {
     to: string;

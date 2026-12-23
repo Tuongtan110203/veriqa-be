@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ActivityRetentionService } from '../../activity/services/activity-retention.service';
 import { HealthService } from '../../health/services/health.service';
+import { WORKSPACE_PLANS, type WorkspacePlanId } from '../../workspaces/plans';
 import { AdminRepository, type Page } from '../repositories/admin.repository';
 
 /** What happens on the platform: numbers, AI, payments, the activity log and the system's health. */
@@ -13,12 +14,28 @@ export class AdminInsightsService {
   ) {}
 
   async overview(days: number) {
-    const [totals, daily, breakdowns] = await Promise.all([
+    const [totals, daily, breakdowns, paying, attention] = await Promise.all([
       this.repo.totals(),
       this.repo.daily(days),
       this.repo.breakdowns(days),
+      this.repo.paying(),
+      this.repo.attention(),
     ]);
-    return { totals, daily, breakdowns };
+    // monthly recurring revenue: what the paying workspaces bring in a month (a year = 10 months' price over 12)
+    let mrrVnd = 0;
+    let workspacesPaying = 0;
+    for (const p of paying) {
+      const price =
+        WORKSPACE_PLANS[p.plan as WorkspacePlanId]?.monthlyPriceVnd ?? 0;
+      mrrVnd += (p.cycle === 'annual' ? (price * 10) / 12 : price) * p.n;
+      workspacesPaying += p.n;
+    }
+    return {
+      totals: { ...totals, mrrVnd: Math.round(mrrVnd), workspacesPaying },
+      attention,
+      daily,
+      breakdowns,
+    };
   }
 
   aiJobs(

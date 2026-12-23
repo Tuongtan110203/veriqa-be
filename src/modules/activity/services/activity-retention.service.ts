@@ -6,6 +6,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
+import { SystemEventsService } from '../../ops/services/system-events.service';
 import { ActivityRepository } from '../repositories/activity.repository';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -32,6 +33,7 @@ export class ActivityRetentionService
 
   constructor(
     private readonly repo: ActivityRepository,
+    private readonly events: SystemEventsService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {
     this.last = {
@@ -63,6 +65,8 @@ export class ActivityRetentionService
       const days = this.cfg.activityRetentionDays;
       const deletedLines = days > 0 ? await this.repo.pruneLines(days) : 0;
       const deletedSessions = await this.repo.pruneSessions();
+      // server errors and failed mails are kept 30 days
+      await this.events.prune().catch(() => 0);
       this.last = {
         days,
         lastRunAt: new Date().toISOString(),

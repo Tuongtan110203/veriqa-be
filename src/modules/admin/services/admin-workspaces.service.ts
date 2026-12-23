@@ -4,6 +4,13 @@ import { ProjectsService } from '../../projects/services/projects.service';
 import { BillingService } from '../../workspaces/services/billing.service';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import { AdminErrors } from '../admin.errors';
+import {
+  type LimitOverrides,
+  OVERRIDABLE_LIMITS,
+  WORKSPACE_PLANS,
+  type WorkspacePlanId,
+  withOverrides,
+} from '../../workspaces/plans';
 import { AdminRepository, type Page } from '../repositories/admin.repository';
 
 /** Workspaces and projects of every customer, as an admin of the platform changes them. */
@@ -23,7 +30,30 @@ export class AdminWorkspacesService {
   async get(id: string) {
     const ws = await this.repo.workspace(id);
     if (!ws) throw AdminErrors.notFound('Workspace');
-    return ws;
+    const row = ws as typeof ws & { plan: string; limitOverrides: unknown };
+    const plan =
+      WORKSPACE_PLANS[row.plan as WorkspacePlanId] ?? WORKSPACE_PLANS.free;
+    return {
+      ...ws,
+      /** The plan's limits, and what this workspace really has (an admin's own limits over them). */
+      planLimits: plan.limits,
+      limits: withOverrides(plan, row.limitOverrides as LimitOverrides).limits,
+    };
+  }
+
+  /** Gives a workspace its own limits; a key left out goes back to the plan's, null = unlimited. */
+  async setLimits(
+    admin: AuthUser,
+    id: string,
+    overrides: Record<string, number | null | undefined>,
+  ) {
+    const ws = await this.target(id);
+    const clean: Record<string, number | null> = {};
+    for (const key of OVERRIDABLE_LIMITS)
+      if (overrides[key] !== undefined) clean[key] = overrides[key];
+    await this.repo.setLimitOverrides(id, clean);
+    await this.log(admin, 'workspace.set_limits', ws, clean);
+    return this.get(id);
   }
 
   private async target(id: string) {

@@ -19,6 +19,7 @@ import {
   AiJobsRepository,
 } from '../repositories/ai-jobs.repository';
 import { type AiTarget, AiSettingsService } from './ai-settings.service';
+import { reportSystemEvent } from '../../../common/system-events';
 
 export type JobRequest = Omit<LlmRequest, 'provider' | 'apiKey' | 'model'>;
 /** One model call inside a job: validated reply, usage added to the job. */
@@ -165,6 +166,11 @@ export class AiJobsService implements OnApplicationBootstrap {
           e instanceof Error ? e.stack : e,
         );
       await this.jobs.fail(jobId, message, usage);
+      reportSystemEvent({
+        kind: 'job',
+        message,
+        details: { jobId, model: usage.model },
+      });
       await this.announce(jobId, message);
       throw new LlmError(message);
     }

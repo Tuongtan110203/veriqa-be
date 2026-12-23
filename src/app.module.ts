@@ -10,6 +10,7 @@ import { sepayConfig } from './config/sepay.config';
 import { storageConfig } from './config/storage.config';
 import { visualConfig } from './config/visual.config';
 import { prImpactConfig } from './config/pr-impact.config';
+import { opsConfig } from './config/ops.config';
 import { DatabaseModule } from './db/database.module';
 import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -29,6 +30,8 @@ import { FailureAnalysisModule } from './modules/failure-analysis/failure-analys
 import { HealthModule } from './modules/health/health.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ActivityModule } from './modules/activity/activity.module';
+import { OpsModule } from './modules/ops/ops.module';
+import { AnnouncementsModule } from './modules/announcements/announcements.module';
 import { McpModule } from './modules/mcp/mcp.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProfileModule } from './modules/profile/profile.module';
@@ -51,6 +54,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
         sepayConfig,
         visualConfig,
         prImpactConfig,
+        opsConfig,
       ],
     }),
     // Default 300 req/min/IP (an SPA screen like Test Cases issues ~5–8 calls per edit); auth routes
@@ -85,6 +89,8 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     HealthModule,
     AdminModule,
     ActivityModule,
+    OpsModule,
+    AnnouncementsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

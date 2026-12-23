@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ActivityModule } from '../activity/activity.module';
+import { AnnouncementsModule } from '../announcements/announcements.module';
 import { AuthModule } from '../auth/auth.module';
 import { FailureAnalysisModule } from '../failure-analysis/failure-analysis.module';
 import { HealthModule } from '../health/health.module';
@@ -12,11 +13,13 @@ import {
   AdminAuthController,
   ImpersonationController,
 } from './controllers/admin-auth.controller';
+import { AdminOpsController } from './controllers/admin-ops.controller';
 import { AdminController } from './controllers/admin.controller';
 import { PlatformAdminGuard } from './guards/platform-admin.guard';
 import { AdminRepository } from './repositories/admin.repository';
 import { AdminAuthService } from './services/admin-auth.service';
 import { AdminInsightsService } from './services/admin-insights.service';
+import { AdminOpsService } from './services/admin-ops.service';
 import { AdminUsersService } from './services/admin-users.service';
 import { AdminWorkspacesService } from './services/admin-workspaces.service';
 
@@ -24,6 +27,7 @@ import { AdminWorkspacesService } from './services/admin-workspaces.service';
 @Module({
   imports: [
     ActivityModule,
+    AnnouncementsModule,
     AuthModule,
     FailureAnalysisModule,
     HealthModule,
@@ -33,7 +37,12 @@ import { AdminWorkspacesService } from './services/admin-workspaces.service';
     UsersModule,
     WorkspacesModule,
   ],
-  controllers: [AdminAuthController, ImpersonationController, AdminController],
+  controllers: [
+    AdminAuthController,
+    ImpersonationController,
+    AdminController,
+    AdminOpsController,
+  ],
   providers: [
     AdminRepository,
     PlatformAdminGuard,
@@ -41,6 +50,7 @@ import { AdminWorkspacesService } from './services/admin-workspaces.service';
     AdminUsersService,
     AdminWorkspacesService,
     AdminInsightsService,
+    AdminOpsService,
   ],
 })
 export class AdminModule {}

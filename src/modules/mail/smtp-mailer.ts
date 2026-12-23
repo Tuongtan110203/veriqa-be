@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import nodemailer, { type Transporter } from 'nodemailer';
+import { reportSystemEvent } from '../../common/system-events';
 import { Mailer, type MailMessage } from './mailer';
 
 export type SmtpConfig = {
@@ -82,15 +83,24 @@ export class SmtpMailer extends Mailer {
   }
 
   async send(message: MailMessage): Promise<void> {
-    await (
-      await this.transport()
-    ).sendMail({
-      from: this.cfg.from,
-      to: message.to,
-      subject: message.subject,
-      text: message.text,
-      html: message.html,
-    });
+    try {
+      await (
+        await this.transport()
+      ).sendMail({
+        from: this.cfg.from,
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
+      });
+    } catch (e) {
+      reportSystemEvent({
+        kind: 'mail',
+        message: `Email to ${message.to} not sent: ${(e as Error).message}`,
+        details: { to: message.to, subject: message.subject },
+      });
+      throw e;
+    }
     this.logger.log(`sent → ${message.to} | ${message.subject}`);
   }
 }

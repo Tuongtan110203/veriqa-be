@@ -1,4 +1,4 @@
-import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, unique, boolean, bigint, integer, smallint, uniqueIndex, numeric, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, unique, boolean, bigint, integer, smallint, uniqueIndex, numeric, date, bigserial, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
 import { citext } from "./types"
 import { sql } from "drizzle-orm"
 
@@ -1461,8 +1461,15 @@ export const billingOrders = pgTable("billing_orders", {
 	paidAt: timestamp("paid_at", { withTimezone: true, mode: 'string' }),
 	rawWebhook: jsonb("raw_webhook"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	couponId: uuid("coupon_id"),
+	discountVnd: integer("discount_vnd").default(0).notNull(),
 }, (table) => [
 	index("billing_orders_ws_idx").using("btree", table.workspaceId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.couponId],
+			foreignColumns: [coupons.id],
+			name: "billing_orders_coupon_id_fkey"
+		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.createdBy],
 			foreignColumns: [users.id],
@@ -2192,6 +2199,7 @@ export const workspaces = pgTable("workspaces", {
 	aiModel: text("ai_model"),
 	suspendedAt: timestamp("suspended_at", { withTimezone: true, mode: 'string' }),
 	suspendedReason: text("suspended_reason"),
+	limitOverrides: jsonb("limit_overrides").default({}).notNull(),
 }, (table) => [
 	foreignKey({
 			columns: [table.createdBy],
@@ -2576,3 +2584,97 @@ export const projectStats = pgView("project_stats", {	projectId: uuid("project_i
 	lastRunAt: timestamp("last_run_at", { withTimezone: true, mode: 'string' }),
 	passRate: numeric("pass_rate"),
 }).as(sql`SELECT p.id AS project_id, count(tc.id) FILTER (WHERE tc.deleted_at IS NULL) AS test_cases, count(tc.id) FILTER (WHERE tc.deleted_at IS NULL AND tc.automated) AS automated, lr.id AS last_run_id, lr.status AS last_run_status, lr.created_at AS last_run_at, CASE WHEN lr.total > 0 THEN round(100.0 * lr.passed::numeric / lr.total::numeric, 1) ELSE NULL::numeric END AS pass_rate FROM projects p LEFT JOIN test_cases tc ON tc.project_id = p.id LEFT JOIN LATERAL ( SELECT r.id, r.status, r.created_at, r.total, r.passed FROM test_runs r WHERE r.project_id = p.id AND (r.status = ANY (ARRAY['passed'::run_status, 'failed'::run_status])) ORDER BY r.created_at DESC LIMIT 1) lr ON true GROUP BY p.id, lr.id, lr.status, lr.created_at, lr.total, lr.passed`);
+
+export const coupons = pgTable("coupons", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	code: text().notNull(),
+	percentOff: integer("percent_off"),
+	amountOffVnd: integer("amount_off_vnd"),
+	plans: text().array(),
+	cycles: text().array(),
+	maxRedemptions: integer("max_redemptions"),
+	redemptions: integer().default(0).notNull(),
+	expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }),
+	active: boolean().default(true).notNull(),
+	note: text().default('').notNull(),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "coupons_created_by_fkey"
+		}).onDelete("set null"),
+	unique("coupons_code_key").on(table.code),
+	check("coupons_amount_off_vnd_check", sql`amount_off_vnd > 0`),
+	check("coupons_check", sql`(percent_off IS NULL) <> (amount_off_vnd IS NULL)`),
+	check("coupons_code_check", sql`(code = upper(code)) AND (code ~ '^[A-Z0-9_-]{3,32}$'::text)`),
+	check("coupons_max_redemptions_check", sql`max_redemptions > 0`),
+	check("coupons_percent_off_check", sql`(percent_off >= 1) AND (percent_off <= 100)`),
+]);
+
+export const announcements = pgTable("announcements", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	title: text().notNull(),
+	body: text().default('').notNull(),
+	tone: text().default('info').notNull(),
+	linkUrl: text("link_url"),
+	linkLabel: text("link_label"),
+	workspaceId: uuid("workspace_id"),
+	startsAt: timestamp("starts_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	endsAt: timestamp("ends_at", { withTimezone: true, mode: 'string' }),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("announcements_time_idx").using("btree", table.startsAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "announcements_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "announcements_workspace_id_fkey"
+		}).onDelete("cascade"),
+	check("announcements_tone_check", sql`tone = ANY (ARRAY['info'::text, 'warning'::text, 'success'::text])`),
+]);
+
+export const systemEvents = pgTable("system_events", {
+	id: bigserial({ mode: "bigint" }).primaryKey().notNull(),
+	kind: text().notNull(),
+	message: text().notNull(),
+	details: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("system_events_kind_time_idx").using("btree", table.kind.asc().nullsLast().op("text_ops"), table.createdAt.desc().nullsFirst().op("text_ops")),
+	index("system_events_time_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	check("system_events_kind_check", sql`kind = ANY (ARRAY['http'::text, 'mail'::text, 'webhook'::text, 'job'::text])`),
+]);
+
+export const platformSettings = pgTable("platform_settings", {
+	key: text().primaryKey().notNull(),
+	value: jsonb().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedBy: uuid("updated_by"),
+}, (table) => [
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "platform_settings_updated_by_fkey"
+		}).onDelete("set null"),
+]);
+
+export const adminAlerts = pgTable("admin_alerts", {
+	id: bigserial({ mode: "bigint" }).primaryKey().notNull(),
+	kind: text().notNull(),
+	key: text().default('').notNull(),
+	title: text().notNull(),
+	body: text().default('').notNull(),
+	details: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("admin_alerts_kind_key_idx").using("btree", table.kind.asc().nullsLast().op("text_ops"), table.key.asc().nullsLast().op("text_ops"), table.createdAt.desc().nullsFirst().op("text_ops")),
+	index("admin_alerts_time_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+]);
+
