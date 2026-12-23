@@ -1,3 +1,5 @@
+import { AssistantSupportService } from './assistant-support.service';
+import { AppException } from '../../../common/app.exception';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { WithMeta } from '../../../common/http/api-response';
@@ -37,6 +39,8 @@ const AgentStepSchema = z.object({
   args: z.record(z.string(), z.unknown()).optional(),
   answer: z.string().optional(),
   followUps: z.array(z.string().min(1)).max(4).optional(),
+  /** the facts needed are not available: a Veriqa admin is asked to answer */
+  unanswered: z.boolean().optional(),
 });
 
 const AGENT_STEP_JSON_SCHEMA = {
@@ -49,12 +53,15 @@ const AGENT_STEP_JSON_SCHEMA = {
     args: { type: 'object' },
     answer: { type: 'string' },
     followUps: { type: 'array', items: { type: 'string' } },
+    unanswered: { type: 'boolean' },
   },
 };
 
 const AssistantReplySchema = z.object({
   answer: z.string().min(1),
   followUps: z.array(z.string().min(1)).max(4).optional(),
+  /** the facts needed are not available: a Veriqa admin is asked to answer */
+  unanswered: z.boolean().optional(),
 });
 
 const ASSISTANT_JSON_SCHEMA = {
@@ -64,8 +71,22 @@ const ASSISTANT_JSON_SCHEMA = {
   properties: {
     answer: { type: 'string' },
     followUps: { type: 'array', items: { type: 'string' } },
+    unanswered: { type: 'boolean' },
   },
 };
+
+/**
+ * The AI could not answer, but the question was kept and a Veriqa admin asked: the error carries the
+ * conversation, so the chat stays on it and shows the admin's answer when it comes.
+ */
+function withConversation(e: unknown, conversationId: string): unknown {
+  if (!(e instanceof AppException)) return e;
+  const body = e.getResponse() as { code: string; message: string };
+  return new AppException(e.getStatus(), body.code, body.message, {
+    conversationId,
+    support: 'waiting',
+  });
+}
 
 @Injectable()
 export class AssistantService {
@@ -73,6 +94,7 @@ export class AssistantService {
     private readonly assistant: AssistantRepository,
     private readonly tools: AssistantToolsService,
     private readonly actions: AssistantActionsService,
+    private readonly support: AssistantSupportService,
     private readonly rag: AssistantRagService,
     private readonly aiJobs: AiJobsService,
   ) {}
@@ -108,6 +130,27 @@ export class AssistantService {
       this.actions.listByConversation(m.workspaceId, m.userId, conv.id),
     ]);
     return { conversation: conv, messages, actions };
+  }
+
+  /** The person asks for a Veriqa admin in this conversation (the latest question is what they will see). */
+  async askHuman(m: Membership, conversationId: string) {
+    const conv = await this.assistant.findConversation(
+      m.workspaceId,
+      m.userId,
+      conversationId,
+    );
+    if (!conv) throw FailureAnalysisErrors.conversationNotFound();
+    const messages = await this.assistant.listMessages(conv.id);
+    const question =
+      [...messages].reverse().find((x) => x.role === 'user')?.content ??
+      conv.title ??
+      '';
+    await this.support.escalate(
+      { id: conv.id, workspaceId: conv.workspaceId, userId: conv.userId },
+      'asked_for_human',
+      question,
+    );
+    return this.getConversation(m, conversationId);
   }
 
   /** The caller deletes one of their own conversations; a conversation of someone else is "not found". */
@@ -189,11 +232,34 @@ export class AssistantService {
       conversationId = created.id;
     }
 
+    const conv = {
+      id: conversationId,
+      workspaceId: m.workspaceId,
+      userId: m.userId,
+    };
     const userMsg = await this.assistant.addMessage(
       conversationId,
       'user',
       dto.message,
     );
+
+    // a Veriqa admin is in this conversation: they answer, the AI stays quiet
+    const current = await this.assistant.findConversation(
+      m.workspaceId,
+      m.userId,
+      conversationId,
+    );
+    if (current?.supportStatus === 'active') {
+      await this.support.heard(conversationId);
+      return {
+        conversationId,
+        userMessage: userMsg,
+        assistantMessage: null,
+        proposedActions: [],
+        followUps: [],
+        support: { status: 'active' as const },
+      };
+    }
 
     const [history, ctx, relevantDocs] = await Promise.all([
       this.assistant.listMessages(conversationId),
@@ -204,14 +270,22 @@ export class AssistantService {
       this.rag.search(dto.message, 4),
     ]);
 
-    const { job, target } = await this.aiJobs.begin({
-      workspaceId: m.workspaceId,
-      projectId: null,
-      userId: m.userId,
-      kind: 'assistant',
-      tier: 'default',
-      input: { conversationId, pathname: dto.pathname ?? null },
-    });
+    // no AI (not set up, or the month's budget is used): a Veriqa admin answers instead
+    const { job, target } = await this.aiJobs
+      .begin({
+        workspaceId: m.workspaceId,
+        projectId: null,
+        userId: m.userId,
+        kind: 'assistant',
+        tier: 'default',
+        input: { conversationId, pathname: dto.pathname ?? null },
+      })
+      .catch(async (e: unknown) => {
+        await this.support
+          .escalate(conv, 'ai_failed', dto.message)
+          .catch(() => undefined);
+        throw withConversation(e, conversationId);
+      });
 
     const system = [
       'You are Veriqa Assistant, an AI QA copilot embedded in the Veriqa platform with read-only database tools, semantic docs search, and confirmation-gated action tools.',
@@ -227,6 +301,7 @@ export class AssistantService {
       'Answer concisely in the SAME language as the user question (Vietnamese or English).',
       'Use ONLY facts from `workspaceData`, `toolResults`, `relevantDocs`, `plans`, `rolesSummary`, and `productSummary`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
       'Format `answer` with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
+      'If answering needs facts you do not have in any of those sources (a company policy, a refund or contract question, an unreleased feature, the cause of a problem only the Veriqa team can see), do NOT guess: say in one or two sentences that you have asked the Veriqa team and someone will reply in this chat, and set `"unanswered": true`. Greetings, how-to questions and anything you can answer from the sources are never unanswered.',
     ].join(' ');
 
     const basePayload = {
@@ -331,6 +406,7 @@ export class AssistantService {
             return {
               answer: step.answer.trim(),
               followUps: step.followUps,
+              unanswered: step.unanswered,
             };
           }
           break;
@@ -348,11 +424,24 @@ export class AssistantService {
           AssistantReplySchema,
         );
       })
-      .catch((e: unknown) => {
-        throw e instanceof LlmError
-          ? FailureAnalysisErrors.assistantFailed(e.message)
-          : e;
+      .catch(async (e: unknown) => {
+        // the person still gets an answer: from a Veriqa admin
+        await this.support
+          .escalate(conv, 'ai_failed', dto.message)
+          .catch(() => undefined);
+        throw withConversation(
+          e instanceof LlmError
+            ? FailureAnalysisErrors.assistantFailed(e.message)
+            : e,
+          conversationId,
+        );
       });
+
+    const escalated = reply.unanswered
+      ? await this.support
+          .escalate(conv, 'ai_unanswered', dto.message)
+          .then(() => true)
+      : false;
 
     const assistantMsg = await this.assistant.addMessage(
       conversationId,
@@ -375,6 +464,7 @@ export class AssistantService {
       assistantMessage: assistantMsg,
       proposedActions,
       followUps: reply.followUps ?? [],
+      support: escalated ? { status: 'waiting' as const } : null,
     };
   }
 }

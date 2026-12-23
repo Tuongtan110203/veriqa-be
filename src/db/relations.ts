@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, sharedSteps, testSteps, auditLog, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, sessions, adminActions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
+import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, sharedSteps, testSteps, auditLog, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantMessages, assistantConversations, healingPolicies, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, adminActions, assistantLearnedAnswers, sessions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
 
 export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
 	testCase: one(testCases, {
@@ -98,7 +98,7 @@ export const usersRelations = relations(users, ({many}) => ({
 	bugs_reporterId: many(bugs, {
 		relationName: "bugs_reporterId_users_id"
 	}),
-	assistantConversations: many(assistantConversations),
+	assistantMessages: many(assistantMessages),
 	healingPolicies: many(healingPolicies),
 	scripts_approvedBy: many(scripts, {
 		relationName: "scripts_approvedBy_users_id"
@@ -138,13 +138,20 @@ export const usersRelations = relations(users, ({many}) => ({
 	assistantActions: many(assistantActions),
 	prImpactSettings: many(prImpactSettings),
 	workspaces: many(workspaces),
+	adminActions: many(adminActions),
+	assistantConversations_supportAdminId: many(assistantConversations, {
+		relationName: "assistantConversations_supportAdminId_users_id"
+	}),
+	assistantConversations_userId: many(assistantConversations, {
+		relationName: "assistantConversations_userId_users_id"
+	}),
+	assistantLearnedAnswers: many(assistantLearnedAnswers),
 	sessions_impersonatedBy: many(sessions, {
 		relationName: "sessions_impersonatedBy_users_id"
 	}),
 	sessions_userId: many(sessions, {
 		relationName: "sessions_userId_users_id"
 	}),
-	adminActions: many(adminActions),
 	projectStars: many(projectStars),
 	workspaceMembers: many(workspaceMembers),
 	notificationPreferences: many(notificationPreferences),
@@ -242,7 +249,6 @@ export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	workspaceGithubConnections: many(workspaceGithubConnections),
 	auditLogs: many(auditLog),
 	workspaceNotionConnections: many(workspaceNotionConnections),
-	assistantConversations: many(assistantConversations),
 	billingOrders: many(billingOrders),
 	oauthCodes: many(oauthCodes),
 	assistantActions: many(assistantActions),
@@ -250,6 +256,7 @@ export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 		fields: [workspaces.createdBy],
 		references: [users.id]
 	}),
+	assistantConversations: many(assistantConversations),
 	workspaceMembers: many(workspaceMembers),
 	notificationPreferences: many(notificationPreferences),
 }));
@@ -755,17 +762,40 @@ export const failureClustersRelations = relations(failureClusters, ({one, many})
 	failureOccurrences: many(failureOccurrences),
 }));
 
-export const assistantConversationsRelations = relations(assistantConversations, ({one, many}) => ({
+export const assistantMessagesRelations = relations(assistantMessages, ({one, many}) => ({
+	aiJob: one(aiJobs, {
+		fields: [assistantMessages.aiJobId],
+		references: [aiJobs.id]
+	}),
 	user: one(users, {
-		fields: [assistantConversations.userId],
+		fields: [assistantMessages.authorId],
 		references: [users.id]
+	}),
+	assistantConversation: one(assistantConversations, {
+		fields: [assistantMessages.conversationId],
+		references: [assistantConversations.id]
+	}),
+	assistantActions: many(assistantActions),
+}));
+
+export const assistantConversationsRelations = relations(assistantConversations, ({one, many}) => ({
+	assistantMessages: many(assistantMessages),
+	assistantActions: many(assistantActions),
+	user_supportAdminId: one(users, {
+		fields: [assistantConversations.supportAdminId],
+		references: [users.id],
+		relationName: "assistantConversations_supportAdminId_users_id"
+	}),
+	user_userId: one(users, {
+		fields: [assistantConversations.userId],
+		references: [users.id],
+		relationName: "assistantConversations_userId_users_id"
 	}),
 	workspace: one(workspaces, {
 		fields: [assistantConversations.workspaceId],
 		references: [workspaces.id]
 	}),
-	assistantMessages: many(assistantMessages),
-	assistantActions: many(assistantActions),
+	assistantLearnedAnswers: many(assistantLearnedAnswers),
 }));
 
 export const healingPoliciesRelations = relations(healingPolicies, ({one}) => ({
@@ -777,18 +807,6 @@ export const healingPoliciesRelations = relations(healingPolicies, ({one}) => ({
 		fields: [healingPolicies.updatedBy],
 		references: [users.id]
 	}),
-}));
-
-export const assistantMessagesRelations = relations(assistantMessages, ({one, many}) => ({
-	aiJob: one(aiJobs, {
-		fields: [assistantMessages.aiJobId],
-		references: [aiJobs.id]
-	}),
-	assistantConversation: one(assistantConversations, {
-		fields: [assistantMessages.conversationId],
-		references: [assistantConversations.id]
-	}),
-	assistantActions: many(assistantActions),
 }));
 
 export const scriptsRelations = relations(scripts, ({one, many}) => ({
@@ -1174,6 +1192,24 @@ export const prImpactSettingsRelations = relations(prImpactSettings, ({one}) => 
 	}),
 }));
 
+export const adminActionsRelations = relations(adminActions, ({one}) => ({
+	user: one(users, {
+		fields: [adminActions.adminId],
+		references: [users.id]
+	}),
+}));
+
+export const assistantLearnedAnswersRelations = relations(assistantLearnedAnswers, ({one}) => ({
+	assistantConversation: one(assistantConversations, {
+		fields: [assistantLearnedAnswers.conversationId],
+		references: [assistantConversations.id]
+	}),
+	user: one(users, {
+		fields: [assistantLearnedAnswers.createdBy],
+		references: [users.id]
+	}),
+}));
+
 export const sessionsRelations = relations(sessions, ({one}) => ({
 	user_impersonatedBy: one(users, {
 		fields: [sessions.impersonatedBy],
@@ -1184,13 +1220,6 @@ export const sessionsRelations = relations(sessions, ({one}) => ({
 		fields: [sessions.userId],
 		references: [users.id],
 		relationName: "sessions_userId_users_id"
-	}),
-}));
-
-export const adminActionsRelations = relations(adminActions, ({one}) => ({
-	user: one(users, {
-		fields: [adminActions.adminId],
-		references: [users.id]
 	}),
 }));
 

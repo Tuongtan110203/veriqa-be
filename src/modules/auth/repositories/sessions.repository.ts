@@ -40,7 +40,11 @@ export class SessionsRepository {
     kinds: SessionKind[] = ['app', 'impersonation'],
     db: Executor = this.db,
   ): Promise<
-    | (UserIdentity & { kind: SessionKind; impersonatedBy: string | null })
+    | (UserIdentity & {
+        kind: SessionKind;
+        impersonatedBy: string | null;
+        lastUsedAt: string | null;
+      })
     | undefined
   > {
     const [row] = await db
@@ -50,6 +54,7 @@ export class SessionsRepository {
         name: users.name,
         kind: sessions.kind,
         impersonatedBy: sessions.impersonatedBy,
+        lastUsedAt: sessions.lastUsedAt,
       })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
@@ -63,6 +68,14 @@ export class SessionsRepository {
       )
       .limit(1);
     return row && { ...row, kind: row.kind as SessionKind };
+  }
+
+  /** An admin session was used just now (idle sign-out counts from here). */
+  async touchSession(tokenHash: string, db: Executor = this.db) {
+    await db
+      .update(sessions)
+      .set({ lastUsedAt: sql`now()` })
+      .where(eq(sessions.sessionToken, tokenHash));
   }
 
   /** The person used the product just now (the guard calls it at most once a minute per person). */

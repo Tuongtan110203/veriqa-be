@@ -88,6 +88,22 @@ export class AssistantController {
     return this.assistant.deleteConversation(m, conversationId);
   }
 
+  @Post('conversations/:conversationId/human')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'conversationId', format: 'uuid' })
+  @ApiOperation({
+    summary:
+      'Ask a Veriqa expert to answer in this conversation (member+); the platform admins are emailed',
+  })
+  @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
+  askHuman(
+    @CurrentMembership() m: Membership,
+    @Param('conversationId', conversationIdPipe) conversationId: string,
+  ) {
+    return this.assistant.askHuman(m, conversationId);
+  }
+
   @Get('feedback/summary')
   @RequireRole('admin')
   @ApiOperation({

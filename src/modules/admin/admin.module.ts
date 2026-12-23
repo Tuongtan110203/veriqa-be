@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ActivityModule } from '../activity/activity.module';
 import { AuthModule } from '../auth/auth.module';
+import { FailureAnalysisModule } from '../failure-analysis/failure-analysis.module';
 import { HealthModule } from '../health/health.module';
 import { ProfileModule } from '../profile/profile.module';
 import { ProjectsModule } from '../projects/projects.module';
@@ -21,7 +23,9 @@ import { AdminWorkspacesService } from './services/admin-workspaces.service';
 /** The admin site (admin-veriqa.xyz): people who run Veriqa manage every account and workspace. */
 @Module({
   imports: [
+    ActivityModule,
     AuthModule,
+    FailureAnalysisModule,
     HealthModule,
     ProfileModule,
     ProjectsModule,

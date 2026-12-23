@@ -20,7 +20,8 @@ export class PlatformAdminGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();
     const token = this.cookie.readAdmin(req);
-    const user = token ? await this.sessions.resolve(token, ['admin']) : null;
+    // ends after 30 minutes without use (and 8 hours at most)
+    const user = token ? await this.sessions.resolveAdmin(token) : null;
     if (!user) throw AdminErrors.unauthenticated();
     const brief = await this.admins.userBrief(user.id);
     if (!brief?.isAdmin) throw AdminErrors.unauthenticated();

@@ -199,6 +199,27 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Admin gaps closed** (user's call "làm hết mục 4"): admins change a member's role / remove a member
+  (PATCH|DELETE /admin/workspaces/:id/members/:userId; never the last owner → 409 LAST_OWNER; removal also clears
+  project_members); orders: mark paid (BillingService.markPaidByAdmin → same activation as SePay), cancel (pending), refund
+  (paid → refunded, optional back to Free) → 409 ORDER_STATE otherwise. Admin sessions: 8 h max, 30 min idle
+  (`0040` sessions.last_used_at, SessionService.resolveAdmin). Activity retention: ActivityRetentionService deletes audit_log
+  older than ACTIVITY_RETENTION_DAYS (default 365, 0 = keep) + expired sessions, daily (first run 1 min after boot);
+  /admin/health returns `retention`, POST /admin/health/prune runs it. /me workspaces carry suspendedAt/suspendedReason;
+  the product shows SuspendedWorkspace instead of the page (a 423 refreshes /me).
+
+- 2026-12-23 — **Assistant hands over to Veriqa admins** (`0039_assistant_support.sql`, dev + test): the reply schema has
+  `unanswered` (prompt: never guess; say the team was asked). Escalates on unanswered, on "Ask a Veriqa expert"
+  (`POST …/assistant/conversations/:id/human`), and on AI failure (also when AI is not set up / over budget; the error then
+  carries `details.conversationId` + `support: waiting` so the chat keeps the conversation). Conversation `support_status`
+  waiting → active (an admin replied: the AI stays quiet, messages role `agent` with author_id) → resolved (handed back).
+  Admins are emailed once per escalation (`MailTemplates.supportRequest`, link `ADMIN_URL`/admin/support/:id — set
+  ADMIN_URL=https://admin.veriqa.xyz on the VPS); the customer gets an inbox notification (href /dashboard?assistant=id).
+  Admin: `/admin/support` (+counts, detail, reply {teach}, resolve), `/admin/knowledge` (list/add/delete). Taught answers live in
+  `assistant_learned_answers` (NOT assistant_doc_chunks: the deploy reindex prunes it) and AssistantRagService.search merges
+  them (×1.15) with the docs, by embedding or by words. FE: chat shows expert bubbles, waiting/active banners, polls 8 s;
+  admin Support inbox, conversation page, Knowledge base, sidebar badge + top-bar bell + Ctrl K quick find.
+
 - 2026-12-23 — **Online = seen in the last 5 minutes** (`0038`, users.last_seen_at): SessionGuard calls
   SessionService.markSeen on every signed-in product request (app sessions only, at most one write a minute per person,
   in-memory throttle, fire-and-forget). Admin users list shows ● Online or "Active … ago" + "Signed in … ago"; overview
@@ -499,7 +520,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0038 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0040 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

@@ -291,6 +291,11 @@ export class BillingService {
     return { success: true, activated: true };
   }
 
+  /** An order paid outside SePay (bank transfer, cash): an admin of the platform marks it, the plan starts. */
+  markPaidByAdmin(orderCode: number, adminId: string) {
+    return this.activatePaidOrder(orderCode, { manual: true, by: adminId });
+  }
+
   private async activatePaidOrder(orderCode: number, rawWebhook: unknown) {
     const existing = await this.billing.findOrderByCode(orderCode);
     if (!existing) {

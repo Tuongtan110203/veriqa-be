@@ -385,6 +385,62 @@ export class AdminRepository {
     );
   }
 
+  // ── members of a workspace ──
+
+  async member(workspaceId: string, userId: string) {
+    const [row] = await this.rows<{ role: string; email: string }>(sql`
+      select m.role::text as role, u.email from workspace_members m join users u on u.id = m.user_id
+      where m.workspace_id = ${workspaceId} and m.user_id = ${userId}`);
+    return row;
+  }
+
+  async owners(workspaceId: string) {
+    const [row] = await this.rows<{ n: number }>(sql`
+      select count(*)::int as n from workspace_members where workspace_id = ${workspaceId} and role = 'owner'`);
+    return row?.n ?? 0;
+  }
+
+  async setMemberRole(workspaceId: string, userId: string, role: string) {
+    await this.db.execute(sql`
+      update workspace_members set role = ${role}::member_role
+      where workspace_id = ${workspaceId} and user_id = ${userId}`);
+  }
+
+  /** Out of the workspace and of its projects. */
+  async removeMember(workspaceId: string, userId: string) {
+    await this.db.execute(sql`
+      delete from project_members where user_id = ${userId}
+        and project_id in (select id from projects where workspace_id = ${workspaceId})`);
+    await this.db.execute(sql`
+      delete from workspace_members where workspace_id = ${workspaceId} and user_id = ${userId}`);
+  }
+
+  // ── payment orders ──
+
+  async order(id: string) {
+    const [row] = await this.rows<{
+      id: string;
+      orderCode: number;
+      status: string;
+      plan: string;
+      workspaceId: string;
+      workspaceName: string | null;
+    }>(sql`
+      select o.id, o.order_code::int as "orderCode", o.status, o.plan, o.workspace_id as "workspaceId", w.name as "workspaceName"
+      from billing_orders o left join workspaces w on w.id = o.workspace_id where o.id = ${id}`);
+    return row;
+  }
+
+  async setOrderStatus(id: string, status: string, from: string[]) {
+    const res = await this.db.execute(sql`
+      update billing_orders set status = ${status}
+      where id = ${id} and status = any(array[${sql.join(
+        from.map((s) => sql`${s}`),
+        sql`, `,
+      )}]::text[])`);
+    return (res.rowCount ?? 0) > 0;
+  }
+
   // ── projects ──
 
   private projectRows(where: SQL, limit: number, skip: number) {

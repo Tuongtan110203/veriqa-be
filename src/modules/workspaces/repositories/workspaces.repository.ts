@@ -105,6 +105,9 @@ export class WorkspacesRepository {
         color: workspaces.color,
         logoKey: workspaces.logoKey,
         role: workspaceMembers.role,
+        /** suspended by a Veriqa admin: the app shows why instead of the workspace */
+        suspendedAt: workspaces.suspendedAt,
+        suspendedReason: workspaces.suspendedReason,
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))

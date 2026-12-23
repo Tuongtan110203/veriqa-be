@@ -43,6 +43,18 @@ export const AdminErrors = {
       'LAST_ADMIN',
       'Veriqa needs at least one admin who is not locked.',
     ),
+  lastOwner: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'LAST_OWNER',
+      'A workspace needs at least one owner. Make someone else owner first.',
+    ),
+  orderState: (status: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'ORDER_STATE',
+      `This order is ${status}; that cannot be done to it.`,
+    ),
   impersonationExpired: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

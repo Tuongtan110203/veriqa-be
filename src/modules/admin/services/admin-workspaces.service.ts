@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../../../common/auth.decorators';
 import { ProjectsService } from '../../projects/services/projects.service';
+import { BillingService } from '../../workspaces/services/billing.service';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import { AdminErrors } from '../admin.errors';
 import { AdminRepository, type Page } from '../repositories/admin.repository';
@@ -12,6 +13,7 @@ export class AdminWorkspacesService {
     private readonly repo: AdminRepository,
     private readonly workspaces: WorkspacesService,
     private readonly projects: ProjectsService,
+    private readonly billing: BillingService,
   ) {}
 
   list(q: string, plan: string, status: string, p: Page) {
@@ -86,6 +88,96 @@ export class AdminWorkspacesService {
       role: 'owner',
     });
     await this.log(admin, 'workspace.delete', ws);
+  }
+
+  /** An owner can only stop being one while another owner remains. */
+  async setMemberRole(
+    admin: AuthUser,
+    id: string,
+    userId: string,
+    role: string,
+  ) {
+    const ws = await this.target(id);
+    const m = await this.repo.member(id, userId);
+    if (!m) throw AdminErrors.notFound('Member');
+    if (
+      m.role === 'owner' &&
+      role !== 'owner' &&
+      (await this.repo.owners(id)) <= 1
+    )
+      throw AdminErrors.lastOwner();
+    await this.repo.setMemberRole(id, userId, role);
+    await this.log(admin, 'workspace.member_role', ws, {
+      member: m.email,
+      from: m.role,
+      to: role,
+    });
+    return this.get(id);
+  }
+
+  async removeMember(admin: AuthUser, id: string, userId: string) {
+    const ws = await this.target(id);
+    const m = await this.repo.member(id, userId);
+    if (!m) throw AdminErrors.notFound('Member');
+    if (m.role === 'owner' && (await this.repo.owners(id)) <= 1)
+      throw AdminErrors.lastOwner();
+    await this.repo.removeMember(id, userId);
+    await this.log(admin, 'workspace.member_remove', ws, {
+      member: m.email,
+      role: m.role,
+    });
+    return this.get(id);
+  }
+
+  /** Paid outside SePay: the plan starts as a SePay payment would start it. */
+  async markOrderPaid(admin: AuthUser, orderId: string) {
+    const o = await this.repo.order(orderId);
+    if (!o) throw AdminErrors.notFound('Order');
+    if (o.status !== 'pending') throw AdminErrors.orderState(o.status);
+    await this.billing.markPaidByAdmin(o.orderCode, admin.id);
+    await this.repo.logAction({
+      adminId: admin.id,
+      action: 'order.mark_paid',
+      targetType: 'workspace',
+      targetId: o.workspaceId,
+      targetLabel: o.workspaceName,
+      details: { order: o.orderCode, plan: o.plan },
+    });
+    return this.repo.order(orderId);
+  }
+
+  async cancelOrder(admin: AuthUser, orderId: string) {
+    const o = await this.repo.order(orderId);
+    if (!o) throw AdminErrors.notFound('Order');
+    if (!(await this.repo.setOrderStatus(orderId, 'cancelled', ['pending'])))
+      throw AdminErrors.orderState(o.status);
+    await this.repo.logAction({
+      adminId: admin.id,
+      action: 'order.cancel',
+      targetType: 'workspace',
+      targetId: o.workspaceId,
+      targetLabel: o.workspaceName,
+      details: { order: o.orderCode },
+    });
+    return this.repo.order(orderId);
+  }
+
+  /** Money returned: the order is marked refunded; with `downgrade` the workspace goes back to Free. */
+  async refundOrder(admin: AuthUser, orderId: string, downgrade: boolean) {
+    const o = await this.repo.order(orderId);
+    if (!o) throw AdminErrors.notFound('Order');
+    if (!(await this.repo.setOrderStatus(orderId, 'refunded', ['paid'])))
+      throw AdminErrors.orderState(o.status);
+    if (downgrade) await this.repo.setPlan(o.workspaceId, 'free', null, null);
+    await this.repo.logAction({
+      adminId: admin.id,
+      action: 'order.refund',
+      targetType: 'workspace',
+      targetId: o.workspaceId,
+      targetLabel: o.workspaceName,
+      details: { order: o.orderCode, downgrade },
+    });
+    return this.repo.order(orderId);
   }
 
   listProjects(q: string, p: Page) {

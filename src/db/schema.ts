@@ -11,7 +11,7 @@ export const bugResolution = pgEnum("bug_resolution", ['fixed', 'duplicate', 'ca
 export const bugStatus = pgEnum("bug_status", ['open', 'in_progress', 'resolved', 'closed', 'rejected'])
 export const caseFormat = pgEnum("case_format", ['steps', 'markdown', 'gherkin'])
 export const caseStatus = pgEnum("case_status", ['draft', 'in_review', 'active', 'deprecated'])
-export const chatRole = pgEnum("chat_role", ['user', 'assistant'])
+export const chatRole = pgEnum("chat_role", ['user', 'assistant', 'agent'])
 export const checkStatus = pgEnum("check_status", ['pending', 'running', 'passed', 'failed'])
 export const classifiedBy = pgEnum("classified_by", ['ai', 'user'])
 export const deviceKind = pgEnum("device_kind", ['desktop', 'mobile'])
@@ -1062,25 +1062,35 @@ export const bugs = pgTable("bugs", {
 	unique("bugs_project_id_number_key").on(table.number, table.projectId),
 ]);
 
-export const assistantConversations = pgTable("assistant_conversations", {
+export const assistantMessages = pgTable("assistant_messages", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	workspaceId: uuid("workspace_id").notNull(),
-	userId: uuid("user_id").notNull(),
-	title: text(),
+	conversationId: uuid("conversation_id").notNull(),
+	role: chatRole().notNull(),
+	content: text().notNull(),
+	aiJobId: uuid("ai_job_id"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	feedback: smallint(),
+	feedbackReason: text("feedback_reason"),
+	feedbackNote: text("feedback_note"),
+	authorId: uuid("author_id"),
 }, (table) => [
-	index("assistant_conversations_user_idx").using("btree", table.userId.asc().nullsLast().op("timestamptz_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")),
+	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
 	foreignKey({
-			columns: [table.userId],
+			columns: [table.aiJobId],
+			foreignColumns: [aiJobs.id],
+			name: "assistant_messages_ai_job_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.authorId],
 			foreignColumns: [users.id],
-			name: "assistant_conversations_user_id_fkey"
-		}).onDelete("cascade"),
+			name: "assistant_messages_author_id_fkey"
+		}).onDelete("set null"),
 	foreignKey({
-			columns: [table.workspaceId],
-			foreignColumns: [workspaces.id],
-			name: "assistant_conversations_workspace_id_fkey"
+			columns: [table.conversationId],
+			foreignColumns: [assistantConversations.id],
+			name: "assistant_messages_conversation_id_fkey"
 		}).onDelete("cascade"),
+	check("assistant_messages_feedback_check", sql`feedback = ANY (ARRAY['-1'::integer, 1])`),
 ]);
 
 export const healingPolicies = pgTable("healing_policies", {
@@ -1104,31 +1114,6 @@ export const healingPolicies = pgTable("healing_policies", {
 			name: "healing_policies_updated_by_fkey"
 		}).onDelete("set null"),
 	check("healing_policies_auto_apply_min_confidence_check", sql`(auto_apply_min_confidence >= (0)::double precision) AND (auto_apply_min_confidence <= (1)::double precision)`),
-]);
-
-export const assistantMessages = pgTable("assistant_messages", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	conversationId: uuid("conversation_id").notNull(),
-	role: chatRole().notNull(),
-	content: text().notNull(),
-	aiJobId: uuid("ai_job_id"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	feedback: smallint(),
-	feedbackReason: text("feedback_reason"),
-	feedbackNote: text("feedback_note"),
-}, (table) => [
-	index("assistant_messages_conv_idx").using("btree", table.conversationId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
-	foreignKey({
-			columns: [table.aiJobId],
-			foreignColumns: [aiJobs.id],
-			name: "assistant_messages_ai_job_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.conversationId],
-			foreignColumns: [assistantConversations.id],
-			name: "assistant_messages_conversation_id_fkey"
-		}).onDelete("cascade"),
-	check("assistant_messages_feedback_check", sql`feedback = ANY (ARRAY['-1'::integer, 1])`),
 ]);
 
 export const scripts = pgTable("scripts", {
@@ -2218,28 +2203,6 @@ export const workspaces = pgTable("workspaces", {
 	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
 ]);
 
-export const sessions = pgTable("sessions", {
-	sessionToken: text("session_token").primaryKey().notNull(),
-	userId: uuid("user_id").notNull(),
-	expires: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
-	kind: text().default('app').notNull(),
-	impersonatedBy: uuid("impersonated_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("sessions_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.impersonatedBy],
-			foreignColumns: [users.id],
-			name: "sessions_impersonated_by_fkey"
-		}).onDelete("cascade"),
-	foreignKey({
-			columns: [table.userId],
-			foreignColumns: [users.id],
-			name: "sessions_user_id_fkey"
-		}).onDelete("cascade"),
-	check("sessions_kind_check", sql`kind = ANY (ARRAY['app'::text, 'admin'::text, 'impersonation'::text])`),
-]);
-
 export const adminActions = pgTable("admin_actions", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	adminId: uuid("admin_id"),
@@ -2256,6 +2219,85 @@ export const adminActions = pgTable("admin_actions", {
 			foreignColumns: [users.id],
 			name: "admin_actions_admin_id_fkey"
 		}).onDelete("set null"),
+]);
+
+export const assistantConversations = pgTable("assistant_conversations", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	workspaceId: uuid("workspace_id").notNull(),
+	userId: uuid("user_id").notNull(),
+	title: text(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	supportStatus: text("support_status"),
+	supportReason: text("support_reason"),
+	supportQuestion: text("support_question"),
+	supportRequestedAt: timestamp("support_requested_at", { withTimezone: true, mode: 'string' }),
+	supportAdminId: uuid("support_admin_id"),
+	supportUpdatedAt: timestamp("support_updated_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	index("assistant_conversations_support_idx").using("btree", table.supportStatus.asc().nullsLast().op("text_ops"), table.supportUpdatedAt.desc().nullsFirst().op("timestamptz_ops")).where(sql`(support_status IS NOT NULL)`),
+	index("assistant_conversations_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.supportAdminId],
+			foreignColumns: [users.id],
+			name: "assistant_conversations_support_admin_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "assistant_conversations_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "assistant_conversations_workspace_id_fkey"
+		}).onDelete("cascade"),
+	check("assistant_conversations_support_status_check", sql`support_status = ANY (ARRAY['waiting'::text, 'active'::text, 'resolved'::text])`),
+]);
+
+export const assistantLearnedAnswers = pgTable("assistant_learned_answers", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	question: text().notNull(),
+	answer: text().notNull(),
+	embedding: jsonb(),
+	conversationId: uuid("conversation_id"),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [assistantConversations.id],
+			name: "assistant_learned_answers_conversation_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "assistant_learned_answers_created_by_fkey"
+		}).onDelete("set null"),
+]);
+
+export const sessions = pgTable("sessions", {
+	sessionToken: text("session_token").primaryKey().notNull(),
+	userId: uuid("user_id").notNull(),
+	expires: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
+	kind: text().default('app').notNull(),
+	impersonatedBy: uuid("impersonated_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	index("sessions_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.impersonatedBy],
+			foreignColumns: [users.id],
+			name: "sessions_impersonated_by_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "sessions_user_id_fkey"
+		}).onDelete("cascade"),
+	check("sessions_kind_check", sql`kind = ANY (ARRAY['app'::text, 'admin'::text, 'impersonation'::text])`),
 ]);
 
 export const testCaseTags = pgTable("test_case_tags", {

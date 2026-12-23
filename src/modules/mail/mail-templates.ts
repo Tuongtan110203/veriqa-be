@@ -130,6 +130,32 @@ const codeBoxes = (code: string, ttlMin: number) => {
 };
 
 export const MailTemplates = {
+  /** To every platform admin: a customer needs a person in the assistant chat. */
+  supportRequest: (o: {
+    to: string;
+    who: string;
+    workspace: string;
+    reason: string;
+    question: string;
+    url: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    subject: `Veriqa support: ${o.who} needs an answer`,
+    text: `${o.who} (${o.workspace}) asked the assistant something it could not answer (${o.reason}).\n\n"${o.question}"\n\nJoin the conversation:\n${o.url}`,
+    html: layout({
+      appUrl: o.appUrl,
+      eyebrow: 'Support request',
+      preheader: o.question.slice(0, 120),
+      reason: 'You are receiving this because you are a Veriqa platform admin.',
+      body:
+        h1(`${esc(o.who)} needs an answer`) +
+        p(`${strong(esc(o.workspace))} · ${esc(o.reason)}`) +
+        p(`“${esc(o.question)}”`) +
+        button(o.url, 'Join the conversation'),
+    }),
+  }),
+
   notification: (o: {
     to: string;
     title: string;

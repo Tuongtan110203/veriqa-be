@@ -185,6 +185,68 @@ export class ReasonDto {
   reason?: string;
 }
 
+export class SupportQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ enum: ['waiting', 'active', 'resolved'] })
+  @IsOptional()
+  @IsIn(['', 'waiting', 'active', 'resolved'])
+  status = '';
+}
+
+export class SupportReplyDto {
+  @ApiProperty({ description: 'what the person sees in their assistant chat' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
+  message!: string;
+
+  @ApiPropertyOptional({ description: 'also teach the assistant this answer' })
+  @IsOptional()
+  @IsBoolean()
+  teach?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'the question to teach it under (default: what the person asked)',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(2000)
+  question?: string;
+}
+
+export class KnowledgeDto {
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  question!: string;
+
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8000)
+  answer!: string;
+}
+
+export class MemberRoleDto {
+  @ApiProperty({ enum: ['owner', 'admin', 'member', 'viewer'] })
+  @IsIn(['owner', 'admin', 'member', 'viewer'])
+  role!: string;
+}
+
+export class RefundDto {
+  @ApiPropertyOptional({
+    description: 'also put the workspace back on the Free plan',
+  })
+  @IsOptional()
+  @IsBoolean()
+  downgrade?: boolean;
+}
+
 export class SetAdminDto {
   @ApiProperty()
   @IsBoolean()

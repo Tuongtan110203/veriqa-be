@@ -107,8 +107,11 @@ export class AssistantRepository {
         feedback: assistantMessages.feedback,
         feedbackReason: assistantMessages.feedbackReason,
         feedbackNote: assistantMessages.feedbackNote,
+        /** a Veriqa admin who answered in person (role agent) */
+        authorName: users.name,
       })
       .from(assistantMessages)
+      .leftJoin(users, eq(users.id, assistantMessages.authorId))
       .where(eq(assistantMessages.conversationId, conversationId))
       .orderBy(asc(assistantMessages.createdAt));
   }

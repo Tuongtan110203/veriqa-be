@@ -50,6 +50,27 @@ export class ActivityRepository {
       )`);
   }
 
+  /** Removes log lines older than `days`, a batch at a time so the table is never locked for long. */
+  async pruneLines(days: number) {
+    let total = 0;
+    for (let i = 0; i < 100; i++) {
+      const res = await this.db.execute(sql`
+        delete from audit_log where id in (
+          select id from audit_log where created_at < now() - (${days} || ' days')::interval limit 5000)`);
+      const n = res.rowCount ?? 0;
+      total += n;
+      if (n < 5000) break;
+    }
+    return total;
+  }
+
+  async pruneSessions() {
+    const res = await this.db.execute(
+      sql`delete from sessions where expires < now()`,
+    );
+    return res.rowCount ?? 0;
+  }
+
   /** The workspace of a project (cached a while; a deleted project has none). */
   async workspaceOfProject(projectId: string): Promise<string | null> {
     if (!UUID.test(projectId)) return null;

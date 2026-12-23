@@ -26,13 +26,20 @@ import {
   DaysQueryDto,
   OrdersQueryDto,
   PageQueryDto,
+  KnowledgeDto,
+  MemberRoleDto,
+  RefundDto,
   ReasonDto,
+  SupportQueryDto,
+  SupportReplyDto,
   SetAdminDto,
   SetPlanDto,
   UsersQueryDto,
   WorkspacesQueryDto,
 } from '../dto/admin.dto';
+import { AssistantSupportService } from '../../failure-analysis/services/assistant-support.service';
 import { PlatformAdminGuard } from '../guards/platform-admin.guard';
+import { AdminRepository } from '../repositories/admin.repository';
 import { AdminInsightsService } from '../services/admin-insights.service';
 import { AdminUsersService } from '../services/admin-users.service';
 import { AdminWorkspacesService } from '../services/admin-workspaces.service';
@@ -52,6 +59,8 @@ export class AdminController {
     private readonly insights: AdminInsightsService,
     private readonly users: AdminUsersService,
     private readonly workspaces: AdminWorkspacesService,
+    private readonly support: AssistantSupportService,
+    private readonly admins: AdminRepository,
   ) {}
 
   // ── overview & health ──
@@ -215,6 +224,74 @@ export class AdminController {
     await this.workspaces.remove(admin, id);
   }
 
+  @Patch('workspaces/:id/members/:userId')
+  @ApiOperation({
+    summary: 'Change the role of a member (never the last owner away)',
+  })
+  @ApiResponse({ status: 409, description: 'LAST_OWNER' })
+  memberRole(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', uuid) id: string,
+    @Param('userId', uuid) userId: string,
+    @Body() dto: MemberRoleDto,
+  ) {
+    return this.workspaces.setMemberRole(admin, id, userId, dto.role);
+  }
+
+  @Delete('workspaces/:id/members/:userId')
+  @ApiOperation({
+    summary: 'Remove a member from the workspace and its projects',
+  })
+  @ApiResponse({ status: 409, description: 'LAST_OWNER' })
+  removeMember(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', uuid) id: string,
+    @Param('userId', uuid) userId: string,
+  ) {
+    return this.workspaces.removeMember(admin, id, userId);
+  }
+
+  @Post('billing/orders/:id/mark-paid')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mark a pending order paid (paid outside SePay): the plan starts',
+  })
+  @ApiResponse({ status: 409, description: 'ORDER_STATE' })
+  markPaid(@CurrentUser() admin: AuthUser, @Param('id', uuid) id: string) {
+    return this.workspaces.markOrderPaid(admin, id);
+  }
+
+  @Post('billing/orders/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel a pending order' })
+  @ApiResponse({ status: 409, description: 'ORDER_STATE' })
+  cancelOrder(@CurrentUser() admin: AuthUser, @Param('id', uuid) id: string) {
+    return this.workspaces.cancelOrder(admin, id);
+  }
+
+  @Post('billing/orders/:id/refund')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mark a paid order refunded; optionally back to the Free plan',
+  })
+  @ApiResponse({ status: 409, description: 'ORDER_STATE' })
+  refundOrder(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', uuid) id: string,
+    @Body() dto: RefundDto,
+  ) {
+    return this.workspaces.refundOrder(admin, id, !!dto.downgrade);
+  }
+
+  @Post('health/prune')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Remove old activity log lines and expired sessions now',
+  })
+  prune() {
+    return this.insights.pruneNow();
+  }
+
   @Get('projects')
   @ApiOperation({ summary: 'Every project across workspaces' })
   async listProjects(@Query() q: PageQueryDto) {
@@ -229,6 +306,122 @@ export class AdminController {
     @Param('id', uuid) id: string,
   ) {
     await this.workspaces.removeProject(admin, id);
+  }
+
+  // ── support: assistant conversations that need a person ──
+
+  @Get('support/counts')
+  @ApiOperation({
+    summary:
+      'How many conversations wait for an admin, and how many an admin is in',
+  })
+  supportCounts() {
+    return this.support.counts();
+  }
+
+  @Get('support')
+  @ApiOperation({
+    summary: 'Assistant conversations that asked for a person (waiting first)',
+  })
+  async supportList(@Query() q: SupportQueryDto) {
+    return paged(await this.support.list(q.status, q.q, q), q);
+  }
+
+  @Get('support/:id')
+  @ApiOperation({ summary: 'One conversation with every message' })
+  @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
+  supportDetail(@Param('id', uuid) id: string) {
+    return this.support.detail(id);
+  }
+
+  @Post('support/:id/reply')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Answer in the conversation (joins it: the AI stops answering); optionally teach the assistant',
+  })
+  @ApiResponse({ status: 400, description: 'VALIDATION_FAILED' })
+  async supportReply(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', uuid) id: string,
+    @Body() dto: SupportReplyDto,
+  ) {
+    const done = await this.support.reply(
+      admin,
+      id,
+      dto.message,
+      dto.teach ? { question: dto.question } : null,
+    );
+    await this.admins.logAction({
+      adminId: admin.id,
+      action: dto.teach ? 'support.reply_and_teach' : 'support.reply',
+      targetType: 'conversation',
+      targetId: id,
+      targetLabel:
+        String((done as { question?: string }).question ?? '').slice(0, 120) ||
+        null,
+    });
+    return done;
+  }
+
+  @Post('support/:id/resolve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Leave the conversation: the assistant answers again',
+  })
+  async supportResolve(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', uuid) id: string,
+  ) {
+    const done = await this.support.resolve(id);
+    await this.admins.logAction({
+      adminId: admin.id,
+      action: 'support.resolve',
+      targetType: 'conversation',
+      targetId: id,
+      targetLabel: null,
+    });
+    return done;
+  }
+
+  @Get('knowledge')
+  @ApiOperation({ summary: 'What admins taught the assistant' })
+  async knowledge(@Query() q: PageQueryDto) {
+    return paged(await this.support.learned(q.q, q), q);
+  }
+
+  @Post('knowledge')
+  @ApiOperation({ summary: 'Teach the assistant a question and its answer' })
+  @ApiResponse({ status: 400, description: 'VALIDATION_FAILED' })
+  async teach(@CurrentUser() admin: AuthUser, @Body() dto: KnowledgeDto) {
+    const row = await this.support.learn(
+      admin.id,
+      dto.question,
+      dto.answer,
+      null,
+    );
+    await this.admins.logAction({
+      adminId: admin.id,
+      action: 'knowledge.add',
+      targetType: 'knowledge',
+      targetId: row.id,
+      targetLabel: dto.question.slice(0, 120),
+    });
+    return row;
+  }
+
+  @Delete('knowledge/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Forget a taught answer' })
+  async forget(@CurrentUser() admin: AuthUser, @Param('id', uuid) id: string) {
+    await this.support.forget(id);
+    await this.admins.logAction({
+      adminId: admin.id,
+      action: 'knowledge.delete',
+      targetType: 'knowledge',
+      targetId: id,
+      targetLabel: null,
+    });
   }
 
   // ── AI, billing, activity ──

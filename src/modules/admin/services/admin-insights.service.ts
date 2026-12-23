@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ActivityRetentionService } from '../../activity/services/activity-retention.service';
 import { HealthService } from '../../health/services/health.service';
 import { AdminRepository, type Page } from '../repositories/admin.repository';
 
@@ -8,6 +9,7 @@ export class AdminInsightsService {
   constructor(
     private readonly repo: AdminRepository,
     private readonly health: HealthService,
+    private readonly retention: ActivityRetentionService,
   ) {}
 
   async overview(days: number) {
@@ -52,7 +54,14 @@ export class AdminInsightsService {
     return this.repo.adminActions(p);
   }
 
-  systemHealth() {
-    return this.health.report();
+  async systemHealth() {
+    return {
+      ...(await this.health.report()),
+      retention: this.retention.report(),
+    };
+  }
+
+  pruneNow() {
+    return this.retention.run();
   }
 }

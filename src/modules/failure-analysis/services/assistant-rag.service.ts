@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { eq, notInArray } from 'drizzle-orm';
+import { eq, notInArray, sql } from 'drizzle-orm';
 import { type Database, InjectDb } from '../../../db/database.module';
 import { assistantDocChunks } from '../../../db/schema';
 import { buildDocChunks } from '../assistant-docs-source';
@@ -232,6 +232,7 @@ export class AssistantRagService {
   invalidateCache() {
     this.cache = [];
     this.cacheLoadedAt = 0;
+    this.learnedCache = null;
   }
 
   private async loadCache(): Promise<CachedChunk[]> {
@@ -271,7 +272,84 @@ export class AssistantRagService {
     return result;
   }
 
+  /**
+   * The docs and what admins taught the assistant, best first. A taught answer weighs a little more: it was
+   * written for exactly the kind of question the assistant could not answer.
+   */
   async search(query: string, topK = 5): Promise<RagSearchHit[]> {
+    const k = Math.max(1, Math.min(10, Math.round(topK)));
+    const [docs, learned] = await Promise.all([
+      this.searchDocs(query, k),
+      this.searchLearned(query, k).catch(() => [] as RagSearchHit[]),
+    ]);
+    return [...learned, ...docs].sort((a, b) => b.score - a.score).slice(0, k);
+  }
+
+  private learnedCache: { rows: CachedChunk[]; at: number } | null = null;
+
+  private async loadLearned(): Promise<CachedChunk[]> {
+    if (this.learnedCache && Date.now() - this.learnedCache.at < CACHE_TTL_MS)
+      return this.learnedCache.rows;
+    const res = await this.db.execute(
+      sql`select id, question, answer, embedding from assistant_learned_answers`,
+    );
+    const rows = (
+      res.rows as {
+        id: string;
+        question: string;
+        answer: string;
+        embedding: number[] | null;
+      }[]
+    ).map((r) => ({
+      source: `learned:${r.id}`,
+      title: r.question,
+      lang: 'any',
+      content: `Question: ${r.question}\nAnswer from the Veriqa team: ${r.answer}`,
+      embedding: Array.isArray(r.embedding) ? r.embedding : [],
+    }));
+    this.learnedCache = { rows, at: Date.now() };
+    return rows;
+  }
+
+  private async searchLearned(
+    query: string,
+    k: number,
+  ): Promise<RagSearchHit[]> {
+    const trimmed = query.trim();
+    const rows = await this.loadLearned();
+    if (!trimmed || !rows.length) return [];
+    const boost = (h: RagSearchHit) => ({
+      ...h,
+      score: Number(Math.min(1, h.score * 1.15).toFixed(4)),
+    });
+    const withVec = rows.filter((r) => r.embedding.length);
+    if (withVec.length) {
+      try {
+        const [q] = await fetchEmbeddings([trimmed]);
+        const vec = withVec.map((c) => ({
+          source: c.source,
+          title: c.title,
+          lang: c.lang,
+          content: c.content,
+          score: Number(cosineSimilarity(q, c.embedding).toFixed(4)),
+        }));
+        const words = this.keywordScore(
+          rows.filter((r) => !r.embedding.length),
+          trimmed,
+          k,
+        );
+        return [...vec, ...words]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, k)
+          .map(boost);
+      } catch {
+        // no embedding API: words only
+      }
+    }
+    return this.keywordScore(rows, trimmed, k).map(boost);
+  }
+
+  private async searchDocs(query: string, topK = 5): Promise<RagSearchHit[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
     const k = Math.max(1, Math.min(10, Math.round(topK)));

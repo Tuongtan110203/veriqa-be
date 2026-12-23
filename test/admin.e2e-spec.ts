@@ -402,6 +402,83 @@ describe('Platform admin (e2e)', () => {
     await t.http().get('/me').set('Cookie', ann.cookie).expect(200);
   });
 
+  it('manages members, payment orders, idle admin sessions and old log lines', async () => {
+    const { as, ann, boss } = await setup();
+    const ws = ann.workspaceId;
+    const bob = await t.signUp('Bob', 'bob@veriqa.test');
+    await t.db.execute(
+      sql`insert into workspace_members (workspace_id, user_id, role) values (${ws}, ${bob.userId}, 'member')`,
+    );
+
+    // members: change a role, never leave the workspace without an owner, remove
+    await as('patch', `/workspaces/${ws}/members/${bob.userId}`)
+      .send({ role: 'boss' })
+      .expect(400);
+    await as('patch', `/workspaces/${ws}/members/${bob.userId}`)
+      .send({ role: 'admin' })
+      .expect(200);
+    expect(
+      code(
+        await as('patch', `/workspaces/${ws}/members/${ann.userId}`)
+          .send({ role: 'member' })
+          .expect(409),
+      ),
+    ).toBe('LAST_OWNER');
+    expect(
+      code(
+        await as('delete', `/workspaces/${ws}/members/${ann.userId}`).expect(
+          409,
+        ),
+      ),
+    ).toBe('LAST_OWNER');
+    const left = (
+      await as('delete', `/workspaces/${ws}/members/${bob.userId}`).expect(200)
+    ).body.data as { members: { id: string }[] };
+    expect(left.members.map((m) => m.id)).toEqual([ann.userId]);
+    await as('delete', `/workspaces/${ws}/members/${bob.userId}`).expect(404);
+
+    // orders: a pending order marked paid starts the plan; then refunded and back to Free
+    const order = (
+      await t.db
+        .execute(sql`insert into billing_orders (workspace_id, created_by, order_code, plan, cycle, editors_billed, amount_vnd, status, provider)
+      values (${ws}, ${ann.userId}, 4242, 'team', 'monthly', 1, 29000, 'pending', 'sepay') returning id`)
+    ).rows[0].id as string;
+    const paid = (
+      await as('post', `/billing/orders/${order}/mark-paid`).expect(200)
+    ).body.data as { status: string };
+    expect(paid.status).toBe('paid');
+    expect(
+      (await as('get', `/workspaces/${ws}`).expect(200)).body.data.plan,
+    ).toBe('team');
+    expect(
+      code(await as('post', `/billing/orders/${order}/cancel`).expect(409)),
+    ).toBe('ORDER_STATE');
+    await as('post', `/billing/orders/${order}/refund`)
+      .send({ downgrade: true })
+      .expect(200);
+    expect(
+      (await as('get', `/workspaces/${ws}`).expect(200)).body.data.plan,
+    ).toBe('free');
+
+    // old log lines go when the clean-up runs
+    await t.db.execute(
+      sql`insert into audit_log (workspace_id, actor_type, action, entity_type, metadata, created_at) values (${ws}, 'user', 'old.thing', 'thing', '{}', now() - interval '400 days')`,
+    );
+    const pruned = (await as('post', '/health/prune').expect(200)).body
+      .data as { deletedLines: number; days: number };
+    expect(pruned.days).toBe(365);
+    expect(pruned.deletedLines).toBeGreaterThanOrEqual(1);
+    expect(
+      (await as('get', '/health').expect(200)).body.data.retention,
+    ).toMatchObject({ days: 365 });
+
+    // an admin session left unused for more than 30 minutes ends
+    await t.db.execute(
+      sql`update sessions set last_used_at = now() - interval '31 minutes' where user_id = ${boss.userId} and kind = 'admin'`,
+    );
+    await as('get', '/overview').expect(401);
+  });
+
   it('deletes an account', async () => {
     const { as, ann } = await setup();
     await as('delete', `/users/${ann.userId}`).expect(204);

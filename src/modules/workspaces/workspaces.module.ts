@@ -62,6 +62,7 @@ import { WorkspacesService } from './services/workspaces.service';
     WorkspaceAccessService,
     InvitationsService,
     PlanLimitsService,
+    BillingService,
   ],
 })
 export class WorkspacesModule {}

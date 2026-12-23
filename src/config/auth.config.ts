@@ -13,6 +13,17 @@ export const authConfig = registerAs('auth', () => {
   return {
     secret,
     appUrl: (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+    /** days the activity log is kept (0 = for ever); older lines are removed once a day */
+    activityRetentionDays: Math.max(
+      0,
+      Number(process.env.ACTIVITY_RETENTION_DAYS ?? 365) || 0,
+    ),
+    /** the admin site, for links in emails to platform admins (e.g. https://admin.veriqa.xyz) */
+    adminUrl: (
+      process.env.ADMIN_URL ??
+      process.env.APP_URL ??
+      'http://localhost:3000'
+    ).replace(/\/$/, ''),
     /** Public address of this API: what OAuth clients are told to call. */
     apiUrl: (process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
     secureCookie: process.env.NODE_ENV === 'production',

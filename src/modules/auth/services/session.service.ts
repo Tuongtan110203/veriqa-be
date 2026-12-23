@@ -8,6 +8,10 @@ import {
   SessionsRepository,
 } from '../repositories/sessions.repository';
 
+/** The admin site: 8 hours at most, and ended after 30 minutes without use. */
+const ADMIN_MAX_MS = 8 * 60 * 60_000;
+export const ADMIN_IDLE_MS = 30 * 60_000;
+
 export type IssuedSession = { token: string; expires: Date; remember: boolean };
 
 /**
@@ -47,9 +51,11 @@ export class SessionService {
     const sid = this.tokens.random();
     const expires = new Date(
       Date.now() +
-        (remember
-          ? this.cfg.sessionTtlMs.remember
-          : this.cfg.sessionTtlMs.default),
+        (kind === 'admin'
+          ? ADMIN_MAX_MS
+          : remember
+            ? this.cfg.sessionTtlMs.remember
+            : this.cfg.sessionTtlMs.default),
     );
     // One account = one live session of each kind: a new sign-in signs every other device out.
     await this.sessions.deleteAllForUser(userId, undefined, kind);
@@ -95,7 +101,12 @@ export class SessionService {
     token: string,
     kinds: SessionKind[] = ['app', 'impersonation'],
   ): Promise<
-    (UserIdentity & { kind: SessionKind; impersonatedBy: string | null }) | null
+    | (UserIdentity & {
+        kind: SessionKind;
+        impersonatedBy: string | null;
+        lastUsedAt: string | null;
+      })
+    | null
   > {
     const claims = this.tokens.verifyJwt(token);
     if (!claims) return null;
@@ -104,6 +115,25 @@ export class SessionService {
       kinds,
     );
     return user && user.id === claims.sub ? user : null;
+  }
+
+  /**
+   * An admin session in use: null (and the session ended) when it sat unused longer than 30 minutes; otherwise
+   * it is marked used (at most once a minute).
+   */
+  async resolveAdmin(token: string) {
+    const user = await this.resolve(token, ['admin']);
+    if (!user) return null;
+    const claims = this.tokens.verifyJwt(token)!;
+    const hash = this.tokens.hash('session', claims.sid);
+    const last = user.lastUsedAt ? Date.parse(user.lastUsedAt) : Date.now();
+    if (Date.now() - last > ADMIN_IDLE_MS) {
+      await this.sessions.delete(hash);
+      return null;
+    }
+    if (!user.lastUsedAt || Date.now() - last > 60_000)
+      await this.sessions.touchSession(hash);
+    return user;
   }
 
   async revoke(token: string): Promise<void> {
