@@ -34,7 +34,17 @@ export class AdminInsightsService {
     return this.repo.orders(status, p);
   }
 
-  activity(f: { q: string; workspaceId: string }, p: Page) {
+  activity(
+    f: {
+      q: string;
+      workspaceId: string;
+      actorUserId: string;
+      types: string[];
+      failed: boolean;
+      days: number;
+    },
+    p: Page,
+  ) {
     return this.repo.activity(f, p);
   }
 

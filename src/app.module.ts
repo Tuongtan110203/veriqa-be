@@ -28,6 +28,7 @@ import { ExecutionsModule } from './modules/executions/executions.module';
 import { FailureAnalysisModule } from './modules/failure-analysis/failure-analysis.module';
 import { HealthModule } from './modules/health/health.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { ActivityModule } from './modules/activity/activity.module';
 import { McpModule } from './modules/mcp/mcp.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProfileModule } from './modules/profile/profile.module';
@@ -83,6 +84,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     OAuthModule,
     HealthModule,
     AdminModule,
+    ActivityModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

@@ -199,6 +199,17 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Activity log covers every write** (user's call): `src/modules/activity/` registers an APP_INTERCEPTOR that logs
+  every POST/PUT/PATCH/DELETE of the product into `audit_log` (action from the route: `test-cases.update`, `projects.create`,
+  `auth.login`; `activity-describe.ts`), plus failed sign-ins (`auth.login.failed`, actor_type `anonymous`). Metadata: method,
+  path, route, status, label (from the answer, or the last line of that entity for deletes), actor email/name, workspace name,
+  IP, user agent, sanitized body (secrets → •••), impersonatedBy, API token name. Skipped: /admin, /mcp (own log), /ingest,
+  /webhooks, /public, manual runs (own detailed log), inbox/read. Written after the answer, never fails the request.
+  `0036_activity_log.sql`: workspace_id nullable + ON DELETE SET NULL (history outlives the workspace), entity_id text,
+  actor_type `anonymous`, indexes. `GET /admin/activity` filters: q (action/email/label/IP), workspaceId, actorUserId, types,
+  failed, days. FE `components/admin/activity-feed.tsx` (readable sentences, groups, details) on Activity, user and workspace pages.
+  Known failing e2e unrelated (also on the old code): mcp "manages suites, tags and test cases", ai-unconfigured status.
+
 - 2026-12-23 — **Admin 2FA (TOTP) is required** (`0035_admin_mfa.sql`, dev + test): `POST /admin/auth/login` returns
   `{mfa: setup, ticket, secret, otpauthUrl}` (first time) or `{mfa: verify, ticket}`; `POST /admin/auth/mfa {ticket, code}`
   sets the cookie (setup also returns 10 recovery codes once). Own RFC 6238 code (`security/totp.ts`, checked against the RFC
@@ -477,7 +488,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0034 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0036 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

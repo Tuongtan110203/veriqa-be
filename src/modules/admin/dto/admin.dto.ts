@@ -130,6 +130,38 @@ export class ActivityQueryDto extends PageQueryDto {
   @IsOptional()
   @IsUUID()
   workspaceId?: string;
+
+  @ApiPropertyOptional({ description: 'only what this person did' })
+  @IsOptional()
+  @IsUUID()
+  actorUserId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'comma-separated kinds of thing, e.g. projects,test-cases (auth = sign-ins)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  types = '';
+
+  @ApiPropertyOptional({
+    description: 'only failed attempts (e.g. wrong passwords)',
+  })
+  @IsOptional()
+  @Transform(
+    ({ value }: { value: unknown }) => value === true || value === 'true',
+  )
+  @IsBoolean()
+  failed = false;
+
+  @ApiPropertyOptional({ description: 'days back; 0 = all', default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(3650)
+  days = 0;
 }
 
 export class DaysQueryDto {

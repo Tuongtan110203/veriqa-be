@@ -2,7 +2,7 @@ import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, 
 import { citext } from "./types"
 import { sql } from "drizzle-orm"
 
-export const actorType = pgEnum("actor_type", ['user', 'api_token', 'mcp', 'system'])
+export const actorType = pgEnum("actor_type", ['user', 'api_token', 'mcp', 'system', 'anonymous'])
 export const aiJobKind = pgEnum("ai_job_kind", ['requirement_analysis', 'test_generation', 'failure_analysis', 'script_generation', 'locator_healing', 'visual_classification', 'pr_impact', 'explorer', 'assistant'])
 export const analysisStatus = pgEnum("analysis_status", ['pending', 'analyzing', 'analyzed', 'failed'])
 export const attachmentKind = pgEnum("attachment_kind", ['screenshot', 'trace', 'video', 'log', 'dom_snapshot', 'other'])
@@ -692,38 +692,6 @@ export const acceptanceCriteria = pgTable("acceptance_criteria", {
 	unique("acceptance_criteria_requirement_id_code_key").on(table.code, table.requirementId),
 ]);
 
-export const auditLog = pgTable("audit_log", {
-	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
-	id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity({ name: "audit_log_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 9223372036854775807, cache: 1 }),
-	workspaceId: uuid("workspace_id").notNull(),
-	actorType: actorType("actor_type").notNull(),
-	actorUserId: uuid("actor_user_id"),
-	apiTokenId: uuid("api_token_id"),
-	action: text().notNull(),
-	entityType: text("entity_type"),
-	entityId: uuid("entity_id"),
-	metadata: jsonb().default({}).notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-}, (table) => [
-	index("audit_log_entity_idx").using("btree", table.entityType.asc().nullsLast().op("text_ops"), table.entityId.asc().nullsLast().op("uuid_ops")),
-	index("audit_log_workspace_time_idx").using("btree", table.workspaceId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
-	foreignKey({
-			columns: [table.actorUserId],
-			foreignColumns: [users.id],
-			name: "audit_log_actor_user_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.apiTokenId],
-			foreignColumns: [apiTokens.id],
-			name: "audit_log_api_token_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.workspaceId],
-			foreignColumns: [workspaces.id],
-			name: "audit_log_workspace_id_fkey"
-		}).onDelete("cascade"),
-]);
-
 export const testSteps = pgTable("test_steps", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	testCaseId: uuid("test_case_id").notNull(),
@@ -744,6 +712,41 @@ export const testSteps = pgTable("test_steps", {
 			name: "test_steps_test_case_id_fkey"
 		}).onDelete("cascade"),
 	unique("test_steps_test_case_id_position_key").on(table.position, table.testCaseId),
+]);
+
+export const auditLog = pgTable("audit_log", {
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity({ name: "audit_log_id_seq", startWith: 1, increment: 1, minValue: 1, maxValue: 9223372036854775807, cache: 1 }),
+	workspaceId: uuid("workspace_id"),
+	actorType: actorType("actor_type").notNull(),
+	actorUserId: uuid("actor_user_id"),
+	apiTokenId: uuid("api_token_id"),
+	action: text().notNull(),
+	entityType: text("entity_type"),
+	entityId: text("entity_id"),
+	metadata: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("audit_log_action_idx").using("btree", table.action.asc().nullsLast().op("text_ops")),
+	index("audit_log_actor_time_idx").using("btree", table.actorUserId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
+	index("audit_log_entity_idx").using("btree", table.entityType.asc().nullsLast().op("text_ops"), table.entityId.asc().nullsLast().op("text_ops")),
+	index("audit_log_time_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	index("audit_log_workspace_time_idx").using("btree", table.workspaceId.asc().nullsLast().op("uuid_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
+	foreignKey({
+			columns: [table.actorUserId],
+			foreignColumns: [users.id],
+			name: "audit_log_actor_user_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.apiTokenId],
+			foreignColumns: [apiTokens.id],
+			name: "audit_log_api_token_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "audit_log_workspace_id_fkey"
+		}).onDelete("set null"),
 ]);
 
 export const tags = pgTable("tags", {

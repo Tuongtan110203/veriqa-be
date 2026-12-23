@@ -269,7 +269,18 @@ export class AdminController {
   async activity(@Query() q: ActivityQueryDto) {
     return paged(
       await this.insights.activity(
-        { q: q.q, workspaceId: q.workspaceId ?? '' },
+        {
+          q: q.q,
+          workspaceId: q.workspaceId ?? '',
+          actorUserId: q.actorUserId ?? '',
+          types: q.types
+            .split(',')
+            .map((x) => x.trim())
+            .filter(Boolean)
+            .slice(0, 40),
+          failed: q.failed,
+          days: q.days,
+        },
         q,
       ),
       q,

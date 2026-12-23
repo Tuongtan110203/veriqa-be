@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, auditLog, sharedSteps, testSteps, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, sessions, adminActions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
+import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, sharedSteps, testSteps, auditLog, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, sessions, adminActions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
 
 export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
 	testCase: one(testCases, {
@@ -532,21 +532,6 @@ export const acceptanceCriteriaRelations = relations(acceptanceCriteria, ({one, 
 	criterionTestCases: many(criterionTestCases),
 }));
 
-export const auditLogRelations = relations(auditLog, ({one}) => ({
-	user: one(users, {
-		fields: [auditLog.actorUserId],
-		references: [users.id]
-	}),
-	apiToken: one(apiTokens, {
-		fields: [auditLog.apiTokenId],
-		references: [apiTokens.id]
-	}),
-	workspace: one(workspaces, {
-		fields: [auditLog.workspaceId],
-		references: [workspaces.id]
-	}),
-}));
-
 export const testStepsRelations = relations(testSteps, ({one}) => ({
 	sharedStep: one(sharedSteps, {
 		fields: [testSteps.sharedStepId],
@@ -567,6 +552,21 @@ export const sharedStepsRelations = relations(sharedSteps, ({one, many}) => ({
 	project: one(projects, {
 		fields: [sharedSteps.projectId],
 		references: [projects.id]
+	}),
+}));
+
+export const auditLogRelations = relations(auditLog, ({one}) => ({
+	user: one(users, {
+		fields: [auditLog.actorUserId],
+		references: [users.id]
+	}),
+	apiToken: one(apiTokens, {
+		fields: [auditLog.apiTokenId],
+		references: [apiTokens.id]
+	}),
+	workspace: one(workspaces, {
+		fields: [auditLog.workspaceId],
+		references: [workspaces.id]
 	}),
 }));
 

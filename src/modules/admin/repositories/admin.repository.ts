@@ -489,17 +489,52 @@ export class AdminRepository {
 
   // ── activity ──
 
-  activity(f: { q: string; workspaceId: string }, p: Page) {
+  /**
+   * The activity log of every workspace. Filters: text (action, email, name of the thing, IP), workspace,
+   * person, kinds of thing (entity types; "auth" = sign-ins), only failures, and how many days back.
+   */
+  activity(
+    f: {
+      q: string;
+      workspaceId: string;
+      actorUserId: string;
+      types: string[];
+      failed: boolean;
+      days: number;
+    },
+    p: Page,
+  ) {
+    const types = f.types.length
+      ? sql`and (a.entity_type = any(${sql.join(
+          [
+            sql`array[${sql.join(
+              f.types.map((x) => sql`${x}`),
+              sql`, `,
+            )}]::text[]`,
+          ],
+          sql``,
+        )})
+          or (${f.types.includes('auth')} and a.action like 'auth.%'))`
+      : sql``;
     const base = sql`
       select a.id, a.action, a.entity_type as "entityType", a.entity_id as "entityId", a.actor_type as "actorType",
-        a.metadata, a.created_at as "createdAt", a.workspace_id as "workspaceId", w.name as "workspaceName",
-        u.email as "actorEmail"
+        a.metadata, a.created_at as "createdAt", a.workspace_id as "workspaceId",
+        coalesce(w.name, a.metadata->>'workspaceName') as "workspaceName",
+        a.actor_user_id as "actorUserId",
+        coalesce(u.email, a.metadata->>'actorEmail') as "actorEmail",
+        coalesce(u.name, a.metadata->>'actorName') as "actorName"
       from audit_log a
       left join workspaces w on w.id = a.workspace_id
       left join users u on u.id = a.actor_user_id
       where (${f.workspaceId} = '' or a.workspace_id::text = ${f.workspaceId})
-        and (${f.q} = '' or a.action ilike ${like(f.q)} or a.entity_type ilike ${like(f.q)} or u.email ilike ${like(f.q)})`;
-    return this.page(base, sql`order by a.created_at desc`, p);
+        and (${f.actorUserId} = '' or a.actor_user_id::text = ${f.actorUserId})
+        and (${f.days} = 0 or a.created_at > now() - (${f.days} || ' days')::interval)
+        and (not ${f.failed} or a.action like '%.failed')
+        and (${f.q} = '' or a.action ilike ${like(f.q)} or a.entity_type ilike ${like(f.q)}
+          or coalesce(u.email, a.metadata->>'actorEmail') ilike ${like(f.q)}
+          or a.metadata->>'label' ilike ${like(f.q)} or a.metadata->>'ip' ilike ${like(f.q)})
+        ${types}`;
+    return this.page(base, sql`order by a.created_at desc, a.id desc`, p);
   }
 
   adminActions(p: Page) {
