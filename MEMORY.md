@@ -199,6 +199,15 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **PR Impact analysis runs in the background** (`0033_pr_analyzing.sql`, dev + test): the AI took ~3 min
+  on veriqa.xyz, longer than the proxy waits, so the page hung. `POST …/:id/analyze?background=true` (what the FE uses)
+  answers at once; `pull_requests.analyzing_since` (stale after 15 min) / `analyze_error` are shown on list + detail,
+  the webhook marks it too, the FE polls every 4 s while one runs. Without the query the route still waits (tests, API).
+  The AI reply check is tolerant: text is cut, bad items dropped, absent lists = [] (zod 4: `unknown().optional()`
+  before `.transform`, else "expected nonoptional"); a wrong-shape reply (`LlmShapeError`, also bad JSON) is asked once
+  more, PR Impact only; the error names the field. When the AI fails the FE says so (no "nothing missing").
+  Known failing e2e unrelated to this: requirements "AI status" + "PDF" (also on the old code).
+
 - 2026-12-23 — **PR Impact closer to real teams** (user's call after a review; `0032_pr_draft_and_settings.sql`, dev + test):
   `veriqa/impact` is **success by default** and its description names what is left (proposed tests, cross-repo warnings);
   `pending` only when the project turns on `blockMerge` (`GET/PATCH /projects/:id/pull-requests/settings`, admin writes;
@@ -427,7 +436,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0032 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0033 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

@@ -626,6 +626,165 @@ describe('Pull request impact (e2e)', () => {
     expect((post.body.data as Detail).analysis!.commentPosted).toBe(true);
   });
 
+  it('keeps what fits in an AI reply, asks once more when it does not fit at all, and says where it broke', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    const ok = (json: unknown) => ({
+      json,
+      model: 'm',
+      inputTokens: 1,
+      outputTokens: 1,
+    });
+    const step = { action: 'Scan the QR code', expected: 'The fee shows' };
+
+    // too long, a number where text goes, an item without a title, a test without steps: cut or dropped, not refused
+    t.llm.queue.push(
+      ok({
+        summary: 'S'.repeat(900),
+        changes: [
+          {
+            id: 'C1',
+            title: 'T'.repeat(250),
+            kind: 'something else',
+            description: 42,
+            files: ['src/payments/fee.ts', '', 7],
+          },
+          { id: 'C2', title: '', kind: 'bug_fix', description: '', files: [] },
+        ],
+        covered: [{ changeId: 'C1', code: 'NOPE-1', reason: 'R'.repeat(500) }],
+        missing: [
+          {
+            changeId: 'C1',
+            title: 'QR payment shows the fee',
+            preconditions: 'P',
+            priority: 'urgent',
+            type: 'functional',
+            steps: [step],
+          },
+          { changeId: 'C1', title: 'No steps at all', steps: [] },
+        ],
+      }),
+    );
+    const kept = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(kept.analysis!.aiStatus).toBe('done');
+    expect(kept.analysis!.summary).toHaveLength(700);
+    expect(kept.analysis!.changes).toHaveLength(1);
+    expect(kept.analysis!.proposed.map((p) => [p.title, p.priority])).toEqual([
+      ['QR payment shows the fee', 'medium'],
+    ]);
+
+    // a reply that is not the object asked for is asked again once
+    let calls = t.llm.calls.length;
+    t.llm.queue.push(
+      ok(['not', 'an', 'object']),
+      ok({
+        summary: 'Second try.',
+        changes: [],
+        covered: [],
+        missing: [],
+      }),
+    );
+    const retried = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(t.llm.calls.length - calls).toBe(2);
+    expect(retried.analysis).toMatchObject({
+      aiStatus: 'done',
+      summary: 'Second try.',
+    });
+
+    // wrong twice: the rough match stands and the note names the part that broke
+    calls = t.llm.calls.length;
+    t.llm.queue.push(ok('nope'), ok(null));
+    const failed = (await call(c, 'post', `/${id}/analyze`).expect(200)).body
+      .data as Detail;
+    expect(t.llm.calls.length - calls).toBe(2);
+    expect(failed.analysis!.aiStatus).toBe('failed');
+    expect(failed.analysis!.aiNote).toMatch(/expected shape \(reply\)/);
+
+    // any other AI error is not asked again
+    calls = t.llm.calls.length;
+    t.llm.queue.push(new Error('boom'));
+    await call(c, 'post', `/${id}/analyze`).expect(200);
+    expect(t.llm.calls.length - calls).toBe(1);
+  });
+
+  it('analyzes in the background: answers at once, shows it running, never twice, and keeps why it failed', async () => {
+    const c = await setup();
+    await call(c, 'post', '/sync');
+    const id = await pullId(c, 7);
+    type Live = Detail & { analyzing: boolean; analyzeError: string | null };
+    const detail = async () =>
+      (await call(c, 'get', `/${id}`).expect(200)).body.data as Live;
+    const settle = async () => {
+      for (let i = 0; i < 100 && (await detail()).analyzing; i++)
+        await new Promise((r) => setTimeout(r, 50));
+      return detail();
+    };
+
+    // hold the AI until the test lets it answer
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const generate = t.llm.generate.bind(t.llm);
+    let asked = 0;
+    t.llm.generate = async (req) => {
+      asked++;
+      await gate;
+      return generate(req);
+    };
+    try {
+      t.llm.queue.push({
+        json: {
+          summary: 'In the background.',
+          changes: [],
+          covered: [],
+          missing: [],
+        },
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 1,
+      });
+      const started = (
+        await call(c, 'post', `/${id}/analyze?background=true`).expect(200)
+      ).body.data as Live;
+      expect(started.analyzing).toBe(true);
+      expect(started.analysis).toBeFalsy();
+      const listed = (await call(c, 'get', '').expect(200)).body.data as {
+        items: { id: string; analyzing: boolean }[];
+      };
+      expect(listed.items.find((p) => p.id === id)!.analyzing).toBe(true);
+
+      // pressed again while it runs: the same run, no second AI call
+      for (let i = 0; i < 50 && asked === 0; i++)
+        await new Promise((r) => setTimeout(r, 20));
+      await call(c, 'post', `/${id}/analyze?background=true`).expect(200);
+      release();
+      const done = await settle();
+      expect(asked).toBe(1);
+      expect(done).toMatchObject({ analyzing: false, analyzeError: null });
+      expect(done.analysis).toMatchObject({
+        aiStatus: 'done',
+        summary: 'In the background.',
+      });
+    } finally {
+      t.llm.generate = generate;
+    }
+
+    // GitHub refuses: the failure is kept for the page, and cleared by the next run
+    github.fail = 'Bad credentials';
+    try {
+      await call(c, 'post', `/${id}/analyze?background=true`).expect(200);
+      const broken = await settle();
+      expect(broken.analyzing).toBe(false);
+      expect(broken.analyzeError).toContain('Bad credentials');
+    } finally {
+      github.fail = null;
+    }
+    await call(c, 'post', `/${id}/analyze`).expect(200);
+    expect((await detail()).analyzeError).toBeNull();
+  });
+
   it('runs the affected scripts on the pull request branch', async () => {
     const c = await setup();
     await call(c, 'post', '/sync');
@@ -1644,6 +1803,7 @@ describe('Pull request impact (e2e)', () => {
     for (const action of [
       'sync',
       `${id}/analyze`,
+      `${id}/analyze?background=true`,
       `${id}/proposed/accept-all`,
       `${id}/run`,
       `${id}/comment`,

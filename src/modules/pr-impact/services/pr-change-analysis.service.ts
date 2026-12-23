@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { AppException } from '../../../common/app.exception';
 import type { PullFile } from '../../automation/github-repo-client';
-import { LlmError } from '../../ai/llm-client';
+import { LlmError, LlmShapeError } from '../../ai/llm-client';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
 import type { Membership } from '../../workspaces/roles';
 import {
@@ -148,65 +148,86 @@ const SCHEMA = {
   },
 } satisfies Record<string, unknown>;
 
+/** Text from the AI: anything not a string becomes '', and a long one is cut rather than refused. */
+const text = (max: number) =>
+  z
+    .unknown()
+    .optional()
+    .transform((v) =>
+      typeof v === 'string'
+        ? v.trim().slice(0, max)
+        : typeof v === 'number'
+          ? String(v)
+          : '',
+    );
+/** A list from the AI: the items that fit are kept, the others dropped; never refused as a whole. */
+const list = <T extends z.ZodTypeAny>(item: T, max: number) =>
+  z
+    .unknown()
+    .optional()
+    .transform((v) =>
+      (Array.isArray(v) ? v : [])
+        .flatMap((x) => {
+          const r = item.safeParse(x);
+          return r.success ? [r.data] : [];
+        })
+        .slice(0, max),
+    );
+
 const Result = z.object({
-  summary: z.string().trim().max(700),
+  summary: text(700),
   changeSet: z
     .object({
       verdict: z
         .enum(['consistent', 'mismatch', 'unrelated', 'none'])
         .catch('none'),
-      note: z.string().trim().max(600).catch(''),
+      note: text(600),
     })
     .catch({ verdict: 'none', note: '' })
     .default({ verdict: 'none', note: '' }),
-  changes: z
-    .array(
-      z.object({
-        id: z.string().trim().max(10),
-        title: z.string().trim().min(1).max(200),
-        kind: z
-          .enum([
-            'new_feature',
-            'behavior_change',
-            'bug_fix',
-            'security',
-            'config',
-          ])
-          .catch('behavior_change'),
-        description: z.string().trim().max(600),
-        files: z.array(z.string().trim().max(300)).max(20),
-      }),
-    )
-    .max(MAX_CHANGES * 2),
-  covered: z
-    .array(
-      z.object({
-        changeId: z.string(),
-        code: z.string(),
-        reason: z.string().trim().max(300),
-      }),
-    )
-    .max(200),
-  missing: z
-    .array(
-      z.object({
-        changeId: z.string(),
-        title: z.string().trim().min(3).max(300),
-        preconditions: z.string().trim().max(2000),
-        priority: z.enum(PRIORITIES).catch('medium'),
-        type: z.enum(TEST_TYPES).catch('functional'),
-        steps: z
-          .array(
-            z.object({
-              action: z.string().trim().min(1).max(1000),
-              expected: z.string().trim().max(1000),
-            }),
-          )
-          .min(1)
-          .max(12),
-      }),
-    )
-    .max(MAX_PROPOSED * 2),
+  changes: list(
+    z.object({
+      id: text(10).pipe(z.string().min(1)),
+      title: text(200).pipe(z.string().min(1)),
+      kind: z
+        .enum([
+          'new_feature',
+          'behavior_change',
+          'bug_fix',
+          'security',
+          'config',
+        ])
+        .catch('behavior_change'),
+      description: text(600),
+      files: list(text(300).pipe(z.string().min(1)), 20),
+    }),
+    MAX_CHANGES * 2,
+  ),
+  covered: list(
+    z.object({
+      changeId: text(10),
+      code: text(40).pipe(z.string().min(1)),
+      reason: text(300),
+    }),
+    200,
+  ),
+  missing: list(
+    z.object({
+      changeId: text(10),
+      title: text(300).pipe(z.string().min(3)),
+      preconditions: text(2000),
+      priority: z.enum(PRIORITIES).catch('medium'),
+      type: z.enum(TEST_TYPES).catch('functional'),
+      steps: list(
+        z.object({
+          action: text(1000).pipe(z.string().min(1)),
+          expected: text(1000),
+        }),
+        12,
+      ).pipe(z.array(z.any()).min(1)),
+    }),
+    MAX_PROPOSED * 2,
+  ),
 });
 
 export type ChangeKind = z.infer<typeof Result>['changes'][number]['kind'];
@@ -281,17 +302,24 @@ export class PrChangeAnalysisService {
       const raw = await this.aiJobs.execute(
         started.job.id,
         started.target,
-        (call) =>
-          call(
-            {
-              system: SYSTEM,
-              user,
-              schema: SCHEMA,
-              effort: 'medium',
-              maxTokens: 16_000,
-            },
-            Result,
-          ),
+        (call) => {
+          const ask = () =>
+            call(
+              {
+                system: SYSTEM,
+                user,
+                schema: SCHEMA,
+                effort: 'medium',
+                maxTokens: 16_000,
+              },
+              Result,
+            );
+          // a reply in the wrong shape is usually a one-off: ask once more
+          return ask().catch((e: unknown) => {
+            if (e instanceof LlmShapeError) return ask();
+            throw e;
+          });
+        },
       );
       return { status: 'done', set: this.clean(raw, known, cases, !!related) };
     } catch (e) {

@@ -41,6 +41,9 @@ export class LlmError extends Error {
   }
 }
 
+/** The AI answered, but not in the shape asked for (not JSON, or JSON that does not fit). Worth one more try. */
+export class LlmShapeError extends LlmError {}
+
 export abstract class LlmClient {
   abstract generate(req: LlmRequest): Promise<LlmResult>;
 }
@@ -56,7 +59,7 @@ export function parseJsonReply(text: string): unknown {
   try {
     return JSON.parse(text.slice(start, end + 1));
   } catch {
-    throw new LlmError(
+    throw new LlmShapeError(
       'The AI returned a reply that could not be read as JSON. Try again or pick a stronger model.',
     );
   }

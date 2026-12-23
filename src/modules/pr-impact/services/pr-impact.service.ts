@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import {
   GithubRepoClient,
   GithubRepoError,
   type PullFile,
 } from '../../automation/github-repo-client';
+import { RealtimeService } from '../../realtime/realtime.service';
 import { CaseCoverageService } from '../../executions/services/case-coverage.service';
 import type { Membership } from '../../workspaces/roles';
 import {
@@ -28,11 +29,20 @@ import {
 } from './project-services.service';
 
 const MAX_PULLS_REFRESHED = 10;
+/** An analysis marked as running for longer than this was lost (the server stopped during it). */
+const ANALYZING_STALE_MS = 15 * 60_000;
+
+/** Whether an analysis of this pull request is running now. */
+export const analyzing = (since: string | null) =>
+  !!since && Date.now() - Date.parse(since) < ANALYZING_STALE_MS;
 
 /** Pull requests of the project's repositories (one per service, or the tests repository), and what each may break. */
 @Injectable()
 export class PrImpactService {
+  private readonly log = new Logger(PrImpactService.name);
+
   constructor(
+    private readonly realtime: RealtimeService,
     private readonly repo: PrImpactRepository,
     private readonly services: ProjectServicesService,
     private readonly changeSets: ChangeSetsService,
@@ -162,6 +172,8 @@ export class PrImpactService {
         state: r.state,
         /** not ready for review: the webhook does not analyze it until it is */
         draft: r.draft,
+        /** an analysis is running (the webhook's, or one started from the page) */
+        analyzing: analyzing(r.analyzingSince),
         additions: r.additions,
         deletions: r.deletions,
         openedByVeriqa: r.openedByVeriqa,
@@ -207,6 +219,9 @@ export class PrImpactService {
       url: pr.url,
       state: pr.state,
       draft: pr.draft,
+      analyzing: analyzing(pr.analyzingSince),
+      /** why the last analysis failed; null once one succeeds or a new one starts */
+      analyzeError: pr.analyzeError,
       additions: pr.additions,
       deletions: pr.deletions,
       analysis: analysis && {
@@ -251,6 +266,51 @@ export class PrImpactService {
         tests: impacted,
       },
     };
+  }
+
+  /**
+   * Starts an analysis and answers at once: the AI may take minutes, longer than a proxy waits for a reply.
+   * The page follows it through `analyzing` and the realtime event; one already running is not started twice.
+   */
+  async analyzeInBackground(m: Membership, projectId: string, id: string) {
+    const pr = await this.require(projectId, id);
+    if (!analyzing(pr.analyzingSince)) {
+      await this.repo.updatePull(id, {
+        analyzingSince: new Date().toISOString(),
+        analyzeError: null,
+      });
+      void this.tracked(projectId, id, () =>
+        this.analyze(m, projectId, id),
+      ).catch((e: unknown) =>
+        this.log.warn(`Analysis of pull request ${id} failed: ${String(e)}`),
+      );
+    }
+    return this.get(projectId, id);
+  }
+
+  /** Runs an analysis with the pull request marked as analyzing; a failure is kept for the page to show. */
+  async tracked<T>(projectId: string, id: string, work: () => Promise<T>) {
+    await this.repo.updatePull(id, {
+      analyzingSince: new Date().toISOString(),
+      analyzeError: null,
+    });
+    await this.realtime.emitForProject(projectId, 'pull_requests');
+    try {
+      const done = await work();
+      await this.repo.updatePull(id, { analyzingSince: null });
+      return done;
+    } catch (e) {
+      await this.repo.updatePull(id, {
+        analyzingSince: null,
+        analyzeError: (e instanceof Error ? e.message : String(e)).slice(
+          0,
+          500,
+        ),
+      });
+      throw e;
+    } finally {
+      await this.realtime.emitForProject(projectId, 'pull_requests');
+    }
   }
 
   /**

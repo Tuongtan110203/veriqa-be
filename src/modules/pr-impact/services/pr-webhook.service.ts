@@ -186,12 +186,10 @@ export class PrWebhookService implements OnModuleDestroy {
       // turned back into a draft while it waited: analyzed once it is ready again
       if (!synced || synced.draft) return;
       const id = synced.id;
+      const member = { ...owner, role: owner.role };
       try {
-        const done = await this.impact.analyze(
-          { ...owner, role: owner.role },
-          projectId,
-          id,
-          { reuse: true },
+        const done = await this.impact.tracked(projectId, id, () =>
+          this.impact.analyze(member, projectId, id, { reuse: true }),
         );
         // the token may not be allowed to write statuses: the analysis still counts
         await this.actions

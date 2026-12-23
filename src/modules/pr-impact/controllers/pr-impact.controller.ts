@@ -138,14 +138,20 @@ export class PrImpactController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Work out risk and affected tests from the changed files (member+)',
+      'Work out risk and affected tests from the changed files (member+). With background=true it answers at once with analyzing: true; the result arrives on the pull request.',
   })
+  @ApiQuery({ name: 'background', required: false, type: Boolean })
   analyze(
     @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Param('id', prId) id: string,
+    @Query('background') background?: string,
   ) {
-    return this.prs.analyze(m, projectId, id);
+    return background === 'true'
+      ? this.prs.analyzeInBackground(m, projectId, id)
+      : this.prs.tracked(projectId, id, () =>
+          this.prs.analyze(m, projectId, id),
+        );
   }
 
   @Post(':id/proposed/accept-all')

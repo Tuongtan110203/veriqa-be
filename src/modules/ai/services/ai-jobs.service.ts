@@ -7,7 +7,12 @@ import {
 } from '../../realtime/realtime.service';
 import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { AiCatalog } from '../catalog';
-import { LlmClient, LlmError, type LlmRequest } from '../llm-client';
+import {
+  LlmClient,
+  LlmError,
+  LlmShapeError,
+  type LlmRequest,
+} from '../llm-client';
 import {
   type AiJobKind,
   type AiJobRow,
@@ -126,10 +131,17 @@ export class AiJobsService implements OnApplicationBootstrap {
         res.outputTokens,
       );
       const parsed = schema.safeParse(res.json);
-      if (!parsed.success)
-        throw new LlmError(
-          'The AI reply did not have the expected shape. Please try again.',
+      if (!parsed.success) {
+        // name the first field that did not fit, so a failure can be traced
+        const issue = parsed.error.issues[0];
+        const at = issue?.path.length ? issue.path.join('.') : 'reply';
+        this.log.warn(
+          `AI job ${jobId}: reply did not fit at ${at}: ${issue?.message ?? ''}`,
         );
+        throw new LlmShapeError(
+          `The AI reply did not have the expected shape (${at}). Please try again.`,
+        );
+      }
       return parsed.data;
     };
     try {

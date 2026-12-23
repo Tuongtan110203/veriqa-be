@@ -1087,41 +1087,6 @@ export const bugs = pgTable("bugs", {
 	unique("bugs_project_id_number_key").on(table.number, table.projectId),
 ]);
 
-export const pullRequests = pgTable("pull_requests", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	projectId: uuid("project_id").notNull(),
-	repo: text().notNull(),
-	number: integer().notNull(),
-	title: text().notNull(),
-	branch: text().notNull(),
-	baseBranch: text("base_branch").notNull(),
-	headSha: text("head_sha").notNull(),
-	authorLogin: text("author_login").notNull(),
-	url: text().notNull(),
-	state: prState().default('open').notNull(),
-	additions: integer().default(0).notNull(),
-	deletions: integer().default(0).notNull(),
-	openedByVeriqa: boolean("opened_by_veriqa").default(false).notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	changeSetId: uuid("change_set_id"),
-	changeSetManual: boolean("change_set_manual").default(false).notNull(),
-	draft: boolean().default(false).notNull(),
-}, (table) => [
-	index("pull_requests_change_set_idx").using("btree", table.changeSetId.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.changeSetId],
-			foreignColumns: [prChangeSets.id],
-			name: "pull_requests_change_set_id_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.projectId],
-			foreignColumns: [projects.id],
-			name: "pull_requests_project_id_fkey"
-		}).onDelete("cascade"),
-	unique("pull_requests_project_id_repo_number_key").on(table.number, table.projectId, table.repo),
-]);
-
 export const assistantConversations = pgTable("assistant_conversations", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	workspaceId: uuid("workspace_id").notNull(),
@@ -1273,6 +1238,43 @@ export const prProposedTests = pgTable("pr_proposed_tests", {
 			foreignColumns: [testCases.id],
 			name: "pr_proposed_tests_test_case_id_fkey"
 		}).onDelete("set null"),
+]);
+
+export const pullRequests = pgTable("pull_requests", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	repo: text().notNull(),
+	number: integer().notNull(),
+	title: text().notNull(),
+	branch: text().notNull(),
+	baseBranch: text("base_branch").notNull(),
+	headSha: text("head_sha").notNull(),
+	authorLogin: text("author_login").notNull(),
+	url: text().notNull(),
+	state: prState().default('open').notNull(),
+	additions: integer().default(0).notNull(),
+	deletions: integer().default(0).notNull(),
+	openedByVeriqa: boolean("opened_by_veriqa").default(false).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	changeSetId: uuid("change_set_id"),
+	changeSetManual: boolean("change_set_manual").default(false).notNull(),
+	draft: boolean().default(false).notNull(),
+	analyzingSince: timestamp("analyzing_since", { withTimezone: true, mode: 'string' }),
+	analyzeError: text("analyze_error"),
+}, (table) => [
+	index("pull_requests_change_set_idx").using("btree", table.changeSetId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.changeSetId],
+			foreignColumns: [prChangeSets.id],
+			name: "pull_requests_change_set_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "pull_requests_project_id_fkey"
+		}).onDelete("cascade"),
+	unique("pull_requests_project_id_repo_number_key").on(table.number, table.projectId, table.repo),
 ]);
 
 export const failureClusters = pgTable("failure_clusters", {
