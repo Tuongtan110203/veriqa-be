@@ -11,6 +11,12 @@ export const WorkspaceErrors = {
       'WORKSPACE_NOT_FOUND',
       'Workspace not found.',
     ),
+  suspended: () =>
+    new AppException(
+      HttpStatus.LOCKED,
+      'WORKSPACE_SUSPENDED',
+      'This workspace is suspended. Contact support to restore it.',
+    ),
   insufficientRole: (min: MemberRole) =>
     new AppException(
       HttpStatus.FORBIDDEN,

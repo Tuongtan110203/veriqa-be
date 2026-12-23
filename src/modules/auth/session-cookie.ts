@@ -26,6 +26,21 @@ export class SessionCookie {
     res.clearCookie(this.cfg.sessionCookie, this.options());
   }
 
+  readAdmin(req: Request): string | undefined {
+    return (req.cookies as Record<string, string | undefined> | undefined)?.[
+      this.cfg.adminSessionCookie
+    ];
+  }
+
+  /** The admin site's cookie: always ends with the browser session. */
+  writeAdmin(res: Response, session: IssuedSession): void {
+    res.cookie(this.cfg.adminSessionCookie, session.token, this.options());
+  }
+
+  clearAdmin(res: Response): void {
+    res.clearCookie(this.cfg.adminSessionCookie, this.options());
+  }
+
   readSsoState(req: Request): string | undefined {
     return (req.cookies as Record<string, string | undefined> | undefined)?.[
       this.cfg.ssoStateCookie

@@ -5,7 +5,7 @@ import {
   type Executor,
   InjectDb,
 } from '../../../db/database.module';
-import { users, workspaceMembers } from '../../../db/schema';
+import { users, workspaceMembers, workspaces } from '../../../db/schema';
 import type { Membership, MemberRole } from '../roles';
 
 const m = workspaceMembers;
@@ -28,6 +28,16 @@ export class MembersRepository {
       .where(key(workspaceId, userId))
       .limit(1);
     return row;
+  }
+
+  /** Suspended by an admin of the platform: nobody works in it until it is restored. */
+  async suspended(workspaceId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ at: workspaces.suspendedAt })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    return !!row?.at;
   }
 
   async add(

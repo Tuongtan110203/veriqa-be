@@ -199,6 +199,25 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Admin site (admin-veriqa.xyz)**, user's calls: DB flag, own UI, full control, code inside Veriqa-FE.
+  `0034_platform_admin.sql` (dev + test): `users.is_platform_admin/locked_at/locked_reason`, `workspaces.suspended_at/_reason`,
+  `sessions.kind` (app|admin|impersonation) + `impersonated_by` + `created_at`, `admin_actions` log. First admins from
+  `PLATFORM_ADMIN_EMAILS` at boot (only adds). BE `src/modules/admin/`: `/admin/auth/login|logout|me` with its own cookie
+  `veriqa_admin_session` (a product session never opens /admin/*), `/admin/overview|health|users|workspaces|projects|ai/jobs|
+  ai/stats|billing/orders|activity|actions`; lock (all sessions end, login → 403 ACCOUNT_LOCKED), sign out, grant/revoke admin
+  (never the last one, never yourself), delete user (AccountService.deleteByAdmin), plan by hand, suspend (members get 423
+  WORKSPACE_SUSPENDED via WorkspaceAccessService) / restore, delete workspace/project. "View as user": 1 h impersonation session
+  next to the user's own (one-session rule is per kind), handed over by a 60 s one-time code in memory → product
+  `/impersonate?code=` → `POST /auth/impersonation`; `/me` returns `impersonation`, FE shows an amber banner with Stop.
+  FE: `app/admin/*` + `components/admin/*`, `proxy.ts` rewrites every path to /admin on `ADMIN_HOST` and 404s /admin elsewhere
+  (no ADMIN_HOST = dev, /admin anywhere). The admin site calls the API through `/admin-api` (next.config rewrite to
+  `API_INTERNAL_URL`, baked at build) so its cookie is first-party on another domain. Deploy: `ADMIN_DOMAIN` in Caddy/compose.
+  Admin account: `npm run admin:create` (ADMIN_EMAIL/ADMIN_PASSWORD/ADMIN_NAME; creates or resets, verified + admin + unlocked;
+  on the server `docker compose run --rm -e … migrate npm run admin:create`). The user chose admin@veriqa.xyz. admin-veriqa.xyz is
+  NOT registered (2026-12-23); veriqa.xyz DNS is on Cloudflare (api = 221.121.1.229, DNS only) → admin.veriqa.xyz suggested.
+  Checked in a browser on the test DB (login, overview, lock/unlock, impersonation, suspend/restore, every page). Not done: the
+  product does not explain a suspended workspace beyond the API error.
+
 - 2026-12-23 — PR Impact reads tests **live**: `impacted()` skips deleted cases, list `selectedTests` is counted now
   (`directCounts`), and each `change.covered` carries `testCaseId` + `title` (deleted ones dropped). Links to a case go to
   `/test-cases?project=&open=<id>&q=<code>` — the Test Cases page switches to Table and searches the code. The stored
@@ -450,7 +469,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0033 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0034 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

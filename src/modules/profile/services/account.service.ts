@@ -37,6 +37,22 @@ export class AccountService {
     };
   }
 
+  /**
+   * An admin of the platform deletes the account: no password; workspaces only this user is in go with it.
+   * Refused while the user is the only owner of a workspace others still use (delete or hand it over first).
+   */
+  async deleteByAdmin(userId: string) {
+    const plan = await this.deletionPlan(userId);
+    if (plan.blockedBy.length)
+      throw ProfileErrors.ownsSharedWorkspace(
+        plan.blockedBy.map((w) => w.name),
+      );
+    await this.remove(
+      userId,
+      plan.removes.map((w) => w.id),
+    );
+  }
+
   async delete(userId: string, password: string) {
     const hash = await this.repo.passwordHash(userId);
     if (!hash || !(await this.hasher.verify(password, hash)))
@@ -47,7 +63,13 @@ export class AccountService {
         plan.blockedBy.map((w) => w.name),
       );
 
-    const ids = plan.removes.map((w) => w.id);
+    await this.remove(
+      userId,
+      plan.removes.map((w) => w.id),
+    );
+  }
+
+  private async remove(userId: string, ids: string[]) {
     const keys = (
       await Promise.all(ids.map((id) => this.files.ofWorkspace(id)))
     ).flat();

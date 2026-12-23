@@ -1,0 +1,383 @@
+import { Injectable } from '@nestjs/common';
+import { type SQL, sql } from 'drizzle-orm';
+import {
+  type Database,
+  type Executor,
+  InjectDb,
+} from '../../../db/database.module';
+
+type Row = Record<string, unknown>;
+export type Page = { page: number; pageSize: number };
+
+const offset = (p: Page) => (p.page - 1) * p.pageSize;
+const like = (q: string) => `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+
+/** Everything the admin site reads across workspaces: only here, never in the product's repositories. */
+@Injectable()
+export class AdminRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  private async rows<T = Row>(q: SQL, db: Executor = this.db): Promise<T[]> {
+    return (await db.execute(q)).rows as T[];
+  }
+
+  private async page<T = Row>(base: SQL, order: SQL, p: Page) {
+    const [items, total] = await Promise.all([
+      this.rows<T>(
+        sql`${base} ${order} limit ${p.pageSize} offset ${offset(p)}`,
+      ),
+      this.rows<{ n: number }>(
+        sql`select count(*)::int as n from (${base}) as counted`,
+      ),
+    ]);
+    return { items, total: total[0]?.n ?? 0 };
+  }
+
+  // ── overview ──
+
+  async totals() {
+    const [row] = await this.rows(sql`
+      select
+        (select count(*)::int from users) as users,
+        (select count(*)::int from users where created_at > now() - interval '7 days') as "usersNew7d",
+        (select count(distinct user_id)::int from sessions where expires > now() and kind <> 'admin') as "usersSignedIn",
+        (select count(*)::int from users where locked_at is not null) as "usersLocked",
+        (select count(*)::int from workspaces) as workspaces,
+        (select count(*)::int from workspaces where suspended_at is not null) as "workspacesSuspended",
+        (select count(*)::int from workspaces where plan <> 'free') as "workspacesPaid",
+        (select count(*)::int from projects) as projects,
+        (select count(*)::int from test_cases where deleted_at is null) as "testCases",
+        (select count(*)::int from test_runs) as runs,
+        (select count(*)::int from bugs) as bugs,
+        (select count(*)::int from pull_requests) as "pullRequests",
+        (select coalesce(sum(cost_usd), 0)::float from ai_jobs where created_at > date_trunc('month', now())) as "aiCostMonthUsd",
+        (select count(*)::int from ai_jobs where created_at > now() - interval '1 day') as "aiJobs24h",
+        (select count(*)::int from ai_jobs where status = 'failed' and created_at > now() - interval '1 day') as "aiFailed24h",
+        (select coalesce(sum(amount_vnd), 0)::bigint from billing_orders where status = 'paid' and paid_at > date_trunc('month', now())) as "revenueMonthVnd"`);
+    return row;
+  }
+
+  /** One row per day of the window, empty days included. */
+  daily(days: number) {
+    return this.rows(sql`
+      with d as (
+        select generate_series(current_date - (${days - 1})::int, current_date, interval '1 day')::date as day)
+      select d.day::text as day,
+        (select count(*)::int from users u where u.created_at::date = d.day) as "signUps",
+        (select count(*)::int from workspaces w where w.created_at::date = d.day) as workspaces,
+        (select count(*)::int from test_runs r where r.created_at::date = d.day) as runs,
+        (select count(*)::int from ai_jobs j where j.created_at::date = d.day) as "aiJobs",
+        (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j where j.created_at::date = d.day) as "aiCostUsd"
+      from d order by d.day`);
+  }
+
+  // ── users ──
+
+  users(q: string, status: string, p: Page) {
+    const base = sql`
+      select u.id, u.email, u.name, u.avatar_url as "avatarUrl", u.created_at as "createdAt",
+        u.email_verified_at as "emailVerifiedAt", u.locked_at as "lockedAt", u.is_platform_admin as "isAdmin",
+        (select count(*)::int from workspace_members m where m.user_id = u.id) as workspaces,
+        (select max(s.created_at) from sessions s where s.user_id = u.id and s.kind = 'app') as "lastSignInAt"
+      from users u
+      where (${q} = '' or u.email ilike ${like(q)} or u.name ilike ${like(q)})
+        and (${status} = '' or (${status} = 'locked' and u.locked_at is not null)
+          or (${status} = 'admin' and u.is_platform_admin)
+          or (${status} = 'unverified' and u.email_verified_at is null))`;
+    return this.page(base, sql`order by u.created_at desc`, p);
+  }
+
+  async user(id: string) {
+    const [user] = await this.rows(sql`
+      select u.id, u.email, u.name, u.avatar_url as "avatarUrl", u.created_at as "createdAt",
+        u.email_verified_at as "emailVerifiedAt", u.locked_at as "lockedAt", u.locked_reason as "lockedReason",
+        u.is_platform_admin as "isAdmin", u.locale, u.timezone, u.password_hash is not null as "hasPassword",
+        (select count(*)::int from sessions s where s.user_id = u.id and s.expires > now() and s.kind = 'app') as "activeSessions",
+        (select max(s.created_at) from sessions s where s.user_id = u.id and s.kind = 'app') as "lastSignInAt",
+        (select coalesce(json_agg(a.provider), '[]'::json) from accounts a where a.user_id = u.id) as providers
+      from users u where u.id = ${id}`);
+    if (!user) return null;
+    const workspaces = await this.rows(sql`
+      select w.id, w.name, w.slug, w.plan, w.suspended_at as "suspendedAt", m.role, m.joined_at as "joinedAt",
+        (select count(*)::int from workspace_members o where o.workspace_id = w.id) as members
+      from workspace_members m join workspaces w on w.id = m.workspace_id
+      where m.user_id = ${id} order by m.joined_at`);
+    return { ...user, workspaces };
+  }
+
+  async userBrief(id: string) {
+    const [row] = await this.rows<{
+      id: string;
+      email: string;
+      name: string;
+      isAdmin: boolean;
+      lockedAt: string | null;
+    }>(
+      sql`select id, email, name, is_platform_admin as "isAdmin", locked_at as "lockedAt" from users where id = ${id}`,
+    );
+    return row;
+  }
+
+  async setLocked(id: string, reason: string | null) {
+    await this.db.execute(
+      reason === null
+        ? sql`update users set locked_at = null, locked_reason = null where id = ${id}`
+        : sql`update users set locked_at = now(), locked_reason = ${reason} where id = ${id}`,
+    );
+  }
+
+  async setAdmin(id: string, isAdmin: boolean) {
+    await this.db.execute(
+      sql`update users set is_platform_admin = ${isAdmin} where id = ${id}`,
+    );
+  }
+
+  async adminCount() {
+    const [row] = await this.rows<{ n: number }>(
+      sql`select count(*)::int as n from users where is_platform_admin and locked_at is null`,
+    );
+    return row?.n ?? 0;
+  }
+
+  /** The first admins, from the server's configuration: only ever adds the flag, never removes it. */
+  async grantByEmail(emails: string[]) {
+    if (!emails.length) return;
+    await this.db.execute(sql`
+      update users set is_platform_admin = true
+      where lower(email) in (${sql.join(
+        emails.map((e) => sql`${e.toLowerCase()}`),
+        sql`, `,
+      )}) and not is_platform_admin`);
+  }
+
+  async deleteSessions(userId: string, kind?: string) {
+    await this.db.execute(
+      kind
+        ? sql`delete from sessions where user_id = ${userId} and kind = ${kind}`
+        : sql`delete from sessions where user_id = ${userId}`,
+    );
+  }
+
+  /** Workspaces this user owns that someone else also belongs to: deleting the user would orphan them. */
+  sharedOwned(userId: string) {
+    return this.rows<{ id: string; name: string }>(sql`
+      select w.id, w.name from workspaces w
+      join workspace_members m on m.workspace_id = w.id and m.user_id = ${userId} and m.role = 'owner'
+      where exists (select 1 from workspace_members o where o.workspace_id = w.id and o.user_id <> ${userId})
+        and not exists (select 1 from workspace_members o2 where o2.workspace_id = w.id and o2.role = 'owner' and o2.user_id <> ${userId})`);
+  }
+
+  // ── workspaces ──
+
+  workspaces(q: string, plan: string, status: string, p: Page) {
+    const base = sql`
+      select w.id, w.name, w.slug, w.plan, w.plan_cycle as "planCycle", w.plan_expires_at as "planExpiresAt",
+        w.created_at as "createdAt", w.suspended_at as "suspendedAt",
+        (select u.email from workspace_members m join users u on u.id = m.user_id
+          where m.workspace_id = w.id and m.role = 'owner' order by m.joined_at limit 1) as "ownerEmail",
+        (select count(*)::int from workspace_members m where m.workspace_id = w.id) as members,
+        (select count(*)::int from projects p where p.workspace_id = w.id) as projects,
+        (select count(*)::int from test_cases c join projects p on p.id = c.project_id
+          where p.workspace_id = w.id and c.deleted_at is null) as "testCases",
+        (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j
+          where j.workspace_id = w.id and j.created_at > date_trunc('month', now())) as "aiCostMonthUsd"
+      from workspaces w
+      where (${q} = '' or w.name ilike ${like(q)} or w.slug ilike ${like(q)})
+        and (${plan} = '' or w.plan::text = ${plan})
+        and (${status} = '' or (${status} = 'suspended' and w.suspended_at is not null)
+          or (${status} = 'active' and w.suspended_at is null))`;
+    return this.page(base, sql`order by w.created_at desc`, p);
+  }
+
+  async workspace(id: string) {
+    const [ws] = await this.rows(sql`
+      select w.id, w.name, w.slug, w.plan, w.plan_cycle as "planCycle", w.plan_expires_at as "planExpiresAt",
+        w.created_at as "createdAt", w.suspended_at as "suspendedAt", w.suspended_reason as "suspendedReason",
+        w.sso_domain as "ssoDomain", w.ai_model as "aiModel",
+        (select count(*)::int from test_runs r join projects p on p.id = r.project_id where p.workspace_id = w.id) as runs,
+        (select count(*)::int from bugs b join projects p on p.id = b.project_id where p.workspace_id = w.id) as bugs,
+        (select count(*)::int from ai_jobs j where j.workspace_id = w.id and j.created_at > date_trunc('month', now())) as "aiJobsMonth",
+        (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j where j.workspace_id = w.id and j.created_at > date_trunc('month', now())) as "aiCostMonthUsd"
+      from workspaces w where w.id = ${id}`);
+    if (!ws) return null;
+    const [members, projects, orders] = await Promise.all([
+      this.rows(sql`
+        select u.id, u.email, u.name, m.role, m.joined_at as "joinedAt", u.locked_at as "lockedAt"
+        from workspace_members m join users u on u.id = m.user_id
+        where m.workspace_id = ${id}
+        order by case m.role when 'owner' then 0 when 'admin' then 1 when 'member' then 2 else 3 end, m.joined_at`),
+      this.projectRows(sql`p.workspace_id = ${id}`, 200, 0),
+      this.rows(sql`
+        select o.id, o.order_code as "orderCode", o.plan, o.cycle, o.amount_vnd as "amountVnd", o.status,
+          o.paid_at as "paidAt", o.created_at as "createdAt"
+        from billing_orders o where o.workspace_id = ${id} order by o.created_at desc limit 50`),
+    ]);
+    return { ...ws, members, projects, orders };
+  }
+
+  async workspaceBrief(id: string) {
+    const [row] = await this.rows<{ id: string; name: string }>(
+      sql`select id, name from workspaces where id = ${id}`,
+    );
+    return row;
+  }
+
+  async setPlan(
+    id: string,
+    plan: string,
+    cycle: string | null,
+    expiresAt: string | null,
+  ) {
+    await this.db.execute(sql`
+      update workspaces set plan = ${plan}::workspace_plan, plan_cycle = ${cycle},
+        plan_expires_at = ${expiresAt}::timestamptz, updated_at = now()
+      where id = ${id}`);
+  }
+
+  async setSuspended(id: string, reason: string | null) {
+    await this.db.execute(
+      reason === null
+        ? sql`update workspaces set suspended_at = null, suspended_reason = null where id = ${id}`
+        : sql`update workspaces set suspended_at = now(), suspended_reason = ${reason} where id = ${id}`,
+    );
+  }
+
+  // ── projects ──
+
+  private projectRows(where: SQL, limit: number, skip: number) {
+    return this.rows(sql`
+      select p.id, p.key, p.name, p.workspace_id as "workspaceId", w.name as "workspaceName",
+        p.archived_at as "archivedAt", p.created_at as "createdAt",
+        (select count(*)::int from test_cases c where c.project_id = p.id and c.deleted_at is null) as "testCases",
+        (select count(*)::int from test_runs r where r.project_id = p.id) as runs,
+        (select count(*)::int from bugs b where b.project_id = p.id) as bugs,
+        (select max(r.created_at) from test_runs r where r.project_id = p.id) as "lastRunAt"
+      from projects p join workspaces w on w.id = p.workspace_id
+      where ${where}
+      order by p.created_at desc limit ${limit} offset ${skip}`);
+  }
+
+  async projects(q: string, p: Page) {
+    const where = sql`(${q} = '' or p.name ilike ${like(q)} or p.key ilike ${like(q)} or w.name ilike ${like(q)})`;
+    const [items, total] = await Promise.all([
+      this.projectRows(where, p.pageSize, offset(p)),
+      this.rows<{ n: number }>(
+        sql`select count(*)::int as n from projects p join workspaces w on w.id = p.workspace_id where ${where}`,
+      ),
+    ]);
+    return { items, total: total[0]?.n ?? 0 };
+  }
+
+  async projectBrief(id: string) {
+    const [row] = await this.rows<{
+      id: string;
+      key: string;
+      name: string;
+      workspaceId: string;
+    }>(
+      sql`select id, key, name, workspace_id as "workspaceId" from projects where id = ${id}`,
+    );
+    return row;
+  }
+
+  // ── AI ──
+
+  aiJobs(
+    f: { status: string; kind: string; workspaceId: string; model: string },
+    p: Page,
+  ) {
+    const base = sql`
+      select j.id, j.kind, j.status, j.model, j.input_tokens as "inputTokens", j.output_tokens as "outputTokens",
+        j.cost_usd::float as "costUsd", j.error, j.created_at as "createdAt", j.started_at as "startedAt",
+        j.finished_at as "finishedAt",
+        extract(epoch from (j.finished_at - j.started_at))::float as seconds,
+        j.workspace_id as "workspaceId", w.name as "workspaceName", u.email as "requestedBy"
+      from ai_jobs j
+      left join workspaces w on w.id = j.workspace_id
+      left join users u on u.id = j.requested_by
+      where (${f.status} = '' or j.status::text = ${f.status})
+        and (${f.kind} = '' or j.kind::text = ${f.kind})
+        and (${f.workspaceId} = '' or j.workspace_id::text = ${f.workspaceId})
+        and (${f.model} = '' or j.model = ${f.model})`;
+    return this.page(base, sql`order by j.created_at desc`, p);
+  }
+
+  /** By model and by kind over the window: how many, how slow, how costly, how often failing. */
+  async aiStats(days: number) {
+    const since = sql`now() - (${days} || ' days')::interval`;
+    const group = (col: SQL) =>
+      this.rows(sql`
+        select ${col} as key, count(*)::int as jobs,
+          count(*) filter (where status = 'failed')::int as failed,
+          coalesce(sum(cost_usd), 0)::float as "costUsd",
+          coalesce(sum(input_tokens), 0)::bigint as "inputTokens",
+          coalesce(sum(output_tokens), 0)::bigint as "outputTokens",
+          avg(extract(epoch from (finished_at - started_at))) filter (where status = 'succeeded')::float as "avgSeconds",
+          percentile_cont(0.95) within group (order by extract(epoch from (finished_at - started_at)))
+            filter (where status = 'succeeded')::float as "p95Seconds"
+        from ai_jobs where created_at > ${since}
+        group by 1 order by jobs desc`);
+    const [byModel, byKind, byWorkspace] = await Promise.all([
+      group(sql`coalesce(model, '—')`),
+      group(sql`kind::text`),
+      this.rows(sql`
+        select j.workspace_id as "workspaceId", coalesce(w.name, '—') as "workspaceName",
+          count(*)::int as jobs, coalesce(sum(j.cost_usd), 0)::float as "costUsd"
+        from ai_jobs j left join workspaces w on w.id = j.workspace_id
+        where j.created_at > ${since}
+        group by 1, 2 order by "costUsd" desc limit 20`),
+    ]);
+    return { byModel, byKind, byWorkspace };
+  }
+
+  // ── billing ──
+
+  orders(status: string, p: Page) {
+    const base = sql`
+      select o.id, o.order_code as "orderCode", o.plan, o.cycle, o.amount_vnd as "amountVnd", o.status,
+        o.provider, o.paid_at as "paidAt", o.created_at as "createdAt",
+        o.workspace_id as "workspaceId", w.name as "workspaceName", u.email as "createdBy"
+      from billing_orders o
+      left join workspaces w on w.id = o.workspace_id
+      left join users u on u.id = o.created_by
+      where (${status} = '' or o.status::text = ${status})`;
+    return this.page(base, sql`order by o.created_at desc`, p);
+  }
+
+  // ── activity ──
+
+  activity(f: { q: string; workspaceId: string }, p: Page) {
+    const base = sql`
+      select a.id, a.action, a.entity_type as "entityType", a.entity_id as "entityId", a.actor_type as "actorType",
+        a.metadata, a.created_at as "createdAt", a.workspace_id as "workspaceId", w.name as "workspaceName",
+        u.email as "actorEmail"
+      from audit_log a
+      left join workspaces w on w.id = a.workspace_id
+      left join users u on u.id = a.actor_user_id
+      where (${f.workspaceId} = '' or a.workspace_id::text = ${f.workspaceId})
+        and (${f.q} = '' or a.action ilike ${like(f.q)} or a.entity_type ilike ${like(f.q)} or u.email ilike ${like(f.q)})`;
+    return this.page(base, sql`order by a.created_at desc`, p);
+  }
+
+  adminActions(p: Page) {
+    const base = sql`
+      select x.id, x.action, x.target_type as "targetType", x.target_id as "targetId", x.target_label as "targetLabel",
+        x.details, x.created_at as "createdAt", u.email as "adminEmail"
+      from admin_actions x left join users u on u.id = x.admin_id`;
+    return this.page(base, sql`order by x.created_at desc`, p);
+  }
+
+  async logAction(a: {
+    adminId: string;
+    action: string;
+    targetType: string;
+    targetId: string | null;
+    targetLabel: string | null;
+    details?: Record<string, unknown>;
+  }) {
+    await this.db.execute(sql`
+      insert into admin_actions (admin_id, action, target_type, target_id, target_label, details)
+      values (${a.adminId}, ${a.action}, ${a.targetType}, ${a.targetId}, ${a.targetLabel},
+        ${JSON.stringify(a.details ?? {})}::jsonb)`);
+  }
+}

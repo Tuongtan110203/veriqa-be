@@ -1,0 +1,42 @@
+import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
+import { HealthModule } from '../health/health.module';
+import { ProfileModule } from '../profile/profile.module';
+import { ProjectsModule } from '../projects/projects.module';
+import { SecurityModule } from '../security/security.module';
+import { UsersModule } from '../users/users.module';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
+import {
+  AdminAuthController,
+  ImpersonationController,
+} from './controllers/admin-auth.controller';
+import { AdminController } from './controllers/admin.controller';
+import { PlatformAdminGuard } from './guards/platform-admin.guard';
+import { AdminRepository } from './repositories/admin.repository';
+import { AdminAuthService } from './services/admin-auth.service';
+import { AdminInsightsService } from './services/admin-insights.service';
+import { AdminUsersService } from './services/admin-users.service';
+import { AdminWorkspacesService } from './services/admin-workspaces.service';
+
+/** The admin site (admin-veriqa.xyz): people who run Veriqa manage every account and workspace. */
+@Module({
+  imports: [
+    AuthModule,
+    HealthModule,
+    ProfileModule,
+    ProjectsModule,
+    SecurityModule,
+    UsersModule,
+    WorkspacesModule,
+  ],
+  controllers: [AdminAuthController, ImpersonationController, AdminController],
+  providers: [
+    AdminRepository,
+    PlatformAdminGuard,
+    AdminAuthService,
+    AdminUsersService,
+    AdminWorkspacesService,
+    AdminInsightsService,
+  ],
+})
+export class AdminModule {}

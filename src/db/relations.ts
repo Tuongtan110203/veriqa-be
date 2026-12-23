@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, sessions, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, auditLog, sharedSteps, testSteps, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
+import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, auditLog, sharedSteps, testSteps, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantConversations, healingPolicies, assistantMessages, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, sessions, adminActions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
 
 export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
 	testCase: one(testCases, {
@@ -60,13 +60,11 @@ export const testCasesRelations = relations(testCases, ({one, many}) => ({
 export const usersRelations = relations(users, ({many}) => ({
 	generatedCases: many(generatedCases),
 	apiTokens: many(apiTokens),
-	workspaces: many(workspaces),
 	integrations: many(integrations),
 	testRuns: many(testRuns),
 	requirements: many(requirements),
 	aiJobs: many(aiJobs),
 	externalIssues: many(externalIssues),
-	sessions: many(sessions),
 	resultSteps: many(resultSteps),
 	mcpServerSettings: many(mcpServerSettings),
 	notifications: many(notifications),
@@ -139,6 +137,14 @@ export const usersRelations = relations(users, ({many}) => ({
 	projectCiConnections: many(projectCiConnections),
 	assistantActions: many(assistantActions),
 	prImpactSettings: many(prImpactSettings),
+	workspaces: many(workspaces),
+	sessions_impersonatedBy: many(sessions, {
+		relationName: "sessions_impersonatedBy_users_id"
+	}),
+	sessions_userId: many(sessions, {
+		relationName: "sessions_userId_users_id"
+	}),
+	adminActions: many(adminActions),
 	projectStars: many(projectStars),
 	workspaceMembers: many(workspaceMembers),
 	notificationPreferences: many(notificationPreferences),
@@ -227,10 +233,6 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 
 export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	apiTokens: many(apiTokens),
-	user: one(users, {
-		fields: [workspaces.createdBy],
-		references: [users.id]
-	}),
 	integrations: many(integrations),
 	aiJobs: many(aiJobs),
 	mcpServerSettings: many(mcpServerSettings),
@@ -244,6 +246,10 @@ export const workspacesRelations = relations(workspaces, ({one, many}) => ({
 	billingOrders: many(billingOrders),
 	oauthCodes: many(oauthCodes),
 	assistantActions: many(assistantActions),
+	user: one(users, {
+		fields: [workspaces.createdBy],
+		references: [users.id]
+	}),
 	workspaceMembers: many(workspaceMembers),
 	notificationPreferences: many(notificationPreferences),
 }));
@@ -373,13 +379,6 @@ export const externalIssuesRelations = relations(externalIssues, ({one}) => ({
 	project: one(projects, {
 		fields: [externalIssues.projectId],
 		references: [projects.id]
-	}),
-}));
-
-export const sessionsRelations = relations(sessions, ({one}) => ({
-	user: one(users, {
-		fields: [sessions.userId],
-		references: [users.id]
 	}),
 }));
 
@@ -1171,6 +1170,26 @@ export const prImpactSettingsRelations = relations(prImpactSettings, ({one}) => 
 	}),
 	user: one(users, {
 		fields: [prImpactSettings.updatedBy],
+		references: [users.id]
+	}),
+}));
+
+export const sessionsRelations = relations(sessions, ({one}) => ({
+	user_impersonatedBy: one(users, {
+		fields: [sessions.impersonatedBy],
+		references: [users.id],
+		relationName: "sessions_impersonatedBy_users_id"
+	}),
+	user_userId: one(users, {
+		fields: [sessions.userId],
+		references: [users.id],
+		relationName: "sessions_userId_users_id"
+	}),
+}));
+
+export const adminActionsRelations = relations(adminActions, ({one}) => ({
+	user: one(users, {
+		fields: [adminActions.adminId],
 		references: [users.id]
 	}),
 }));

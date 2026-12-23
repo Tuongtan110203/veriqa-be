@@ -45,7 +45,7 @@ export class ProfileController {
   })
   @ApiResponse({ status: 401, description: 'UNAUTHENTICATED' })
   me(@CurrentUser() user: AuthUser) {
-    return this.profile.me(user.id);
+    return this.profile.me(user.id, user.impersonatedBy ?? null);
   }
 
   @Patch()

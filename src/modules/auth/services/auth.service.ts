@@ -151,6 +151,7 @@ export class AuthService {
       ? await this.hasher.verify(password, user.passwordHash)
       : await this.hasher.verifyDummy(password);
     if (!user || !ok) throw AuthErrors.invalidCredentials();
+    if (user.lockedAt) throw AuthErrors.accountLocked();
 
     if (!user.emailVerifiedAt) {
       await this.verification.sendCodeIfAllowed(user.email, user.name);

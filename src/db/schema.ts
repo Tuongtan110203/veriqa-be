@@ -1,4 +1,4 @@
-import { pgTable, unique, check, uuid, text, timestamp, index, foreignKey, real, jsonb, integer, smallint, uniqueIndex, bigint, numeric, boolean, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, unique, integer, smallint, uniqueIndex, bigint, boolean, numeric, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
 import { citext } from "./types"
 import { sql } from "drizzle-orm"
 
@@ -51,24 +51,6 @@ export const visualCheckStatus = pgEnum("visual_check_status", ['running', 'done
 export const visualStatus = pgEnum("visual_status", ['new', 'changed', 'passed', 'approved', 'rejected'])
 export const workspacePlan = pgEnum("workspace_plan", ['free', 'team', 'business', 'enterprise'])
 
-
-export const users = pgTable("users", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	email: citext("email").notNull(),
-	name: text().notNull(),
-	avatarUrl: text("avatar_url"),
-	color: text(),
-	passwordHash: text("password_hash"),
-	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
-	locale: text().default('en').notNull(),
-	theme: text().default('system').notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	timezone: text(),
-}, (table) => [
-	unique("users_email_key").on(table.email),
-	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
-]);
 
 export const generatedCases = pgTable("generated_cases", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
@@ -136,31 +118,6 @@ export const apiTokens = pgTable("api_tokens", {
 			name: "api_tokens_workspace_id_fkey"
 		}).onDelete("cascade"),
 	unique("api_tokens_token_hash_key").on(table.tokenHash),
-]);
-
-export const workspaces = pgTable("workspaces", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	slug: citext("slug").notNull(),
-	name: text().notNull(),
-	plan: workspacePlan().default('free').notNull(),
-	color: text(),
-	ssoDomain: citext("sso_domain"),
-	createdBy: uuid("created_by"),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	logoKey: text("logo_key"),
-	planCycle: text("plan_cycle"),
-	planExpiresAt: timestamp("plan_expires_at", { withTimezone: true, mode: 'string' }),
-	aiModel: text("ai_model"),
-}, (table) => [
-	foreignKey({
-			columns: [table.createdBy],
-			foreignColumns: [users.id],
-			name: "workspaces_created_by_fkey"
-		}).onDelete("set null"),
-	unique("workspaces_slug_key").on(table.slug),
-	unique("workspaces_sso_domain_key").on(table.ssoDomain),
-	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
 ]);
 
 export const integrations = pgTable("integrations", {
@@ -306,6 +263,27 @@ export const requirements = pgTable("requirements", {
 	check("requirements_progress_check", sql`(progress >= 0) AND (progress <= 100)`),
 ]);
 
+export const users = pgTable("users", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	email: citext("email").notNull(),
+	name: text().notNull(),
+	avatarUrl: text("avatar_url"),
+	color: text(),
+	passwordHash: text("password_hash"),
+	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
+	locale: text().default('en').notNull(),
+	theme: text().default('system').notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	timezone: text(),
+	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
+	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
+	lockedReason: text("locked_reason"),
+}, (table) => [
+	unique("users_email_key").on(table.email),
+	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
+]);
+
 export const aiJobs = pgTable("ai_jobs", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	workspaceId: uuid("workspace_id").notNull(),
@@ -374,19 +352,6 @@ export const externalIssues = pgTable("external_issues", {
 			name: "external_issues_project_id_fkey"
 		}).onDelete("cascade"),
 	unique("external_issues_provider_external_key_key").on(table.externalKey, table.provider),
-]);
-
-export const sessions = pgTable("sessions", {
-	sessionToken: text("session_token").primaryKey().notNull(),
-	userId: uuid("user_id").notNull(),
-	expires: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
-}, (table) => [
-	index("sessions_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops")),
-	foreignKey({
-			columns: [table.userId],
-			foreignColumns: [users.id],
-			name: "sessions_user_id_fkey"
-		}).onDelete("cascade"),
 ]);
 
 export const resultSteps = pgTable("result_steps", {
@@ -2213,6 +2178,73 @@ export const prImpactSettings = pgTable("pr_impact_settings", {
 			columns: [table.updatedBy],
 			foreignColumns: [users.id],
 			name: "pr_impact_settings_updated_by_fkey"
+		}).onDelete("set null"),
+]);
+
+export const workspaces = pgTable("workspaces", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	slug: citext("slug").notNull(),
+	name: text().notNull(),
+	plan: workspacePlan().default('free').notNull(),
+	color: text(),
+	ssoDomain: citext("sso_domain"),
+	createdBy: uuid("created_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	logoKey: text("logo_key"),
+	planCycle: text("plan_cycle"),
+	planExpiresAt: timestamp("plan_expires_at", { withTimezone: true, mode: 'string' }),
+	aiModel: text("ai_model"),
+	suspendedAt: timestamp("suspended_at", { withTimezone: true, mode: 'string' }),
+	suspendedReason: text("suspended_reason"),
+}, (table) => [
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "workspaces_created_by_fkey"
+		}).onDelete("set null"),
+	unique("workspaces_slug_key").on(table.slug),
+	unique("workspaces_sso_domain_key").on(table.ssoDomain),
+	check("workspaces_logo_key_check", sql`(logo_key IS NULL) OR (length(logo_key) <= 300)`),
+]);
+
+export const sessions = pgTable("sessions", {
+	sessionToken: text("session_token").primaryKey().notNull(),
+	userId: uuid("user_id").notNull(),
+	expires: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
+	kind: text().default('app').notNull(),
+	impersonatedBy: uuid("impersonated_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("sessions_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops")),
+	foreignKey({
+			columns: [table.impersonatedBy],
+			foreignColumns: [users.id],
+			name: "sessions_impersonated_by_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "sessions_user_id_fkey"
+		}).onDelete("cascade"),
+	check("sessions_kind_check", sql`kind = ANY (ARRAY['app'::text, 'admin'::text, 'impersonation'::text])`),
+]);
+
+export const adminActions = pgTable("admin_actions", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	adminId: uuid("admin_id"),
+	action: text().notNull(),
+	targetType: text("target_type").notNull(),
+	targetId: text("target_id"),
+	targetLabel: text("target_label"),
+	details: jsonb().default({}).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("admin_actions_created_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.adminId],
+			foreignColumns: [users.id],
+			name: "admin_actions_admin_id_fkey"
 		}).onDelete("set null"),
 ]);
 

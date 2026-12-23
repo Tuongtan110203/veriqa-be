@@ -6,7 +6,13 @@ import {
 import type { Request } from 'express';
 
 /** Who is calling — set on the request by the global SessionGuard. */
-export type AuthUser = { id: string; email: string; name: string };
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  /** set when an admin of the platform is acting as this user */
+  impersonatedBy?: string | null;
+};
 export type AuthedRequest = Request & { user?: AuthUser };
 
 export const IS_PUBLIC = 'auth:isPublic';

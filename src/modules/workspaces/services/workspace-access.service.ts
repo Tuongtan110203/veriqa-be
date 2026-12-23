@@ -24,6 +24,8 @@ export class WorkspaceAccessService {
       ? await this.members.find(workspaceId, userId)
       : undefined;
     if (!membership) throw WorkspaceErrors.notFound();
+    if (await this.members.suspended(workspaceId))
+      throw WorkspaceErrors.suspended();
     if (!Roles.atLeast(membership.role, min))
       throw WorkspaceErrors.insufficientRole(min);
     return membership;

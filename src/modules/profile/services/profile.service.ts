@@ -21,12 +21,20 @@ export class ProfileService {
   ) {}
 
   /** Profile + the workspaces I belong to (what the app shell needs after sign-in). */
-  async me(userId: string) {
-    const [user, workspaces] = await Promise.all([
+  async me(userId: string, impersonatedBy: string | null = null) {
+    const [user, workspaces, admin] = await Promise.all([
       this.users.findProfile(userId),
       this.workspaces.listForUser(userId),
+      impersonatedBy ? this.users.findProfile(impersonatedBy) : null,
     ]);
-    return { user, workspaces };
+    return {
+      user,
+      workspaces,
+      /** an admin of the platform is viewing the product as this user */
+      impersonation: admin
+        ? { admin: { name: admin.name, email: admin.email } }
+        : null,
+    };
   }
 
   update(userId: string, patch: ProfilePatch) {

@@ -6,3 +6,8 @@
 {$API_DOMAIN} {
 	reverse_proxy api:4000
 }
+
+# The admin site: the same web app; it serves /admin for this host and proxies /admin-api to the API.
+{$ADMIN_DOMAIN} {
+	reverse_proxy web:3000
+}

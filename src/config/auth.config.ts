@@ -17,6 +17,8 @@ export const authConfig = registerAs('auth', () => {
     apiUrl: (process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
     secureCookie: process.env.NODE_ENV === 'production',
     sessionCookie: 'veriqa_session',
+    /** the admin site's own session; a product session never opens it */
+    adminSessionCookie: 'veriqa_admin_session',
     ssoStateCookie: 'veriqa_sso_state',
     sessionTtlMs: { remember: 30 * DAY, default: DAY },
     ssoStateTtlMs: 5 * MIN,

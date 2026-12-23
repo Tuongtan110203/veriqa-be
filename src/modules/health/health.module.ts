@@ -9,5 +9,6 @@ import { HealthService } from './services/health.service';
   imports: [MailModule],
   controllers: [HealthController],
   providers: [HealthRepository, HealthService],
+  exports: [HealthService],
 })
 export class HealthModule {}

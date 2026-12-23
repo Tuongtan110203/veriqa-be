@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -7,6 +7,9 @@ import {
 } from '../../../db/database.module';
 import { sessions, users } from '../../../db/schema';
 import type { UserIdentity } from '../../users/repositories/users.repository';
+
+/** app = the product (one per account); admin = the admin site; impersonation = an admin acting as the user. */
+export type SessionKind = 'app' | 'admin' | 'impersonation';
 
 /** Data access for `sessions` (rows are keyed by the HMAC of the cookie token). */
 @Injectable()
@@ -17,40 +20,69 @@ export class SessionsRepository {
     tokenHash: string,
     userId: string,
     expires: Date,
+    kind: SessionKind = 'app',
+    impersonatedBy: string | null = null,
     db: Executor = this.db,
   ) {
     await db.insert(sessions).values({
       sessionToken: tokenHash,
       userId,
       expires: expires.toISOString(),
+      kind,
+      impersonatedBy,
     });
   }
 
   /** The user behind a non-expired session, if any. */
+  /** Of these kinds only; a locked account has no working session. */
   async findActiveUser(
     tokenHash: string,
+    kinds: SessionKind[] = ['app', 'impersonation'],
     db: Executor = this.db,
-  ): Promise<UserIdentity | undefined> {
+  ): Promise<
+    | (UserIdentity & { kind: SessionKind; impersonatedBy: string | null })
+    | undefined
+  > {
     const [row] = await db
-      .select({ id: users.id, email: users.email, name: users.name })
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        kind: sessions.kind,
+        impersonatedBy: sessions.impersonatedBy,
+      })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
       .where(
         and(
           eq(sessions.sessionToken, tokenHash),
           gt(sessions.expires, sql`now()`),
+          inArray(sessions.kind, kinds),
+          isNull(users.lockedAt),
         ),
       )
       .limit(1);
-    return row;
+    return row && { ...row, kind: row.kind as SessionKind };
   }
 
   async delete(tokenHash: string, db: Executor = this.db) {
     await db.delete(sessions).where(eq(sessions.sessionToken, tokenHash));
   }
 
-  async deleteAllForUser(userId: string, db: Executor = this.db) {
-    await db.delete(sessions).where(eq(sessions.userId, userId));
+  /** Every session of the user, or only those of one kind. */
+  async deleteAllForUser(
+    userId: string,
+    db: Executor = this.db,
+    kind?: SessionKind,
+  ) {
+    await db
+      .delete(sessions)
+      .where(
+        and(
+          eq(sessions.userId, userId),
+          kind ? eq(sessions.kind, kind) : undefined,
+        ),
+      );
   }
 
   async deleteAllForUserExcept(

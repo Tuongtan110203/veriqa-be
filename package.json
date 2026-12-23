@@ -22,6 +22,7 @@
     "db:status": "tsx scripts/migrate.ts --status",
     "db:pull": "tsx scripts/pull.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "admin:create": "tsx scripts/create-admin.ts",
     "assistant:index": "tsx scripts/index-assistant-docs.ts",
     "assistant:eval": "tsx scripts/eval-assistant.ts"
   },

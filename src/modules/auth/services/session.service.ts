@@ -3,7 +3,10 @@ import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import type { Executor } from '../../../db/database.module';
 import { TokenService } from '../../security/token.service';
 import type { UserIdentity } from '../../users/repositories/users.repository';
-import { SessionsRepository } from '../repositories/sessions.repository';
+import {
+  type SessionKind,
+  SessionsRepository,
+} from '../repositories/sessions.repository';
 
 export type IssuedSession = { token: string; expires: Date; remember: boolean };
 
@@ -21,7 +24,11 @@ export class SessionService {
   ) {}
 
   /** "Keep me signed in" → 30 days; otherwise 1 day (and a browser-session cookie). */
-  async issue(userId: string, remember: boolean): Promise<IssuedSession> {
+  async issue(
+    userId: string,
+    remember: boolean,
+    kind: 'app' | 'admin' = 'app',
+  ): Promise<IssuedSession> {
     const sid = this.tokens.random();
     const expires = new Date(
       Date.now() +
@@ -29,12 +36,13 @@ export class SessionService {
           ? this.cfg.sessionTtlMs.remember
           : this.cfg.sessionTtlMs.default),
     );
-    // One account = one live session: a new sign-in signs every other device out.
-    await this.sessions.deleteAllForUser(userId);
+    // One account = one live session of each kind: a new sign-in signs every other device out.
+    await this.sessions.deleteAllForUser(userId, undefined, kind);
     await this.sessions.create(
       this.tokens.hash('session', sid),
       userId,
       expires,
+      kind,
     );
     const token = this.tokens.signJwt({
       sub: userId,
@@ -44,11 +52,40 @@ export class SessionService {
     return { token, expires, remember };
   }
 
-  async resolve(token: string): Promise<UserIdentity | null> {
+  /**
+   * An admin acting as this user in the product: one hour, alongside the user's own session (which stays).
+   * Returns the cookie value; the admin site hands it over through a one-time code.
+   */
+  async issueImpersonation(userId: string, adminId: string) {
+    const sid = this.tokens.random();
+    const expires = new Date(Date.now() + 60 * 60_000);
+    await this.sessions.create(
+      this.tokens.hash('session', sid),
+      userId,
+      expires,
+      'impersonation',
+      adminId,
+    );
+    const token = this.tokens.signJwt({
+      sub: userId,
+      sid,
+      exp: Math.floor(expires.getTime() / 1000),
+    });
+    return { token, expires, remember: false } satisfies IssuedSession;
+  }
+
+  /** The user behind a session cookie, for sessions of these kinds (the product by default). */
+  async resolve(
+    token: string,
+    kinds: SessionKind[] = ['app', 'impersonation'],
+  ): Promise<
+    (UserIdentity & { kind: SessionKind; impersonatedBy: string | null }) | null
+  > {
     const claims = this.tokens.verifyJwt(token);
     if (!claims) return null;
     const user = await this.sessions.findActiveUser(
       this.tokens.hash('session', claims.sid),
+      kinds,
     );
     return user && user.id === claims.sub ? user : null;
   }

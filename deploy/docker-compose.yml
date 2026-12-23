@@ -33,6 +33,8 @@ services:
       APP_URL: https://${APP_DOMAIN}
       CORS_ORIGIN: https://${APP_DOMAIN}
       API_URL: https://${API_DOMAIN}
+      # first admins of the admin site (comma-separated emails of existing accounts)
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
     volumes:
       - files:/app/storage
     depends_on:
@@ -43,7 +45,11 @@ services:
       context: ${FRONTEND_DIR:-../../Veriqa-FE}
       args:
         NEXT_PUBLIC_API_URL: https://${API_DOMAIN}
+        API_INTERNAL_URL: http://api:4000
     restart: unless-stopped
+    environment:
+      # on this host every path is the admin site (/admin); elsewhere /admin is 404
+      ADMIN_HOST: ${ADMIN_DOMAIN}
     depends_on: [api]
 
   proxy:
@@ -53,6 +59,7 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?set it in deploy/.env}
       API_DOMAIN: ${API_DOMAIN:?set it in deploy/.env}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set it in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data

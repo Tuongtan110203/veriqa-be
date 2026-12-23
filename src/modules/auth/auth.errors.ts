@@ -9,6 +9,12 @@ export const AuthErrors = {
       'EMAIL_TAKEN',
       'An account with this email already exists. Sign in instead?',
     ),
+  accountLocked: () =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'ACCOUNT_LOCKED',
+      'This account is locked. Contact support if you think this is a mistake.',
+    ),
   invalidCredentials: () =>
     new AppException(
       HttpStatus.UNAUTHORIZED,
