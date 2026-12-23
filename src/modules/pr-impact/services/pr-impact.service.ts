@@ -105,9 +105,10 @@ export class PrImpactService {
       authorLogin: pr.author,
       url: pr.url,
       state: pr.state,
+      draft: pr.draft ?? false,
     });
     await this.changeSets.regroup(projectId);
-    return id;
+    return { id, draft: pr.draft ?? false };
   }
 
   private async syncRepo(projectId: string, access: RepoAccess) {
@@ -124,6 +125,7 @@ export class PrImpactService {
         authorLogin: pr.author,
         url: pr.url,
         state: 'open',
+        draft: pr.draft ?? false,
       });
     const listed = new Set(open.map((o) => o.number));
     const gone = (await this.repo.openNumbers(projectId, access.slug))
@@ -131,7 +133,10 @@ export class PrImpactService {
       .slice(0, MAX_PULLS_REFRESHED);
     for (const r of gone) {
       const pr = await this.github.getPull(access, r.number);
-      await this.repo.updatePull(r.id, { state: pr.state });
+      await this.repo.updatePull(r.id, {
+        state: pr.state,
+        draft: pr.draft ?? false,
+      });
     }
   }
 
@@ -155,6 +160,8 @@ export class PrImpactService {
         author: r.authorLogin,
         url: r.url,
         state: r.state,
+        /** not ready for review: the webhook does not analyze it until it is */
+        draft: r.draft,
         additions: r.additions,
         deletions: r.deletions,
         openedByVeriqa: r.openedByVeriqa,
@@ -199,6 +206,7 @@ export class PrImpactService {
       author: pr.authorLogin,
       url: pr.url,
       state: pr.state,
+      draft: pr.draft,
       additions: pr.additions,
       deletions: pr.deletions,
       analysis: analysis && {
@@ -268,6 +276,7 @@ export class PrImpactService {
       title: fresh.title ?? pr.title,
       headSha: fresh.headSha,
       state: fresh.state,
+      draft: fresh.draft ?? false,
       additions: fresh.additions ?? files.reduce((n, f) => n + f.additions, 0),
       deletions: fresh.deletions ?? files.reduce((n, f) => n + f.deletions, 0),
     });
@@ -396,6 +405,7 @@ export class PrImpactService {
         result.files,
         likely.map((i) => ({ lastResult: lastResult.get(i.caseId) ?? '' })),
         fromGraph.factors,
+        { testsHere: await this.testsHere(projectId, pr.repo) },
       ),
     };
     const ms = (ids: string[]) =>
@@ -521,7 +531,9 @@ export class PrImpactService {
       new Set(),
       await this.changeSets.alongside(pr),
     ).factors;
-    const risk = riskOf(files, likely, extra);
+    const risk = riskOf(files, likely, extra, {
+      testsHere: await this.testsHere(projectId, pr.repo),
+    });
     const ms = (ids: string[]) =>
       ids.reduce((n, cid) => n + (durations.get(cid) ?? 0), 0) || null;
     await this.repo.updateAnalysis(analysisId, {
@@ -568,6 +580,15 @@ export class PrImpactService {
       }
     }
     return parts.length ? parts.join('\n') : null;
+  }
+
+  /**
+   * Could this pull request have changed the tests? Yes when it is in the tests repository (or none is
+   * connected, so nothing says the tests live elsewhere); no for an application repository of its own.
+   */
+  private async testsHere(projectId: string, repo: string) {
+    const tests = await this.services.testsRepo(projectId);
+    return !tests || tests.toLowerCase() === repo.toLowerCase();
   }
 
   async require(projectId: string, id: string) {

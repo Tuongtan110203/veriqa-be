@@ -256,6 +256,12 @@ export class ProjectServicesService {
     return [...out.values()];
   }
 
+  /** The repository the tests live in (the CI connection's), as owner/name; null when none is connected. */
+  async testsRepo(projectId: string): Promise<string | null> {
+    const tests = await this.connections.get(projectId);
+    return tests ? `${tests.repoOwner}/${tests.repoName}` : null;
+  }
+
   /** The repository a pull request was read from. */
   async repoFor(projectId: string, slug: string) {
     const all = await this.repos(projectId);

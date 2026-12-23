@@ -6,6 +6,7 @@ import { GithubRepoClient } from '../../automation/github-repo-client';
 import { PrErrors } from '../pr-impact.errors';
 import { PrImpactRepository } from '../repositories/pr-impact.repository';
 import { PrImpactService } from './pr-impact.service';
+import { PrSettingsService } from './pr-settings.service';
 
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -27,6 +28,7 @@ export class PrActionsService {
     private readonly prs: PrImpactService,
     private readonly connections: CiConnectionsService,
     private readonly github: GithubRepoClient,
+    private readonly settings: PrSettingsService,
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
   ) {}
 
@@ -79,8 +81,10 @@ export class PrActionsService {
   }
 
   /**
-   * Marks the analyzed commit on GitHub. Waiting while a proposed test is undecided; an analysis is a hint,
-   * so it never reports failure.
+   * Marks the analyzed commit on GitHub. An analysis is a hint, so it never reports failure. By default it is
+   * success and its description names what is left to review (a pending check nobody resolves holds a merge
+   * forever or teaches people to ignore it). A project that asks to block the merge gets pending while a
+   * proposed test is undecided or a cross-repository warning remains.
    */
   async status(projectId: string, id: string) {
     const pr = await this.prs.require(projectId, id);
@@ -94,8 +98,11 @@ export class PrActionsService {
     const waiting = detail.warnings.filter((w) =>
       ['missing_pull_request', 'half_merged', 'mismatch'].includes(w.kind),
     ).length;
+    const { blockMerge } = await this.settings.get(projectId);
     const state =
-      undecided || waiting ? ('pending' as const) : ('success' as const);
+      blockMerge && (undecided || waiting)
+        ? ('pending' as const)
+        : ('success' as const);
     const description = [
       `Risk ${a.riskScore}/100`,
       `${a.selectedTests} of ${a.totalTests} tests affected`,

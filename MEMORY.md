@@ -199,6 +199,15 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **PR Impact closer to real teams** (user's call after a review; `0032_pr_draft_and_settings.sql`, dev + test):
+  `veriqa/impact` is **success by default** and its description names what is left (proposed tests, cross-repo warnings);
+  `pending` only when the project turns on `blockMerge` (`GET/PATCH /projects/:id/pull-requests/settings`, admin writes;
+  FE: Auto-analyze dialog). Draft PRs (`pull_requests.draft`) are saved but not analyzed by the webhook until
+  `ready_for_review`; `converted_to_draft`/`closed` cancel a waiting analysis; manual Analyze still works on drafts.
+  Risk: lock files (npm/yarn/pnpm/bun/Cargo/poetry/uv/composer/Gemfile/go.sum…) are `config` and not counted in lines;
+  `.github/**` is config (the old regex never matched it); "+8 Source changed without any test change" only when the PR
+  is in the tests repository (or none is connected). Not clicked through in a browser.
+
 - 2026-12-20 — **MCP tools rebuilt like Testomat's connector** (user's call): one tool per kind of data — `help`, `projects`,
   `suites`, `tests`, `tags`, `runs`, `results`, `requirements`, `bugs`, `failures`, `scripts`, `healing`, `visual`,
   `pull_requests`, `explorations` — each with a `command` (`list|get|create|update|delete|…`); `mcp.catalog.ts` gives every
@@ -418,7 +427,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0026 (2026-12-20; 0026 is data only).
+  that lacks migrations the code already has. Dev and test both have 0000–0032 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

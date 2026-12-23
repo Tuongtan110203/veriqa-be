@@ -20,6 +20,8 @@ import { PrWebhooksRepository } from './repositories/pr-webhooks.repository';
 import { PrWebhookService } from './services/pr-webhook.service';
 import { PrImpactService } from './services/pr-impact.service';
 import { PrProposalsService } from './services/pr-proposals.service';
+import { PrSettingsRepository } from './repositories/pr-settings.repository';
+import { PrSettingsService } from './services/pr-settings.service';
 
 /**
  * Phase 7 — pull request impact analysis under /projects/:projectId/pull-requests, and the services of the
@@ -43,6 +45,8 @@ import { PrProposalsService } from './services/pr-proposals.service';
   providers: [
     PrImpactRepository,
     PrWebhooksRepository,
+    PrSettingsRepository,
+    PrSettingsService,
     ProjectServicesRepository,
     ProjectServicesService,
     ChangeSetsRepository,

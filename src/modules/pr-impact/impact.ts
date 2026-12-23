@@ -213,8 +213,13 @@ function stem(w: string) {
 
 const TEST_FILE =
   /(^|\/)(tests?|specs?|e2e|__tests__|cypress|playwright)\/|\.(spec|test)\.[jt]sx?$/i;
+/** Files a package manager writes: thousands of lines for one version bump, none of them read by a person. */
+const LOCK_FILE =
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|deno\.lock|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|composer\.lock|Gemfile\.lock|go\.sum|packages\.lock\.json|gradle\.lockfile|Podfile\.lock|pubspec\.lock|mix\.lock)$/i;
 const CONFIG_FILE =
-  /(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|Dockerfile|docker-compose[^/]*|\.env[^/]*|\.github\/|tsconfig[^/]*\.json|[^/]*\.config\.[cm]?[jt]s|Makefile|\.gitlab-ci\.yml)$/i;
+  /(^|\/)(package\.json|Dockerfile|docker-compose[^/]*|\.env[^/]*|tsconfig[^/]*\.json|[^/]*\.config\.[cm]?[jt]s|Makefile|\.gitlab-ci\.yml)$|(^|\/)\.github\//i;
+const configLike = (p: string) => CONFIG_FILE.test(p) || LOCK_FILE.test(p);
+export const isLockFile = (p: string) => LOCK_FILE.test(p);
 const SENSITIVE =
   /(auth|login|signin|session|password|permission|payment|billing|checkout|invoice|transfer|security|crypto|token|migration|schema|webhook)/i;
 const DOCS = /\.(md|mdx|txt|png|jpe?g|svg|gif)$/i;
@@ -235,12 +240,12 @@ export const isDocFile = (p: string) => DOCS.test(p);
 export const kindOf = (p: string) =>
   TEST_FILE.test(p)
     ? ('test' as const)
-    : CONFIG_FILE.test(p)
+    : configLike(p)
       ? ('config' as const)
       : DOCS.test(p)
         ? ('docs' as const)
         : ('source' as const);
-export const isConfigFile = (p: string) => CONFIG_FILE.test(p);
+export const isConfigFile = (p: string) => configLike(p);
 
 /** The feature a file belongs to: its first folder that is not just a code root. */
 export function areaOf(path: string): string {
@@ -253,6 +258,21 @@ export function areaOf(path: string): string {
 
 export const levelOf = (score: number): Analysis['level'] =>
   score >= 65 ? 'high' : score >= 35 ? 'medium' : 'low';
+
+/**
+ * How big the change is, counted by the lines a person wrote: lock files are left out (a dependency bump is
+ * already the "dependencies changed" factor, its thousands of generated lines are not extra risk).
+ */
+export function sizeFactor(
+  files: { path: string; additions: number; deletions: number }[],
+) {
+  const written = files.filter((f) => !LOCK_FILE.test(f.path));
+  const lines = written.reduce((n, f) => n + f.additions + f.deletions, 0);
+  return {
+    label: `${lines} lines changed in ${written.length} file${written.length === 1 ? '' : 's'}${written.length < files.length ? ' (lock files not counted)' : ''}`,
+    weight: lines > 600 ? 25 : lines > 200 ? 16 : lines > 50 ? 8 : 0,
+  };
+}
 
 /** How the reason of a measured match starts; the others are guesses from names. */
 export const COVERAGE_REASON = 'coverage: it runs';
@@ -370,11 +390,8 @@ export function analyze(
   const factors: Analysis['factors'] = [];
   const add = (label: string, weight: number) =>
     weight > 0 && factors.push({ label, weight });
-  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
-  add(
-    `${lines} lines changed in ${files.length} file${files.length === 1 ? '' : 's'}`,
-    lines > 600 ? 25 : lines > 200 ? 16 : lines > 50 ? 8 : 0,
-  );
+  const size = sizeFactor(files);
+  add(size.label, size.weight);
   add('Touches many areas', areas.length >= 5 ? 10 : areas.length >= 3 ? 5 : 0);
   const touchy = sources.filter((f) => SENSITIVE.test(f.path));
   add(
@@ -492,16 +509,15 @@ export function riskOf(
   /** the tests to run (likely affected), with their last result */
   tests: { lastResult: string }[],
   extra: { label: string; weight: number }[] = [],
+  /** testsHere: the tests live in this pull request's repository, so it could have changed them */
+  opts: { testsHere: boolean } = { testsHere: true },
 ): Pick<Analysis, 'factors' | 'score' | 'level'> {
   const sources = files.filter((f) => kindOf(f.path) === 'source');
   const factors: Analysis['factors'] = [];
   const add = (label: string, weight: number) =>
     weight > 0 && factors.push({ label, weight });
-  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
-  add(
-    `${lines} lines changed in ${files.length} file${files.length === 1 ? '' : 's'}`,
-    lines > 600 ? 25 : lines > 200 ? 16 : lines > 50 ? 8 : 0,
-  );
+  const size = sizeFactor(files);
+  add(size.label, size.weight);
   const areas = new Set(
     files
       .filter((f) => kindOf(f.path) !== 'config' && kindOf(f.path) !== 'docs')
@@ -535,7 +551,11 @@ export function riskOf(
     `${failing} affected test${failing === 1 ? '' : 's'} failed in the last run`,
     failing ? Math.min(15, 5 + failing * 2) : 0,
   );
-  const noTests = sources.length > 0 && !files.some((f) => isTestFile(f.path));
+  // tests kept in another repository can never be part of this pull request: not a sign of risk then
+  const noTests =
+    opts.testsHere &&
+    sources.length > 0 &&
+    !files.some((f) => isTestFile(f.path));
   add('Source changed without any test change', noTests ? 8 : 0);
   for (const f of extra) add(f.label, f.weight);
   const score = Math.min(

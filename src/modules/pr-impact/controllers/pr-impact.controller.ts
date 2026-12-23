@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -26,12 +27,14 @@ import {
   RequireRole,
 } from '../../workspaces/roles';
 import { JoinChangeSetDto } from '../dto/change-set.dto';
+import { UpdatePrSettingsDto } from '../dto/pr-settings.dto';
 import { PrErrors } from '../pr-impact.errors';
 import { ChangeSetsService } from '../services/change-sets.service';
 import { PrActionsService } from '../services/pr-actions.service';
 import { PrWebhookService } from '../services/pr-webhook.service';
 import { PrImpactService } from '../services/pr-impact.service';
 import { PrProposalsService } from '../services/pr-proposals.service';
+import { PrSettingsService } from '../services/pr-settings.service';
 
 const proposalId = new ParseUUIDPipe({
   exceptionFactory: () => PrErrors.proposalNotFound(),
@@ -51,6 +54,7 @@ export class PrImpactController {
     private readonly proposals: PrProposalsService,
     private readonly actions: PrActionsService,
     private readonly changeSets: ChangeSetsService,
+    private readonly settings: PrSettingsService,
   ) {}
 
   @Get()
@@ -97,6 +101,28 @@ export class PrImpactController {
   @ApiOperation({ summary: 'Stop accepting calls from GitHub (admin+)' })
   disableWebhook(@Param('projectId') projectId: string) {
     return this.webhooks.disable(projectId);
+  }
+
+  @Get('settings')
+  @ApiOperation({
+    summary:
+      'PR Impact settings of the project: whether "veriqa/impact" may block a merge (any member)',
+  })
+  getSettings(@Param('projectId') projectId: string) {
+    return this.settings.get(projectId);
+  }
+
+  @Patch('settings')
+  @RequireRole('admin')
+  @ApiOperation({ summary: 'Change the PR Impact settings (admin+)' })
+  @ApiResponse({ status: 400, description: 'VALIDATION_FAILED' })
+  @ApiResponse({ status: 403, description: 'FORBIDDEN (below admin)' })
+  updateSettings(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: UpdatePrSettingsDto,
+  ) {
+    return this.settings.update(projectId, m.userId, dto);
   }
 
   @Get(':id')

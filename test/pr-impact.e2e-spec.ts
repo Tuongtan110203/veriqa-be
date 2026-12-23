@@ -18,6 +18,9 @@ import {
   analyze,
   areaOf,
   diffWords,
+  kindOf,
+  riskOf,
+  sizeFactor,
   words,
 } from '../src/modules/pr-impact/impact';
 import { TokenService } from '../src/modules/security/token.service';
@@ -680,6 +683,11 @@ describe('Pull request impact (e2e)', () => {
     // listing, reading the diff and commenting all went to the code repository, never to the tests repository
     expect(github.seen.length).toBeGreaterThan(0);
     expect(new Set(github.seen)).toEqual(new Set(['acme/shop-app']));
+    // the tests live in acme/web: a code pull request is not blamed for not changing them
+    const qr = (await analyzed(c, 7)).d;
+    expect(qr.analysis!.factors.map((f) => f.label)).not.toContain(
+      'Source changed without any test change',
+    );
 
     await t.db.execute(sql`
       with s as (insert into scripts (project_id, path, content) values (${c.projectId}, 'tests/auth/login.spec.ts', 'x') returning id)
@@ -701,6 +709,11 @@ describe('Pull request impact (e2e)', () => {
     github.seen.length = 0;
     await call(c, 'post', '/sync').expect(200);
     expect(new Set(github.seen)).toEqual(new Set(['acme/web']));
+    // the tests live here: a source change without a test change counts
+    const qr = (await analyzed(c, 7)).d;
+    expect(qr.analysis!.factors.map((f) => f.label)).toContain(
+      'Source changed without any test change',
+    );
   });
 
   describe('several services (microservices, monorepo folders) and their graph', () => {
@@ -1273,6 +1286,16 @@ describe('Pull request impact (e2e)', () => {
         'order relies on the changed contract and has no pull request alongside this one',
       );
       github.statuses.length = 0;
+      const told = (await call(c, 'post', `/${pay}/status`).expect(200)).body
+        .data as { state: string; description: string };
+      expect(told.state).toBe('success');
+      expect(told.description).toContain('1 cross-repository warning');
+      await t
+        .http()
+        .patch(`${c.url}/settings`)
+        .set('Cookie', c.owner.cookie)
+        .send({ blockMerge: true })
+        .expect(200);
       expect(
         (await call(c, 'post', `/${pay}/status`).expect(200)).body.data.state,
       ).toBe('pending');
@@ -1458,7 +1481,7 @@ describe('Pull request impact (e2e)', () => {
     expect(github.comments).toHaveLength(1);
   });
 
-  it('marks the analyzed commit, waiting while a proposed test is undecided', async () => {
+  it('marks the analyzed commit: success that names what is left, pending only when the project blocks merges', async () => {
     const c = await setup();
     await call(c, 'post', '/sync');
     const id = await pullId(c, 7);
@@ -1480,8 +1503,61 @@ describe('Pull request impact (e2e)', () => {
     await t.db.execute(
       sql`insert into pr_proposed_tests (analysis_id, change_id, change_title, title) select id, 'c1', 'Fee', 'Fee is charged' from pr_impact_analyses limit 1`,
     );
+    // default: a proposal nobody decided does not hold the merge, the description says it is there
+    const told = await call(c, 'post', `/${id}/status`).expect(200);
+    expect(told.body.data).toMatchObject({ state: 'success' });
+    expect(told.body.data.description).toMatch(/· 1 proposed tests to review$/);
+
+    const settings = `${c.url}/settings`;
+    expect(
+      (await t.http().get(settings).set('Cookie', c.owner.cookie).expect(200))
+        .body.data,
+    ).toEqual({ blockMerge: false });
+    for (const bad of [{}, { blockMerge: 'yes' }, { blockMerge: true, x: 1 }])
+      expect(
+        (
+          (
+            await t
+              .http()
+              .patch(settings)
+              .set('Cookie', c.owner.cookie)
+              .send(bad)
+              .expect(400)
+          ).body as ErrorBody
+        ).error.code,
+      ).toBe('VALIDATION_FAILED');
+    await t
+      .http()
+      .patch(settings)
+      .set('Cookie', c.owner.cookie)
+      .send({ blockMerge: true })
+      .expect(200)
+      .expect((r) => expect(r.body.data).toEqual({ blockMerge: true }));
     const waiting = await call(c, 'post', `/${id}/status`).expect(200);
     expect(waiting.body.data).toMatchObject({ state: 'pending' });
+    // nothing left to decide: success even when merges may be blocked
+    await t.db.execute(sql`update pr_proposed_tests set status = 'rejected'`);
+    expect(
+      (await call(c, 'post', `/${id}/status`).expect(200)).body.data.state,
+    ).toBe('success');
+    // another project keeps the default
+    const other = await setup(true, 'other@veriqa.test');
+    expect(
+      (
+        await t
+          .http()
+          .get(`${other.url}/settings`)
+          .set('Cookie', other.owner.cookie)
+          .expect(200)
+      ).body.data,
+    ).toEqual({ blockMerge: false });
+    // and cannot see or change this one
+    await t
+      .http()
+      .patch(settings)
+      .set('Cookie', other.owner.cookie)
+      .send({ blockMerge: false })
+      .expect(404);
 
     github.fail = 'Resource not accessible by personal access token';
     const refused = await call(c, 'post', `/${id}/status`).expect(502);
@@ -1574,6 +1650,78 @@ describe('Pull request impact (e2e)', () => {
       `${id}/status`,
     ])
       await call(c, 'post', `/${action}`, viewer).expect(403);
+    await call(c, 'get', '/settings', viewer).expect(200);
+    await t
+      .http()
+      .patch(`${c.url}/settings`)
+      .set('Cookie', viewer)
+      .send({ blockMerge: true })
+      .expect(403);
+  });
+
+  it('scores the lines people wrote, and a missing test change only where tests live', () => {
+    const f = (path: string, additions: number, covered = true) => ({
+      path,
+      additions,
+      deletions: 0,
+      covered,
+    });
+    // lock files are dependencies, not source; workflows are configuration
+    for (const p of [
+      'package-lock.json',
+      'web/yarn.lock',
+      'pnpm-lock.yaml',
+      'go.sum',
+      'Cargo.lock',
+      'poetry.lock',
+      'Gemfile.lock',
+      'composer.lock',
+      '.github/workflows/ci.yml',
+      'package.json',
+    ])
+      expect([p, kindOf(p)]).toEqual([p, 'config']);
+    expect(kindOf('src/lock.ts')).toBe('source');
+    expect(kindOf('src/go.summary.ts')).toBe('source');
+
+    // a dependency bump: thousands of generated lines are not a big change
+    const bump = [f('package.json', 1), f('package-lock.json', 4000)];
+    expect(sizeFactor(bump)).toEqual({
+      label: '1 lines changed in 1 file (lock files not counted)',
+      weight: 0,
+    });
+    expect(riskOf(bump, []).factors).toEqual([
+      { label: 'Configuration or dependencies changed (2)', weight: 10 },
+    ]);
+    // boundaries of the size factor
+    for (const [lines, weight] of [
+      [50, 0],
+      [51, 8],
+      [200, 8],
+      [201, 16],
+      [600, 16],
+      [601, 25],
+    ])
+      expect(sizeFactor([f('src/a.ts', lines)]).weight).toBe(weight);
+    expect(sizeFactor([f('src/a.ts', 10)]).label).toBe(
+      '10 lines changed in 1 file',
+    );
+
+    const source = [f('src/payments/fee.ts', 10)];
+    const label = 'Source changed without any test change';
+    expect(riskOf(source, []).factors.map((x) => x.label)).toContain(label);
+    expect(
+      riskOf(source, [], [], { testsHere: true }).factors.map((x) => x.label),
+    ).toContain(label);
+    // tests in another repository: this pull request could never change them
+    expect(
+      riskOf(source, [], [], { testsHere: false }).factors.map((x) => x.label),
+    ).not.toContain(label);
+    // a test change in the pull request: no factor either way
+    expect(
+      riskOf([...source, f('tests/fee.spec.ts', 5)], []).factors.map(
+        (x) => x.label,
+      ),
+    ).not.toContain(label);
   });
 
   it('reasons about names, not about code', () => {
@@ -1953,12 +2101,13 @@ describe('Pull request impact (e2e)', () => {
     const event = (
       action: string,
       number: number,
-      extra: { fork?: boolean; who?: string } = {},
+      extra: { fork?: boolean; who?: string; draft?: boolean } = {},
     ) => ({
       action,
       pull_request: {
         number,
         title: `PR ${number}`,
+        draft: extra.draft ?? false,
         author_association: extra.who ?? 'MEMBER',
         head: { repo: { full_name: extra.fork ? 'stranger/web' : 'acme/web' } },
       },
@@ -2034,6 +2183,61 @@ describe('Pull request impact (e2e)', () => {
       }
       expect(state).toBe('merged');
       expect(t.llm.calls.length).toBe(calls);
+    });
+
+    it('saves a draft without analyzing it, and analyzes it once it is ready for review', async () => {
+      const c = await setup();
+      const send = await hooked(c);
+      github.pulls.get(7)!.draft = true;
+      const calls = t.llm.calls.length;
+      for (const action of ['opened', 'synchronize'])
+        expect(
+          (await send(event(action, 7, { draft: true })).expect(202)).body.data,
+        ).toEqual({ accepted: false, ignored: 'draft' });
+      // saved, marked as a draft, never analyzed
+      let item: (Item & { draft?: boolean }) | undefined;
+      for (let i = 0; i < 50 && !item; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        item = items(await call(c, 'get', '').expect(200)).find(
+          (p) => p.number === 7,
+        );
+      }
+      expect(item).toMatchObject({ draft: true, analysis: null });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(t.llm.calls.length).toBe(calls);
+      expect(await inbox(c, 0)).toEqual([]);
+
+      // ready: analyzed by itself
+      github.pulls.get(7)!.draft = false;
+      t.llm.queue.push(
+        reply([{ changeId: 'C1', code: c.codes.qr, reason: 'QR' }]),
+      );
+      expect(
+        (await send(event('ready_for_review', 7)).expect(202)).body.data,
+      ).toEqual({ accepted: true });
+      const [told] = await inbox(c, 1);
+      expect(told.title).toBe('A pull request was analyzed');
+      const d = (await call(c, 'get', `/${item!.id}`).expect(200)).body
+        .data as Detail & { draft: boolean };
+      expect(d.draft).toBe(false);
+      expect(d.analysis).not.toBeNull();
+
+      // back to draft: saved, the next push costs nothing
+      github.pulls.get(7)!.draft = true;
+      const after = t.llm.calls.length;
+      expect(
+        (
+          await send(event('converted_to_draft', 7, { draft: true })).expect(
+            202,
+          )
+        ).body.data,
+      ).toEqual({ accepted: false, ignored: 'draft' });
+      await send(event('synchronize', 7, { draft: true })).expect(202);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(t.llm.calls.length).toBe(after);
+      // a person may still analyze a draft by hand
+      t.llm.queue.push(reply([]));
+      await call(c, 'post', `/${item!.id}/analyze`).expect(200);
     });
 
     it('tells when an automatic analysis fails', async () => {

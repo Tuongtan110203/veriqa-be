@@ -19,10 +19,15 @@ import { PrWebhooksRepository } from '../repositories/pr-webhooks.repository';
 import { PrActionsService } from './pr-actions.service';
 import { PrImpactService } from './pr-impact.service';
 
-/** Events that change what a pull request contains: analyzed (after a quiet moment). */
+/**
+ * Events that change what a pull request contains: analyzed (after a quiet moment) — unless it is a draft,
+ * which its author says is not ready: a draft is saved only, and analyzed when it is marked ready for review.
+ */
 const ANALYZE = ['opened', 'reopened', 'synchronize', 'ready_for_review'];
 /** Events that only change its state: saved at once, not analyzed. */
-const STATE = ['closed', 'edited'];
+const STATE = ['closed', 'edited', 'converted_to_draft'];
+/** States after which an analysis still waiting for its quiet moment is not wanted any more. */
+const CANCELS = ['closed', 'converted_to_draft'];
 /** People GitHub says belong to the repository; anyone else's pull request costs no AI and sends no code. */
 const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,6 +38,7 @@ export type GithubPullEvent = {
   pull_request?: {
     number?: number;
     title?: string;
+    draft?: boolean;
     author_association?: string;
     head?: { repo?: { full_name?: string } | null };
   };
@@ -126,14 +132,20 @@ export class PrWebhookService implements OnModuleDestroy {
       return { accepted: false, ignored: 'fork' };
 
     const key = `${projectId}:${repo.toLowerCase()}#${number}`;
-    if (STATE.includes(action)) {
+    // a push to a draft is saved like a change of state; it costs no AI until the draft is ready
+    const draft = pull?.draft === true && action !== 'ready_for_review';
+    if (STATE.includes(action) || draft) {
+      if (draft || CANCELS.includes(action)) {
+        clearTimeout(this.waiting.get(key));
+        this.waiting.delete(key);
+      }
       void this.impact
         .syncPull(projectId, repo, number)
         .then(() => this.realtime.emitForProject(projectId, 'pull_requests'))
         .catch((e: unknown) =>
           this.log.warn(`PR ${repo}#${number}: ${String(e)}`),
         );
-      return { accepted: true };
+      return draft ? { accepted: false, ignored: 'draft' } : { accepted: true };
     }
     if (!TRUSTED.includes(pull?.author_association ?? ''))
       return { accepted: false, ignored: 'outside_contributor' };
@@ -170,8 +182,10 @@ export class PrWebhookService implements OnModuleDestroy {
       )
         return;
       // a repository the project does not read is ignored
-      const id = await this.impact.syncPull(projectId, repo, number);
-      if (!id) return;
+      const synced = await this.impact.syncPull(projectId, repo, number);
+      // turned back into a draft while it waited: analyzed once it is ready again
+      if (!synced || synced.draft) return;
+      const id = synced.id;
       try {
         const done = await this.impact.analyze(
           { ...owner, role: owner.role },

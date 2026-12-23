@@ -10,6 +10,8 @@ export type Pull = {
   state: PullState;
   headSha: string;
   author: string;
+  /** a draft pull request: its author says it is not ready for review yet */
+  draft?: boolean;
   /** the list endpoint has no title/branches/line counts; the single-pull one does */
   title?: string;
   branch?: string;
@@ -104,6 +106,7 @@ type PullJson = {
   html_url: string;
   state: 'open' | 'closed';
   merged_at: string | null;
+  draft?: boolean;
   head: { sha: string; ref?: string };
   user: { login: string } | null;
 };
@@ -114,6 +117,7 @@ const toPull = (p: PullJson): Pull => ({
   state: p.merged_at ? 'merged' : p.state,
   headSha: p.head.sha,
   author: p.user?.login ?? '',
+  draft: p.draft ?? false,
   title: p.title,
   branch: p.head.ref,
   base: p.base?.ref,
