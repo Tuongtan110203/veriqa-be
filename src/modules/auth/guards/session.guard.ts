@@ -30,6 +30,7 @@ export class SessionGuard implements CanActivate {
     const token = this.cookie.read(req);
     const user = token ? await this.sessions.resolve(token) : null;
     if (!user) throw AuthErrors.unauthenticated();
+    this.sessions.markSeen(user);
     req.user = user;
     return true;
   }

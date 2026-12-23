@@ -23,6 +23,21 @@ export class SessionService {
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
 
+  private readonly seen = new Map<string, number>();
+
+  /**
+   * Marks the person as using the product now, for "online" in the admin site: at most one write a minute per
+   * person, never for an admin viewing as them, and never in the way of the request.
+   */
+  markSeen(user: { id: string; kind: SessionKind }) {
+    if (user.kind !== 'app') return;
+    const now = Date.now();
+    if ((this.seen.get(user.id) ?? 0) > now - 60_000) return;
+    this.seen.set(user.id, now);
+    if (this.seen.size > 50_000) this.seen.clear();
+    void this.sessions.touchSeen(user.id).catch(() => undefined);
+  }
+
   /** "Keep me signed in" → 30 days; otherwise 1 day (and a browser-session cookie). */
   async issue(
     userId: string,

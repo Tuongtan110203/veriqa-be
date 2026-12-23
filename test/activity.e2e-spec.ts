@@ -134,6 +134,18 @@ describe('Activity log (e2e)', () => {
 
   it('logs sign-ins, failed ones too, and never keeps a password', async () => {
     const owner = await t.signUp('Owner', 'owner@veriqa.test');
+    // signed-in requests mark the person as seen (what "online" is made of; at most one write a minute)
+    await t.http().get('/me').set('Cookie', owner.cookie).expect(200);
+    let seen: unknown = null;
+    for (let i = 0; i < 40 && !seen; i++) {
+      seen = (
+        await t.db.execute(
+          sql`select last_seen_at as at from users where id = ${owner.userId}`,
+        )
+      ).rows[0].at;
+      if (!seen) await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(seen).not.toBeNull();
     await t.db.execute(sql`delete from audit_log`);
     await t
       .http()

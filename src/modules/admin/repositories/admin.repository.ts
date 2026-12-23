@@ -40,7 +40,7 @@ export class AdminRepository {
       select
         (select count(*)::int from users) as users,
         (select count(*)::int from users where created_at > now() - interval '7 days') as "usersNew7d",
-        (select count(distinct user_id)::int from sessions where expires > now() and kind <> 'admin') as "usersSignedIn",
+        (select count(*)::int from users where last_seen_at > now() - interval '5 minutes') as "usersSignedIn",
         (select count(*)::int from users where locked_at is not null) as "usersLocked",
         (select count(*)::int from workspaces) as workspaces,
         (select count(*)::int from workspaces where suspended_at is not null) as "workspacesSuspended",
@@ -164,7 +164,7 @@ export class AdminRepository {
       select u.id, u.email, u.name, u.avatar_url as "avatarUrl", u.created_at as "createdAt",
         u.email_verified_at as "emailVerifiedAt", u.locked_at as "lockedAt", u.is_platform_admin as "isAdmin",
         (select count(*)::int from workspace_members m where m.user_id = u.id) as workspaces,
-        u.last_sign_in_at as "lastSignInAt"
+        u.last_sign_in_at as "lastSignInAt", u.last_seen_at as "lastSeenAt"
       from users u
       where (${q} = '' or u.email ilike ${like(q)} or u.name ilike ${like(q)})
         and (${status} = '' or (${status} = 'locked' and u.locked_at is not null)
@@ -180,7 +180,7 @@ export class AdminRepository {
         u.is_platform_admin as "isAdmin", u.mfa_enabled_at as "mfaEnabledAt",
         cardinality(u.mfa_recovery_hashes) as "recoveryCodesLeft", u.locale, u.timezone, u.password_hash is not null as "hasPassword",
         (select count(*)::int from sessions s where s.user_id = u.id and s.expires > now() and s.kind = 'app') as "activeSessions",
-        u.last_sign_in_at as "lastSignInAt",
+        u.last_sign_in_at as "lastSignInAt", u.last_seen_at as "lastSeenAt",
         (select coalesce(json_agg(a.provider), '[]'::json) from accounts a where a.user_id = u.id) as providers
       from users u where u.id = ${id}`);
     if (!user) return null;

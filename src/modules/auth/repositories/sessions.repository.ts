@@ -65,11 +65,19 @@ export class SessionsRepository {
     return row && { ...row, kind: row.kind as SessionKind };
   }
 
+  /** The person used the product just now (the guard calls it at most once a minute per person). */
+  async touchSeen(userId: string, db: Executor = this.db) {
+    await db
+      .update(users)
+      .set({ lastSeenAt: sql`now()` })
+      .where(eq(users.id, userId));
+  }
+
   /** A real sign-in to the product (not an admin viewing as the user). */
   async touchSignIn(userId: string, db: Executor = this.db) {
     await db
       .update(users)
-      .set({ lastSignInAt: sql`now()` })
+      .set({ lastSignInAt: sql`now()`, lastSeenAt: sql`now()` })
       .where(eq(users.id, userId));
   }
 

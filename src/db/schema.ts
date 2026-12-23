@@ -120,33 +120,6 @@ export const apiTokens = pgTable("api_tokens", {
 	unique("api_tokens_token_hash_key").on(table.tokenHash),
 ]);
 
-export const users = pgTable("users", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	email: citext("email").notNull(),
-	name: text().notNull(),
-	avatarUrl: text("avatar_url"),
-	color: text(),
-	passwordHash: text("password_hash"),
-	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
-	locale: text().default('en').notNull(),
-	theme: text().default('system').notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	timezone: text(),
-	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
-	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
-	lockedReason: text("locked_reason"),
-	mfaSecretEncrypted: text("mfa_secret_encrypted"),
-	mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true, mode: 'string' }),
-	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
-	mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
-	mfaRecoveryHashes: text("mfa_recovery_hashes").array().default([]).notNull(),
-	lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true, mode: 'string' }),
-}, (table) => [
-	unique("users_email_key").on(table.email),
-	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
-]);
-
 export const integrations = pgTable("integrations", {
 	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
 	workspaceId: uuid("workspace_id").notNull(),
@@ -170,6 +143,34 @@ export const integrations = pgTable("integrations", {
 			name: "integrations_workspace_id_fkey"
 		}).onDelete("cascade"),
 	unique("integrations_workspace_id_provider_key").on(table.provider, table.workspaceId),
+]);
+
+export const users = pgTable("users", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	email: citext("email").notNull(),
+	name: text().notNull(),
+	avatarUrl: text("avatar_url"),
+	color: text(),
+	passwordHash: text("password_hash"),
+	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
+	locale: text().default('en').notNull(),
+	theme: text().default('system').notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	timezone: text(),
+	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
+	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
+	lockedReason: text("locked_reason"),
+	mfaSecretEncrypted: text("mfa_secret_encrypted"),
+	mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true, mode: 'string' }),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
+	mfaRecoveryHashes: text("mfa_recovery_hashes").array().default([]).notNull(),
+	lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true, mode: 'string' }),
+	lastSeenAt: timestamp("last_seen_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	unique("users_email_key").on(table.email),
+	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
 ]);
 
 export const testRuns = pgTable("test_runs", {
