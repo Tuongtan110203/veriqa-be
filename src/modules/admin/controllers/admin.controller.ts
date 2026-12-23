@@ -125,6 +125,16 @@ export class AdminController {
     return this.users.setAdmin(admin, id, dto.isAdmin);
   }
 
+  @Post('users/:id/reset-mfa')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Remove the two-step sign-in: set up again at the next admin sign-in',
+  })
+  resetMfa(@CurrentUser() admin: AuthUser, @Param('id', uuid) id: string) {
+    return this.users.resetMfa(admin, id);
+  }
+
   @Delete('users/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({

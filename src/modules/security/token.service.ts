@@ -21,7 +21,9 @@ export type TokenScope =
   | 'oauth_code'
   | 'oauth_refresh'
   | 'sso_state'
-  | 'run_share';
+  | 'run_share'
+  | 'mfa_ticket'
+  | 'mfa_recovery';
 
 /**
  * Random secrets + keyed hashing + symmetric encryption for stored credentials.

@@ -50,6 +50,12 @@ export class AdminRepository {
         (select count(*)::int from test_runs) as runs,
         (select count(*)::int from bugs) as bugs,
         (select count(*)::int from pull_requests) as "pullRequests",
+        (select count(*)::int from bugs where status in ('open', 'in_progress')) as "bugsOpen",
+        (select count(*)::int from test_cases where deleted_at is null and automated) as "testCasesAutomated",
+        (select count(*)::int from users where mfa_enabled_at is not null and is_platform_admin) as "adminsWithMfa",
+        (select count(*)::int from users where is_platform_admin) as admins,
+        (select coalesce(sum(amount_vnd), 0)::bigint from billing_orders where status = 'paid') as "revenueAllVnd",
+        (select count(*)::int from billing_orders where status = 'pending') as "ordersPending",
         (select coalesce(sum(cost_usd), 0)::float from ai_jobs where created_at > date_trunc('month', now())) as "aiCostMonthUsd",
         (select count(*)::int from ai_jobs where created_at > now() - interval '1 day') as "aiJobs24h",
         (select count(*)::int from ai_jobs where status = 'failed' and created_at > now() - interval '1 day') as "aiFailed24h",
@@ -65,10 +71,90 @@ export class AdminRepository {
       select d.day::text as day,
         (select count(*)::int from users u where u.created_at::date = d.day) as "signUps",
         (select count(*)::int from workspaces w where w.created_at::date = d.day) as workspaces,
+        (select count(*)::int from projects p where p.created_at::date = d.day) as projects,
+        (select count(distinct s.user_id)::int from sessions s where s.created_at::date = d.day and s.kind = 'app') as "activeUsers",
         (select count(*)::int from test_runs r where r.created_at::date = d.day) as runs,
+        (select count(*)::int from test_runs r where r.created_at::date = d.day and r.kind = 'manual') as "manualRuns",
+        (select count(*)::int from test_runs r where r.created_at::date = d.day and r.kind = 'automated') as "ciRuns",
+        (select coalesce(sum(r.passed), 0)::int from test_runs r where r.created_at::date = d.day) as passed,
+        (select coalesce(sum(r.failed), 0)::int from test_runs r where r.created_at::date = d.day) as failed,
+        (select count(*)::int from test_cases c where c.created_at::date = d.day) as "testCases",
+        (select count(*)::int from bugs b where b.created_at::date = d.day) as bugs,
+        (select count(*)::int from pull_requests pr where pr.created_at::date = d.day) as "pullRequests",
         (select count(*)::int from ai_jobs j where j.created_at::date = d.day) as "aiJobs",
-        (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j where j.created_at::date = d.day) as "aiCostUsd"
+        (select count(*)::int from ai_jobs j where j.created_at::date = d.day and j.status = 'failed') as "aiFailed",
+        (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j where j.created_at::date = d.day) as "aiCostUsd",
+        (select coalesce(sum(o.amount_vnd), 0)::float from billing_orders o where o.status = 'paid' and o.paid_at::date = d.day) as "revenueVnd"
       from d order by d.day`);
+  }
+
+  /** How things split up over the window (and, for plans and accounts, right now). */
+  async breakdowns(days: number) {
+    const since = sql`now() - (${days} || ' days')::interval`;
+    const group = (q: SQL) => this.rows<{ key: string; value: number }>(q);
+    const [
+      plans,
+      runStatus,
+      runKind,
+      bugSeverity,
+      bugStatus,
+      aiByModel,
+      aiByKind,
+      accounts,
+      automation,
+      topWorkspaces,
+    ] = await Promise.all([
+      group(
+        sql`select plan::text as key, count(*)::int as value from workspaces group by 1 order by 2 desc`,
+      ),
+      group(
+        sql`select status::text as key, count(*)::int as value from test_runs where created_at > ${since} group by 1 order by 2 desc`,
+      ),
+      group(
+        sql`select kind::text as key, count(*)::int as value from test_runs where created_at > ${since} group by 1 order by 2 desc`,
+      ),
+      group(
+        sql`select severity::text as key, count(*)::int as value from bugs where created_at > ${since} group by 1 order by 2 desc`,
+      ),
+      group(
+        sql`select status::text as key, count(*)::int as value from bugs group by 1 order by 2 desc`,
+      ),
+      group(
+        sql`select coalesce(model, '—') as key, coalesce(sum(cost_usd), 0)::float as value from ai_jobs where created_at > ${since} group by 1 order by 2 desc limit 6`,
+      ),
+      group(
+        sql`select kind::text as key, count(*)::int as value from ai_jobs where created_at > ${since} group by 1 order by 2 desc`,
+      ),
+      group(sql`
+          select key, value from (
+            select 'active' as key, count(*)::int as value from users where locked_at is null and email_verified_at is not null
+            union all select 'unverified', count(*)::int from users where email_verified_at is null
+            union all select 'locked', count(*)::int from users where locked_at is not null
+          ) x where value > 0`),
+      group(sql`
+          select case when automated then 'automated' else 'manual' end as key, count(*)::int as value
+          from test_cases where deleted_at is null group by 1`),
+      this.rows(sql`
+          select w.id, w.name, w.plan,
+            (select count(*)::int from test_runs r join projects p on p.id = r.project_id
+              where p.workspace_id = w.id and r.created_at > ${since}) as runs,
+            (select count(*)::int from workspace_members m where m.workspace_id = w.id) as members,
+            (select coalesce(sum(j.cost_usd), 0)::float from ai_jobs j where j.workspace_id = w.id and j.created_at > ${since}) as "aiCostUsd"
+          from workspaces w
+          order by runs desc, "aiCostUsd" desc limit 6`),
+    ]);
+    return {
+      plans,
+      runStatus,
+      runKind,
+      bugSeverity,
+      bugStatus,
+      aiByModel,
+      aiByKind,
+      accounts,
+      automation,
+      topWorkspaces,
+    };
   }
 
   // ── users ──
@@ -91,7 +177,8 @@ export class AdminRepository {
     const [user] = await this.rows(sql`
       select u.id, u.email, u.name, u.avatar_url as "avatarUrl", u.created_at as "createdAt",
         u.email_verified_at as "emailVerifiedAt", u.locked_at as "lockedAt", u.locked_reason as "lockedReason",
-        u.is_platform_admin as "isAdmin", u.locale, u.timezone, u.password_hash is not null as "hasPassword",
+        u.is_platform_admin as "isAdmin", u.mfa_enabled_at as "mfaEnabledAt",
+        cardinality(u.mfa_recovery_hashes) as "recoveryCodesLeft", u.locale, u.timezone, u.password_hash is not null as "hasPassword",
         (select count(*)::int from sessions s where s.user_id = u.id and s.expires > now() and s.kind = 'app') as "activeSessions",
         (select max(s.created_at) from sessions s where s.user_id = u.id and s.kind = 'app') as "lastSignInAt",
         (select coalesce(json_agg(a.provider), '[]'::json) from accounts a where a.user_id = u.id) as providers
@@ -116,6 +203,62 @@ export class AdminRepository {
       sql`select id, email, name, is_platform_admin as "isAdmin", locked_at as "lockedAt" from users where id = ${id}`,
     );
     return row;
+  }
+
+  // ── two-step sign-in ──
+
+  async mfa(userId: string) {
+    const [row] = await this.rows<{
+      secret: string | null;
+      enabledAt: string | null;
+      lastStep: string | null;
+      recovery: string[];
+    }>(sql`
+      select mfa_secret_encrypted as secret, mfa_enabled_at as "enabledAt", mfa_last_step as "lastStep",
+        mfa_recovery_hashes as recovery
+      from users where id = ${userId}`);
+    return (
+      row && {
+        ...row,
+        lastStep: row.lastStep === null ? null : Number(row.lastStep),
+      }
+    );
+  }
+
+  async enableMfa(
+    userId: string,
+    secret: string,
+    step: number,
+    recovery: string[],
+  ) {
+    await this.db.execute(sql`
+      update users set mfa_secret_encrypted = ${secret}, mfa_enabled_at = now(), mfa_last_step = ${step},
+        mfa_recovery_hashes = array[${sql.join(
+          recovery.map((h) => sql`${h}`),
+          sql`, `,
+        )}]::text[]
+      where id = ${userId}`);
+  }
+
+  async acceptStep(userId: string, step: number) {
+    await this.db.execute(
+      sql`update users set mfa_last_step = ${step} where id = ${userId}`,
+    );
+  }
+
+  /** Uses one recovery code: true only if it was still unused (removed in the same statement). */
+  async spendRecovery(userId: string, hash: string) {
+    const res = await this.db.execute(sql`
+      update users set mfa_recovery_hashes = array_remove(mfa_recovery_hashes, ${hash})
+      where id = ${userId} and ${hash} = any(mfa_recovery_hashes)`);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async resetMfa(userId: string) {
+    await this.db.execute(sql`
+      update users set mfa_secret_encrypted = null, mfa_enabled_at = null, mfa_last_step = null,
+        mfa_recovery_hashes = '{}'
+      where id = ${userId}`);
   }
 
   async setLocked(id: string, reason: string | null) {

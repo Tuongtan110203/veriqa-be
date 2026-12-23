@@ -5,7 +5,8 @@
  *   ADMIN_EMAIL=admin@veriqa.xyz ADMIN_PASSWORD='…' ADMIN_NAME='Veriqa Admin' npm run admin:create
  *   docker compose run --rm -e ADMIN_EMAIL=… -e ADMIN_PASSWORD=… migrate npm run admin:create
  *
- * The account signs in to the admin site (and, like any account, to the product).
+ * The account signs in to the admin site (and, like any account, to the product). Its first admin sign-in
+ * sets up the authenticator app; ADMIN_RESET_2FA=1 removes it again (lost phone).
  */
 import { Client } from 'pg';
 import { passwordProblem } from '../src/modules/security/password-policy';
@@ -45,6 +46,12 @@ async function main() {
        returning id, (xmax = 0) as created`,
       [email, name, hash],
     );
+    // ADMIN_RESET_2FA=1: the phone is lost — the next admin sign-in sets up a new authenticator
+    if (process.env.ADMIN_RESET_2FA === '1')
+      await db.query(
+        `update users set mfa_secret_encrypted = null, mfa_enabled_at = null, mfa_last_step = null, mfa_recovery_hashes = '{}' where id = $1`,
+        [res.rows[0].id],
+      );
     // a new password ends every session the account had
     await db.query('delete from sessions where user_id = $1', [res.rows[0].id]);
     console.log(

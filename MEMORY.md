@@ -199,6 +199,14 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Admin 2FA (TOTP) is required** (`0035_admin_mfa.sql`, dev + test): `POST /admin/auth/login` returns
+  `{mfa: setup, ticket, secret, otpauthUrl}` (first time) or `{mfa: verify, ticket}`; `POST /admin/auth/mfa {ticket, code}`
+  sets the cookie (setup also returns 10 recovery codes once). Own RFC 6238 code (`security/totp.ts`, checked against the RFC
+  vectors), key AES-GCM in `users.mfa_secret_encrypted`, `mfa_last_step` blocks reuse, recovery codes stored as HMACs,
+  tickets in memory (5 min, 5 tries). Reset: `POST /admin/users/:id/reset-mfa` or `ADMIN_RESET_2FA=1 npm run admin:create`.
+  Admin UI redesigned (grouped indigo sidebar, glass top bar, KPI cards with sparklines, `components/admin/charts.tsx`);
+  `/admin/overview` also returns daily series (runs manual/CI, pass/fail, revenue, AI cost…) and `breakdowns`.
+
 - 2026-12-23 — **Admin site (admin-veriqa.xyz)**, user's calls: DB flag, own UI, full control, code inside Veriqa-FE.
   `0034_platform_admin.sql` (dev + test): `users.is_platform_admin/locked_at/locked_reason`, `workspaces.suspended_at/_reason`,
   `sessions.kind` (app|admin|impersonation) + `impersonated_by` + `created_at`, `admin_actions` log. First admins from

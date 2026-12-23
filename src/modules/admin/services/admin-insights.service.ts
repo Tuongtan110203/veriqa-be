@@ -11,11 +11,12 @@ export class AdminInsightsService {
   ) {}
 
   async overview(days: number) {
-    const [totals, daily] = await Promise.all([
+    const [totals, daily, breakdowns] = await Promise.all([
       this.repo.totals(),
       this.repo.daily(days),
+      this.repo.breakdowns(days),
     ]);
-    return { totals, daily };
+    return { totals, daily, breakdowns };
   }
 
   aiJobs(

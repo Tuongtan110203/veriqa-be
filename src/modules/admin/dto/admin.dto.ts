@@ -33,6 +33,23 @@ export class AdminLoginDto {
   password!: string;
 }
 
+export class AdminMfaDto {
+  @ApiProperty({ description: 'ticket from the login step' })
+  @IsString()
+  @MinLength(20)
+  @MaxLength(200)
+  ticket!: string;
+
+  @ApiProperty({
+    description:
+      '6-digit code from the app, or a recovery code (xxxx-xxxx-xxxx)',
+  })
+  @IsString()
+  @MinLength(6)
+  @MaxLength(20)
+  code!: string;
+}
+
 export class PageQueryDto {
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

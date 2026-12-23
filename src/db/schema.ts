@@ -279,6 +279,11 @@ export const users = pgTable("users", {
 	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
 	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
 	lockedReason: text("locked_reason"),
+	mfaSecretEncrypted: text("mfa_secret_encrypted"),
+	mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true, mode: 'string' }),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
+	mfaRecoveryHashes: text("mfa_recovery_hashes").array().default([]).notNull(),
 }, (table) => [
 	unique("users_email_key").on(table.email),
 	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),

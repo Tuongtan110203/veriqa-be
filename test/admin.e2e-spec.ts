@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { totpCode, totpStep } from '../src/modules/security/totp';
 import {
   createTestApp,
   type ErrorBody,
@@ -34,16 +35,36 @@ describe('Platform admin (e2e)', () => {
       .find((c) => c.startsWith('veriqa_admin_session='))!
       .split(';')[0];
   };
+  /** Password, then (first time) set up the app with the returned key, then the code: the admin cookie. */
+  async function signInAdmin(email: string) {
+    const step1 = await t
+      .http()
+      .post('/admin/auth/login')
+      .send({ email, password: TEST_PASSWORD })
+      .expect(200);
+    const { ticket, secret, mfa } = step1.body.data as {
+      ticket: string;
+      secret?: string;
+      mfa: string;
+    };
+    expect(mfa).toBe('setup');
+    const done = await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket, code: totpCode(secret!, totpStep()) })
+      .expect(200);
+    return {
+      cookie: adminCookie(done),
+      secret: secret!,
+      recovery: done.body.data.recoveryCodes as string[],
+    };
+  }
+
   async function setup() {
     const boss = await t.signUp('Boss', 'boss@veriqa.test');
     const ann = await t.signUp('Ann', 'ann@veriqa.test');
     await makeAdmin(boss.userId);
-    const login = await t
-      .http()
-      .post('/admin/auth/login')
-      .send({ email: 'boss@veriqa.test', password: TEST_PASSWORD })
-      .expect(200);
-    const admin = adminCookie(login);
+    const admin = (await signInAdmin('boss@veriqa.test')).cookie;
     const as = (
       method: 'get' | 'post' | 'put' | 'patch' | 'delete',
       path: string,
@@ -66,12 +87,7 @@ describe('Platform admin (e2e)', () => {
     await t.http().get('/admin/overview').expect(401);
 
     await makeAdmin(ann.userId);
-    const login = await t
-      .http()
-      .post('/admin/auth/login')
-      .send({ email: 'ann@veriqa.test', password: TEST_PASSWORD })
-      .expect(200);
-    const admin = adminCookie(login);
+    const admin = (await signInAdmin('ann@veriqa.test')).cookie;
     await t.http().get('/admin/overview').set('Cookie', admin).expect(200);
     // ... and an admin session is no product session
     await t
@@ -88,6 +104,128 @@ describe('Platform admin (e2e)', () => {
       sql`update users set is_platform_admin = false where id = ${ann.userId}`,
     );
     await t.http().get('/admin/overview').set('Cookie', admin).expect(401);
+  });
+
+  it('asks every admin for a code from an authenticator app, never twice the same, with recovery codes', async () => {
+    const boss = await t.signUp('Boss', 'boss@veriqa.test');
+    await makeAdmin(boss.userId);
+    const login = () =>
+      t
+        .http()
+        .post('/admin/auth/login')
+        .send({ email: 'boss@veriqa.test', password: TEST_PASSWORD })
+        .expect(200);
+    // step 1 alone gives no cookie
+    const first = await login();
+    expect(first.headers['set-cookie']).toBeUndefined();
+    const { ticket, secret, otpauthUrl } = first.body.data as {
+      ticket: string;
+      secret: string;
+      otpauthUrl: string;
+    };
+    expect(otpauthUrl).toMatch(
+      /^otpauth:\/\/totp\/Veriqa%20Admin:boss%40veriqa\.test\?secret=/,
+    );
+    // a wrong code during setup keeps it off; the right one turns it on and gives 10 recovery codes
+    const wrong = await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket, code: '000000' })
+      .expect(401);
+    expect(code(wrong)).toBe('MFA_INVALID_CODE');
+    await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket, code: 'abc' })
+      .expect(400);
+    const step = totpStep();
+    const done = await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket, code: totpCode(secret, step) })
+      .expect(200);
+    const recovery = done.body.data.recoveryCodes as string[];
+    expect(recovery).toHaveLength(10);
+    // the ticket is used up
+    expect(
+      code(
+        await t
+          .http()
+          .post('/admin/auth/mfa')
+          .send({ ticket, code: totpCode(secret, step) })
+          .expect(401),
+      ),
+    ).toBe('MFA_EXPIRED');
+
+    // next time: verify, not setup; the code already used does not work again, the next one does
+    const again = await login();
+    expect(again.body.data).toEqual({
+      mfa: 'verify',
+      ticket: expect.any(String),
+    });
+    const t2 = again.body.data.ticket as string;
+    expect(
+      code(
+        await t
+          .http()
+          .post('/admin/auth/mfa')
+          .send({ ticket: t2, code: totpCode(secret, step) })
+          .expect(401),
+      ),
+    ).toBe('MFA_INVALID_CODE');
+    const ok = await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket: t2, code: totpCode(secret, step + 1) })
+      .expect(200);
+    expect(ok.body.data.recoveryCodes).toBeNull();
+    const cookie = adminCookie(ok);
+    await t.http().get('/admin/overview').set('Cookie', cookie).expect(200);
+
+    // a recovery code works once
+    const t3 = (await login()).body.data.ticket as string;
+    await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket: t3, code: recovery[0].toUpperCase() })
+      .expect(200);
+    const t4 = (await login()).body.data.ticket as string;
+    await t
+      .http()
+      .post('/admin/auth/mfa')
+      .send({ ticket: t4, code: recovery[0] })
+      .expect(401);
+
+    // five wrong codes end the ticket
+    const t5 = (await login()).body.data.ticket as string;
+    for (let i = 0; i < 5; i++)
+      await t
+        .http()
+        .post('/admin/auth/mfa')
+        .send({ ticket: t5, code: '111111' })
+        .expect(401);
+    expect(
+      code(
+        await t
+          .http()
+          .post('/admin/auth/mfa')
+          .send({ ticket: t5, code: totpCode(secret, totpStep() + 1) })
+          .expect(401),
+      ),
+    ).toBe('MFA_EXPIRED');
+
+    // another admin resets it (lost phone): their admin session ends and the next sign-in sets up again
+    const ann = await t.signUp('Ann', 'ann@veriqa.test');
+    await makeAdmin(ann.userId);
+    const annCookie = (await signInAdmin('ann@veriqa.test')).cookie;
+    const reset = await t
+      .http()
+      .post(`/admin/users/${boss.userId}/reset-mfa`)
+      .set('Cookie', annCookie)
+      .expect(200);
+    expect(reset.body.data.mfaEnabledAt).toBeNull();
+    await t.http().get('/admin/overview').set('Cookie', cookie).expect(401);
+    expect((await login()).body.data.mfa).toBe('setup');
   });
 
   it('lists and finds users and workspaces, and counts the platform', async () => {

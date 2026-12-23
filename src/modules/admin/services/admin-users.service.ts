@@ -100,6 +100,15 @@ export class AdminUsersService {
     return this.get(id);
   }
 
+  /** Lost phone: the next sign-in sets up a new authenticator; their admin sessions end now. */
+  async resetMfa(admin: AuthUser, id: string) {
+    const user = await this.target(admin, id, true);
+    await this.repo.resetMfa(id);
+    await this.repo.deleteSessions(id, 'admin');
+    await this.log(admin, 'user.reset_mfa', user);
+    return this.get(id);
+  }
+
   async remove(admin: AuthUser, id: string) {
     const user = await this.target(admin, id);
     if (user.isAdmin && (await this.repo.adminCount()) <= 1)

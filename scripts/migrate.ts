@@ -93,9 +93,11 @@ async function main() {
         (only ? m.version === only : m.phase <= maxPhase),
     );
     if (pending.length === 0) {
-      console.log(only
+      console.log(
+        only
           ? `Nothing to apply: ${only} is applied or does not exist.`
-          : `Nothing to apply: phases 0–${maxPhase} are up to date.`);
+          : `Nothing to apply: phases 0–${maxPhase} are up to date.`,
+      );
       return;
     }
 

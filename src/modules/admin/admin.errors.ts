@@ -16,6 +16,19 @@ export const AdminErrors = {
       'INVALID_CREDENTIALS',
       'Incorrect email or password, or this account is not an admin.',
     ),
+  mfaInvalid: (left: number) =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'MFA_INVALID_CODE',
+      'That code is not right. Check the time on your phone and try the newest code.',
+      { attemptsLeft: Math.max(0, left) },
+    ),
+  mfaExpired: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'MFA_EXPIRED',
+      'This sign-in has expired or had too many wrong codes. Enter your password again.',
+    ),
   notFound: (what: string) =>
     new AppException(HttpStatus.NOT_FOUND, 'NOT_FOUND', `${what} not found.`),
   notOnYourself: () =>
