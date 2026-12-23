@@ -151,6 +151,17 @@ describe('Activity log (e2e)', () => {
       .set('Cookie', owner.cookie)
       .send({ currentPassword: TEST_PASSWORD, newPassword: 'An0ther-secret!' });
 
+    // the account remembers the sign-in, and keeps it after signing out (sessions do not)
+    const signedIn = await t.db.execute(
+      sql`select last_sign_in_at as at from users where id = ${owner.userId}`,
+    );
+    expect(signedIn.rows[0].at).not.toBeNull();
+    await t.http().post('/auth/logout').set('Cookie', owner.cookie);
+    const after = await t.db.execute(
+      sql`select last_sign_in_at as at from users where id = ${owner.userId}`,
+    );
+    expect(after.rows[0].at).toEqual(signedIn.rows[0].at);
+
     const rows = await lines(3);
     const failed = find(rows, 'auth.login.failed')!;
     expect(failed).toMatchObject({

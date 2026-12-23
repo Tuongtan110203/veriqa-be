@@ -72,7 +72,7 @@ export class AdminRepository {
         (select count(*)::int from users u where u.created_at::date = d.day) as "signUps",
         (select count(*)::int from workspaces w where w.created_at::date = d.day) as workspaces,
         (select count(*)::int from projects p where p.created_at::date = d.day) as projects,
-        (select count(distinct s.user_id)::int from sessions s where s.created_at::date = d.day and s.kind = 'app') as "activeUsers",
+        (select count(distinct a.actor_user_id)::int from audit_log a where a.created_at::date = d.day and a.actor_type = 'user') as "activeUsers",
         (select count(*)::int from test_runs r where r.created_at::date = d.day) as runs,
         (select count(*)::int from test_runs r where r.created_at::date = d.day and r.kind = 'manual') as "manualRuns",
         (select count(*)::int from test_runs r where r.created_at::date = d.day and r.kind = 'automated') as "ciRuns",
@@ -164,7 +164,7 @@ export class AdminRepository {
       select u.id, u.email, u.name, u.avatar_url as "avatarUrl", u.created_at as "createdAt",
         u.email_verified_at as "emailVerifiedAt", u.locked_at as "lockedAt", u.is_platform_admin as "isAdmin",
         (select count(*)::int from workspace_members m where m.user_id = u.id) as workspaces,
-        (select max(s.created_at) from sessions s where s.user_id = u.id and s.kind = 'app') as "lastSignInAt"
+        u.last_sign_in_at as "lastSignInAt"
       from users u
       where (${q} = '' or u.email ilike ${like(q)} or u.name ilike ${like(q)})
         and (${status} = '' or (${status} = 'locked' and u.locked_at is not null)
@@ -180,7 +180,7 @@ export class AdminRepository {
         u.is_platform_admin as "isAdmin", u.mfa_enabled_at as "mfaEnabledAt",
         cardinality(u.mfa_recovery_hashes) as "recoveryCodesLeft", u.locale, u.timezone, u.password_hash is not null as "hasPassword",
         (select count(*)::int from sessions s where s.user_id = u.id and s.expires > now() and s.kind = 'app') as "activeSessions",
-        (select max(s.created_at) from sessions s where s.user_id = u.id and s.kind = 'app') as "lastSignInAt",
+        u.last_sign_in_at as "lastSignInAt",
         (select coalesce(json_agg(a.provider), '[]'::json) from accounts a where a.user_id = u.id) as providers
       from users u where u.id = ${id}`);
     if (!user) return null;

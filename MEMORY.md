@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **users.last_sign_in_at** (`0037`, dev + test; backfilled from audit_log auth.login/register): set by
+  SessionService.issue for `app` sessions (password, SSO, sign-up; not impersonation). Admin "Last sign-in" reads it; sessions
+  could not (deleted on sign-out/next sign-in, created_at only since 0034). Overview "active users" per day = distinct people
+  with any logged action. The FE activity feed tolerates old lines (MCP rows have no entity_type; odd metadata) — a null
+  entity_type crashed the page on production.
+
 - 2026-12-23 — **Activity log covers every write** (user's call): `src/modules/activity/` registers an APP_INTERCEPTOR that logs
   every POST/PUT/PATCH/DELETE of the product into `audit_log` (action from the route: `test-cases.update`, `projects.create`,
   `auth.login`; `activity-describe.ts`), plus failed sign-ins (`auth.login.failed`, actor_type `anonymous`). Metadata: method,
@@ -488,7 +494,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0036 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0037 (2026-12-23).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

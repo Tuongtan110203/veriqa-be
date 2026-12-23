@@ -1,4 +1,4 @@
-import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, unique, integer, smallint, uniqueIndex, bigint, boolean, numeric, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
+import { pgTable, index, foreignKey, check, uuid, text, real, jsonb, timestamp, unique, boolean, bigint, integer, smallint, uniqueIndex, numeric, date, primaryKey, pgView, pgEnum } from "drizzle-orm/pg-core"
 import { citext } from "./types"
 import { sql } from "drizzle-orm"
 
@@ -118,6 +118,33 @@ export const apiTokens = pgTable("api_tokens", {
 			name: "api_tokens_workspace_id_fkey"
 		}).onDelete("cascade"),
 	unique("api_tokens_token_hash_key").on(table.tokenHash),
+]);
+
+export const users = pgTable("users", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	email: citext("email").notNull(),
+	name: text().notNull(),
+	avatarUrl: text("avatar_url"),
+	color: text(),
+	passwordHash: text("password_hash"),
+	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
+	locale: text().default('en').notNull(),
+	theme: text().default('system').notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	timezone: text(),
+	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
+	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
+	lockedReason: text("locked_reason"),
+	mfaSecretEncrypted: text("mfa_secret_encrypted"),
+	mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true, mode: 'string' }),
+	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
+	mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
+	mfaRecoveryHashes: text("mfa_recovery_hashes").array().default([]).notNull(),
+	lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true, mode: 'string' }),
+}, (table) => [
+	unique("users_email_key").on(table.email),
+	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
 ]);
 
 export const integrations = pgTable("integrations", {
@@ -261,32 +288,6 @@ export const requirements = pgTable("requirements", {
 	unique("requirements_project_id_number_key").on(table.number, table.projectId),
 	check("requirements_notion_source_chk", sql`(source <> 'notion'::requirement_source) OR (notion_page_id IS NOT NULL)`),
 	check("requirements_progress_check", sql`(progress >= 0) AND (progress <= 100)`),
-]);
-
-export const users = pgTable("users", {
-	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
-	email: citext("email").notNull(),
-	name: text().notNull(),
-	avatarUrl: text("avatar_url"),
-	color: text(),
-	passwordHash: text("password_hash"),
-	emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: 'string' }),
-	locale: text().default('en').notNull(),
-	theme: text().default('system').notNull(),
-	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-	timezone: text(),
-	isPlatformAdmin: boolean("is_platform_admin").default(false).notNull(),
-	lockedAt: timestamp("locked_at", { withTimezone: true, mode: 'string' }),
-	lockedReason: text("locked_reason"),
-	mfaSecretEncrypted: text("mfa_secret_encrypted"),
-	mfaEnabledAt: timestamp("mfa_enabled_at", { withTimezone: true, mode: 'string' }),
-	// You can use { mode: "bigint" } if numbers are exceeding js number limitations
-	mfaLastStep: bigint("mfa_last_step", { mode: "number" }),
-	mfaRecoveryHashes: text("mfa_recovery_hashes").array().default([]).notNull(),
-}, (table) => [
-	unique("users_email_key").on(table.email),
-	check("users_timezone_check", sql`(timezone IS NULL) OR ((length(timezone) >= 1) AND (length(timezone) <= 64))`),
 ]);
 
 export const aiJobs = pgTable("ai_jobs", {

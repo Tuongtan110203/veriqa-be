@@ -65,6 +65,14 @@ export class SessionsRepository {
     return row && { ...row, kind: row.kind as SessionKind };
   }
 
+  /** A real sign-in to the product (not an admin viewing as the user). */
+  async touchSignIn(userId: string, db: Executor = this.db) {
+    await db
+      .update(users)
+      .set({ lastSignInAt: sql`now()` })
+      .where(eq(users.id, userId));
+  }
+
   async delete(tokenHash: string, db: Executor = this.db) {
     await db.delete(sessions).where(eq(sessions.sessionToken, tokenHash));
   }

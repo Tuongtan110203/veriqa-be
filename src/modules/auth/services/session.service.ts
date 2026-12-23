@@ -44,6 +44,7 @@ export class SessionService {
       expires,
       kind,
     );
+    if (kind === 'app') await this.sessions.touchSignIn(userId);
     const token = this.tokens.signJwt({
       sub: userId,
       sid,
