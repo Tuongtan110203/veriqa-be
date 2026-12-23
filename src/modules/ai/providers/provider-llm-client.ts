@@ -52,7 +52,18 @@ export class ProviderLlmClient extends LlmClient {
     }
   }
 
-  private once(req: LlmRequest): Promise<LlmResult> {
+  /** One call, logged with its time and size: a slow AI step is traced to the model, the gateway or a retry. */
+  private async once(req: LlmRequest): Promise<LlmResult> {
+    const started = Date.now();
+    const res = await this.route(req);
+    const s = (Date.now() - started) / 1000;
+    this.log.log(
+      `${req.provider}:${res.model} ${s.toFixed(1)} s · ${res.inputTokens} in / ${res.outputTokens} out`,
+    );
+    return res;
+  }
+
+  private route(req: LlmRequest): Promise<LlmResult> {
     switch (req.provider) {
       case 'anthropic':
         return callAnthropic(req);

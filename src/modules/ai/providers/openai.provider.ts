@@ -72,7 +72,7 @@ export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
               },
             },
         ...(isCustomGateway
-          ? { max_tokens: req.maxTokens }
+          ? { max_tokens: req.maxTokens, ...gatewayThinking(req.effort) }
           : { max_completion_tokens: req.maxTokens }),
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -101,6 +101,16 @@ export async function callOpenAi(req: LlmRequest): Promise<LlmResult> {
     inputTokens: data.usage?.prompt_tokens ?? 0,
     outputTokens: data.usage?.completion_tokens ?? 0,
   };
+}
+
+/**
+ * Thinking on a gateway (vcodex): Qwen thinks before it answers, unseen but billed and slow — a PR analysis
+ * spent ~8,700 of 9,500 output tokens (93 s) thinking, 7 s without. Only `thinking: {type: 'disabled'}` turns it
+ * off there (`enable_thinking`, `chat_template_kwargs` and `reasoning_effort` changed nothing, measured
+ * 2026-12-23). Kept for the calls that ask for high effort (deep test generation).
+ */
+export function gatewayThinking(effort: LlmRequest['effort']) {
+  return effort === 'high' ? {} : { thinking: { type: 'disabled' } };
 }
 
 export function networkError(who: string, e: unknown): LlmError {

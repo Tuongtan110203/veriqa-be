@@ -199,6 +199,14 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **vcodex (Qwen) thinking is off below high effort** (`gatewayThinking` in `openai.provider.ts`): prod and dev
+  use `OPENAI_BASE_URL=https://api.vcodex.ai/v1` + `openai:qwen/qwen3.8-flash`. Measured with PR #5: 93 s / 9,500 output
+  tokens (~8,700 unseen thinking, still billed) → 7–10 s / ~900 with `thinking: {type:"disabled"}`. `enable_thinking`,
+  `chat_template_kwargs`, `reasoning_effort` did nothing; `json_schema` strict is ignored by vcodex (keys renamed),
+  so `json_object` + schema in the prompt stays. vcodex caches identical requests (same messages → 1 s replay) —
+  add a nonce when measuring. Only test generation asks for `high` and keeps thinking. Every AI call now logs
+  `provider:model s · in/out` (`ProviderLlmClient`).
+
 - 2026-12-23 — **PR Impact analysis runs in the background** (`0033_pr_analyzing.sql`, dev + test): the AI took ~3 min
   on veriqa.xyz, longer than the proxy waits, so the page hung. `POST …/:id/analyze?background=true` (what the FE uses)
   answers at once; `pull_requests.analyzing_since` (stale after 15 min) / `analyze_error` are shown on list + detail,
