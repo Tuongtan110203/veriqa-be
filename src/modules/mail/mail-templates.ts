@@ -147,6 +147,91 @@ const stats = (items: { label: string; value: string; flag?: boolean }[]) => {
 };
 
 export const MailTemplates = {
+  /** A message from the public contact form, to Veriqa's mailbox; "Reply" answers the sender. */
+  contactMessage: (o: {
+    to: string;
+    topic: string;
+    name: string;
+    email: string;
+    company: string | null;
+    message: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    replyTo: o.email,
+    subject: `[Veriqa contact · ${o.topic}] ${o.name}`,
+    text: `${o.topic} — from ${o.name} <${o.email}>${o.company ? ` (${o.company})` : ''}\n\n${o.message}\n\nReply to this email to answer ${o.name}.`,
+    html: layout({
+      appUrl: o.appUrl,
+      eyebrow: `Contact form · ${o.topic}`,
+      preheader: o.message.slice(0, 120),
+      reason:
+        'Sent from the contact form on the Veriqa website. Reply to answer the sender directly.',
+      body:
+        h1(`${esc(o.name)} wrote to Veriqa`) +
+        p(
+          `${strong(esc(o.email))}${o.company ? ` · ${esc(o.company)}` : ''} · ${esc(o.topic)}`,
+        ) +
+        `<div class="vq-box vq-ink" style="margin:0 0 18px 0;padding:16px 18px;border:1px solid ${LINE};border-radius:12px;background:#fafafa;font:15px/24px ${FONT};color:${INK};white-space:pre-wrap;">${esc(o.message)}</div>` +
+        p('Reply to this email to answer them.', 'font-size:13px;'),
+    }),
+  }),
+
+  /** Tells the sender their message arrived. */
+  contactReceived: (o: {
+    to: string;
+    name: string;
+    topic: string;
+    message: string;
+    vi: boolean;
+    appUrl: string;
+  }): MailMessage =>
+    o.vi
+      ? {
+          to: o.to,
+          subject: 'Veriqa đã nhận được tin nhắn của bạn',
+          text: `Chào ${o.name},\n\nVeriqa đã nhận được tin nhắn của bạn (${o.topic}) và sẽ trả lời trong vòng một ngày làm việc.\n\n"${o.message}"\n\nĐội ngũ Veriqa`,
+          html: layout({
+            appUrl: o.appUrl,
+            eyebrow: 'Đã nhận tin nhắn',
+            preheader: 'Chúng tôi sẽ trả lời trong vòng một ngày làm việc.',
+            reason:
+              'Bạn nhận email này vì đã gửi tin nhắn qua form liên hệ của Veriqa.',
+            body:
+              h1(`Cảm ơn bạn, ${esc(o.name)}`) +
+              p(
+                `Veriqa đã nhận được tin nhắn của bạn về ${strong(esc(o.topic))} và sẽ trả lời trong vòng một ngày làm việc.`,
+              ) +
+              `<div class="vq-box vq-muted" style="margin:0 0 18px 0;padding:14px 16px;border:1px solid ${LINE};border-radius:12px;background:#fafafa;font:14px/22px ${FONT};color:${MUTED};white-space:pre-wrap;">${esc(o.message)}</div>` +
+              p(
+                'Muốn bổ sung thông tin? Chỉ cần trả lời email này.',
+                'font-size:14px;',
+              ),
+          }),
+        }
+      : {
+          to: o.to,
+          subject: 'We received your message — Veriqa',
+          text: `Hi ${o.name},\n\nThanks for contacting Veriqa about ${o.topic}. We reply within one business day.\n\n"${o.message}"\n\nThe Veriqa team`,
+          html: layout({
+            appUrl: o.appUrl,
+            eyebrow: 'Message received',
+            preheader: 'We reply within one business day.',
+            reason:
+              'You are receiving this because you sent a message through the Veriqa contact form.',
+            body:
+              h1(`Thanks, ${esc(o.name)}`) +
+              p(
+                `We received your message about ${strong(esc(o.topic))} and will reply within one business day.`,
+              ) +
+              `<div class="vq-box vq-muted" style="margin:0 0 18px 0;padding:14px 16px;border:1px solid ${LINE};border-radius:12px;background:#fafafa;font:14px/22px ${FONT};color:${MUTED};white-space:pre-wrap;">${esc(o.message)}</div>` +
+              p(
+                'Anything to add? Just reply to this email.',
+                'font-size:14px;',
+              ),
+          }),
+        },
+
   /** Something an admin of Veriqa should know now (a payment, a spike of errors…). */
   adminAlert: (o: {
     to: string;

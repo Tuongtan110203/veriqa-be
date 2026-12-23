@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Public contact email is veriqa1102@gmail.com** (user's call; FE lib/legal.ts, BE CONTACT_EMAIL default). The website contact form posts to `POST /contact` (public, 5/hour/IP, honeypot `website`): mail to CONTACT_EMAIL with Reply-To the sender + a copy to the sender (EN/VI), a line in admin "Recently sent" (kind contact); 503 CONTACT_UNAVAILABLE when the mail server is down. Terms/Privacy v3.0 (2026-12-23) describe the paid plans (VietQR, no auto-renew, codes, 14-day trial), AI processing without BYOK, expert support, activity log ≤ 12 months, error log 30 days; data export/deletion is by request (no self-service screen). Docs: AI turns Team 500 / Business 2,000.
+
 - 2026-12-23 — **Running Veriqa alone** (user's call: 1 daily digest, 2 alerts, 3 system errors, 5 own limits + discount codes,
   6 announcements; `0041_admin_ops.sql`, dev + test). `src/modules/ops/` (global): `reportSystemEvent()` in
   `common/system-events.ts` is the sink — the exception filter (5xx, and any refused `/webhooks/*`), SmtpMailer failures and

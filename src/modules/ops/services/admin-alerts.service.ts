@@ -177,6 +177,19 @@ export class AdminAlertsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Keeps a line in "Recently sent" without emailing the admins (the message went elsewhere). */
+  async record(a: {
+    kind: string;
+    key?: string;
+    title: string;
+    body: string;
+    details?: Record<string, unknown>;
+  }) {
+    await this.repo
+      .insertAlert({ ...a, key: a.key ?? '' })
+      .catch((e: unknown) => this.log.warn(`Not recorded: ${String(e)}`));
+  }
+
   recent(limit = 20) {
     return this.repo.recentAlerts(limit);
   }

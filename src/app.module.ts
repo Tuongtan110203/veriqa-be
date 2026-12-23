@@ -32,6 +32,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { ActivityModule } from './modules/activity/activity.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { AnnouncementsModule } from './modules/announcements/announcements.module';
+import { ContactModule } from './modules/contact/contact.module';
 import { McpModule } from './modules/mcp/mcp.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ProfileModule } from './modules/profile/profile.module';
@@ -91,6 +92,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     ActivityModule,
     OpsModule,
     AnnouncementsModule,
+    ContactModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

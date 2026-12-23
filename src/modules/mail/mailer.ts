@@ -6,6 +6,8 @@ export interface MailMessage {
   text: string;
   /** Rich version; clients that can't render it show `text`. */
   html?: string;
+  /** Where "Reply" goes (a contact form's sender). */
+  replyTo?: string;
 }
 
 /**
