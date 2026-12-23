@@ -93,6 +93,7 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
     expect((await as('get', '/support/counts').expect(200)).body.data).toEqual({
       waiting: 1,
       active: 0,
+      replied: 0,
     });
     const list = await as('get', '/support?status=waiting').expect(200);
     expect(list.body.data[0]).toMatchObject({
@@ -150,6 +151,12 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
       support: { status: 'active' },
     });
     expect(t.llm.calls.length).toBe(calls);
+    // ... and the admin sees that the customer wrote last
+    expect((await as('get', '/support/counts').expect(200)).body.data).toEqual({
+      waiting: 0,
+      active: 1,
+      replied: 1,
+    });
 
     // handed back: the AI answers again
     await as('post', `/support/${conversationId}/resolve`).expect(200);

@@ -22,6 +22,7 @@ import {
 import { WithMeta } from '../../../common/http/api-response';
 import {
   ActivityQueryDto,
+  AdminActionsQueryDto,
   AiJobsQueryDto,
   DaysQueryDto,
   OrdersQueryDto,
@@ -313,7 +314,7 @@ export class AdminController {
   @Get('support/counts')
   @ApiOperation({
     summary:
-      'How many conversations wait for an admin, and how many an admin is in',
+      'How many conversations wait for an admin, how many an admin is in, and in how many of those the customer wrote last',
   })
   supportCounts() {
     return this.support.counts();
@@ -482,7 +483,7 @@ export class AdminController {
 
   @Get('actions')
   @ApiOperation({ summary: 'What admins did on this site' })
-  async actions(@Query() q: PageQueryDto) {
+  async actions(@Query() q: AdminActionsQueryDto) {
     return paged(await this.insights.adminActions(q), q);
   }
 }

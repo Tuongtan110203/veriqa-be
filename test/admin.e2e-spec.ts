@@ -484,4 +484,52 @@ describe('Platform admin (e2e)', () => {
     await as('delete', `/users/${ann.userId}`).expect(204);
     await as('get', `/users/${ann.userId}`).expect(404);
   });
+  it('records admin sign-ins and sign-outs, per admin, and shows the admin as online', async () => {
+    const { boss, ann, as } = await setup();
+    await makeAdmin(ann.userId);
+    const annAdmin = (await signInAdmin('ann@veriqa.test')).cookie;
+
+    const all = await as('get', '/actions').expect(200);
+    const actions = (
+      all.body.data as { action: string; adminEmail: string }[]
+    ).map((a) => `${a.adminEmail} ${a.action}`);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'boss@veriqa.test admin.sign_in',
+        'boss@veriqa.test admin.mfa_enabled',
+        'ann@veriqa.test admin.sign_in',
+      ]),
+    );
+    // one admin's own lines
+    const mine = await as('get', `/actions?adminId=${ann.userId}`).expect(200);
+    expect(
+      (mine.body.data as { adminEmail: string }[]).every(
+        (a) => a.adminEmail === 'ann@veriqa.test',
+      ),
+    ).toBe(true);
+    await as('get', '/actions?adminId=nope').expect(400);
+
+    // signed in to the admin site = a sign-in time; using it = online
+    await t.db.execute(
+      sql`update sessions set last_used_at = now() - interval '2 minutes' where kind = 'admin'`,
+    );
+    await as('get', '/overview').expect(200);
+    const user = await as('get', `/users/${boss.userId}`).expect(200);
+    expect(user.body.data.lastSignInAt).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    const seen = await t.db.execute<{ seen: string | null }>(
+      sql`select last_seen_at as seen from users where id = ${boss.userId}`,
+    );
+    expect(seen.rows[0].seen).toBeTruthy();
+
+    await t
+      .http()
+      .post('/admin/auth/logout')
+      .set('Cookie', annAdmin)
+      .expect(204);
+    const after = await as('get', `/actions?adminId=${ann.userId}`).expect(200);
+    expect((after.body.data as { action: string }[])[0].action).toBe(
+      'admin.sign_out',
+    );
+  });
 });

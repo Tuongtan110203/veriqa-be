@@ -167,6 +167,14 @@ export class AdminAuthService implements OnApplicationBootstrap {
 
     this.tickets.delete(key);
     const session = await this.sessions.issue(user.id, false, 'admin');
+    await this.admins.logAction({
+      adminId: user.id,
+      action: 'admin.sign_in',
+      targetType: 'user',
+      targetId: user.id,
+      targetLabel: user.email,
+      details: recoveryCodes ? { firstTime: true } : undefined,
+    });
     return {
       user: { id: user.id, email: user.email, name: user.name },
       session,
@@ -175,7 +183,17 @@ export class AdminAuthService implements OnApplicationBootstrap {
   }
 
   async logout(token: string | undefined) {
-    if (token) await this.sessions.revoke(token);
+    if (!token) return;
+    const user = await this.sessions.resolve(token, ['admin']);
+    await this.sessions.revoke(token);
+    if (user)
+      await this.admins.logAction({
+        adminId: user.id,
+        action: 'admin.sign_out',
+        targetType: 'user',
+        targetId: user.id,
+        targetLabel: user.email,
+      });
   }
 
   private sweep() {

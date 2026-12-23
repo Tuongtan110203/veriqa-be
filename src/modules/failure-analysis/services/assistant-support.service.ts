@@ -89,10 +89,8 @@ export class AssistantSupportService {
     return this.repo.list(status, q, page);
   }
 
-  async counts() {
-    const rows = await this.repo.counts();
-    const n = (s: string) => rows.find((r) => r.status === s)?.n ?? 0;
-    return { waiting: n('waiting'), active: n('active') };
+  counts() {
+    return this.repo.counts();
   }
 
   async detail(id: string) {

@@ -199,6 +199,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Admins count as active too**: signing in to the admin site sets users.last_sign_in_at, using it sets
+  last_seen_at (Online), and admin_actions records `admin.sign_in` / `admin.sign_out`. `GET /admin/actions?adminId=`
+  lists one admin's lines (user page "On the admin site"). Payments: default filter Paid; mark paid / cancel / refund only
+  change Veriqa's records and the plan — no money moves (SePay has no refund API; refunds are bank transfers by hand).
+
 - 2026-12-23 — **Admin gaps closed** (user's call "làm hết mục 4"): admins change a member's role / remove a member
   (PATCH|DELETE /admin/workspaces/:id/members/:userId; never the last owner → 409 LAST_OWNER; removal also clears
   project_members); orders: mark paid (BillingService.markPaidByAdmin → same activation as SePay), cancel (pending), refund

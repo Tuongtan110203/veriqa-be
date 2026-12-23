@@ -50,7 +50,7 @@ export class AdminInsightsService {
     return this.repo.activity(f, p);
   }
 
-  adminActions(p: Page) {
+  adminActions(p: Page & { adminId?: string }) {
     return this.repo.adminActions(p);
   }
 

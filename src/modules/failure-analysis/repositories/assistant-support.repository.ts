@@ -77,10 +77,20 @@ export class AssistantSupportRepository {
       select id, email, name from users where is_platform_admin and locked_at is null`);
   }
 
-  counts() {
-    return this.rows<{ status: string; n: number }>(sql`
-      select support_status as status, count(*)::int as n from assistant_conversations
-      where support_status in ('waiting', 'active') group by 1`);
+  /** Waiting, with an admin, and (of those) where the customer wrote last: the admin owes them an answer. */
+  async counts() {
+    const [row] = await this.rows<{
+      waiting: number;
+      active: number;
+      replied: number;
+    }>(sql`
+      select count(*) filter (where c.support_status = 'waiting')::int as waiting,
+        count(*) filter (where c.support_status = 'active')::int as active,
+        count(*) filter (where c.support_status = 'active' and (
+          select m.role::text from assistant_messages m where m.conversation_id = c.id
+          order by m.created_at desc limit 1) = 'user')::int as replied
+      from assistant_conversations c where c.support_status in ('waiting', 'active')`);
+    return row ?? { waiting: 0, active: 0, replied: 0 };
   }
 
   async list(

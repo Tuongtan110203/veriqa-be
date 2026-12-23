@@ -125,6 +125,13 @@ export class OrdersQueryDto extends PageQueryDto {
   status = '';
 }
 
+export class AdminActionsQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ description: 'only what this admin did' })
+  @IsOptional()
+  @IsUUID()
+  adminId?: string;
+}
+
 export class ActivityQueryDto extends PageQueryDto {
   @ApiPropertyOptional()
   @IsOptional()

@@ -593,11 +593,13 @@ export class AdminRepository {
     return this.page(base, sql`order by a.created_at desc, a.id desc`, p);
   }
 
-  adminActions(p: Page) {
+  adminActions(p: Page & { adminId?: string }) {
+    const adminId = p.adminId ?? '';
     const base = sql`
       select x.id, x.action, x.target_type as "targetType", x.target_id as "targetId", x.target_label as "targetLabel",
         x.details, x.created_at as "createdAt", u.email as "adminEmail"
-      from admin_actions x left join users u on u.id = x.admin_id`;
+      from admin_actions x left join users u on u.id = x.admin_id
+      where (${adminId} = '' or x.admin_id::text = ${adminId})`;
     return this.page(base, sql`order by x.created_at desc`, p);
   }
 

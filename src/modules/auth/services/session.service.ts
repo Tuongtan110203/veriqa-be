@@ -30,7 +30,8 @@ export class SessionService {
   private readonly seen = new Map<string, number>();
 
   /**
-   * Marks the person as using the product now, for "online" in the admin site: at most one write a minute per
+   * Marks the person as using the product now, for "online" in the admin site (admin sessions are marked in
+   * resolveAdmin): at most one write a minute per
    * person, never for an admin viewing as them, and never in the way of the request.
    */
   markSeen(user: { id: string; kind: SessionKind }) {
@@ -65,7 +66,7 @@ export class SessionService {
       expires,
       kind,
     );
-    if (kind === 'app') await this.sessions.touchSignIn(userId);
+    await this.sessions.touchSignIn(userId);
     const token = this.tokens.signJwt({
       sub: userId,
       sid,
@@ -131,8 +132,11 @@ export class SessionService {
       await this.sessions.delete(hash);
       return null;
     }
-    if (!user.lastUsedAt || Date.now() - last > 60_000)
+    if (!user.lastUsedAt || Date.now() - last > 60_000) {
       await this.sessions.touchSession(hash);
+      // Using the admin site counts as being online too.
+      void this.sessions.touchSeen(user.id).catch(() => undefined);
+    }
     return user;
   }
 
