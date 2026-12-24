@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Overview "what needs attention" panels** (user's call, Quick actions kept): `GET /projects/:projectId/attention`
+  (`analytics/…/project-attention.*`, any member, read-only) = open bugs by severity + newest 5, my work (results assigned to me
+  `not_run|retest` in queued/running runs; bugs I fix open/in progress; bugs I verify = qa_assignee + resolved), most failing live
+  cases in 30 days (failed ÷ executed), requirement coverage (criteria with a live linked case, as on Requirements). FE
+  `components/dashboard/attention-panels.tsx` also reads active test plans (readiness) and, on Team+, open PRs with medium/high risk.
+
 - 2026-12-23 — **Business features enforced** (user's call, option a): `@RequireFeature('selfHealing'|'visualRegression'|'aiExplorer')`
   on the healing, visual, visual/site and explorer controllers; ProjectAccessGuard checks it after membership (outsiders 404,
   members 403 `PLAN_FEATURE_REQUIRED`, details {feature, requiredPlan}). MCP `healing`/`visual`/`explorations` refuse the same way;
