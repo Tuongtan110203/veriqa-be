@@ -52,7 +52,12 @@ export type BugFilters = {
   testCaseId?: string;
 };
 
-export const BUG_GROUPS = ['status', 'severity', 'priority', 'assignee'] as const;
+export const BUG_GROUPS = [
+  'status',
+  'severity',
+  'priority',
+  'assignee',
+] as const;
 export type BugGroup = (typeof BUG_GROUPS)[number];
 
 @Injectable()
@@ -84,6 +89,11 @@ export class BugsRepository {
       runNumber: testRuns.number,
       resultId: b.resultId,
       failureClusterId: b.failureClusterId,
+      // the Jira / Linear issue it was pushed to or imported from
+      externalProvider: b.externalProvider,
+      externalIssueKey: b.externalIssueKey,
+      externalIssueUrl: b.externalIssueUrl,
+      externalStatus: b.externalStatus,
       resolvedAt: b.resolvedAt,
       createdAt: b.createdAt,
       updatedAt: b.updatedAt,
@@ -398,6 +408,8 @@ export class BugsRepository {
         id: bugComments.id,
         body: bugComments.body,
         author: { id: users.id, name: users.name, color: users.color },
+        /** a comment copied from Jira: the name of whoever wrote it there */
+        externalAuthor: bugComments.externalAuthor,
         createdAt: bugComments.createdAt,
       })
       .from(bugComments)

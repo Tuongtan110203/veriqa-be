@@ -51,4 +51,11 @@ export const ProjectErrors = {
       'PROJECT_AVATAR_NOT_FOUND',
       'Project image not found.',
     ),
+  issueAlreadyLinked: (key: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'BUG_ALREADY_LINKED',
+      `This bug is already linked to ${key}; pushing again would create a second issue.`,
+      { key },
+    ),
 };

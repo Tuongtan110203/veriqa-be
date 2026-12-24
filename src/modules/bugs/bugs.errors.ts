@@ -58,4 +58,24 @@ export const BugErrors = {
       'BUG_DELETE_NOT_ALLOWED',
       'Only the person who created it or an admin can delete this.',
     ),
+  jiraNotConnected: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'JIRA_NOT_CONNECTED',
+      'Connect Jira for this project first (Settings → Jira & Linear): site URL, project key, email and API token.',
+    ),
+  jiraFailed: (message: string) =>
+    new AppException(HttpStatus.BAD_GATEWAY, 'JIRA_FAILED', message),
+  jiraWrongProject: (projectKey: string) =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'JIRA_WRONG_PROJECT',
+      `Only issues of the connected Jira project ${projectKey} can be imported.`,
+    ),
+  notFromJira: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'BUG_NOT_FROM_JIRA',
+      'This bug is not linked to a Jira issue.',
+    ),
 };

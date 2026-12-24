@@ -124,6 +124,33 @@ export class BugAttachmentsService {
       );
   }
 
+  /**
+   * A file copied from Jira. Its type was checked by the caller; `externalId` (the Jira attachment id) stops a
+   * second copy. Returns false when the type is not accepted.
+   */
+  async storeExternal(
+    projectId: string,
+    bugId: string,
+    file: {
+      name: string;
+      body: Buffer;
+      externalId: string;
+      uploadedBy: string;
+    },
+  ) {
+    const name = file.name.replace(/[\\/\0\r\n]/g, '_').slice(-200) || 'file';
+    const type = FILE_TYPES[extname(name).toLowerCase()];
+    if (!type) return false;
+    await this.store(keyFor(projectId, bugId, name), file.body, type.type, {
+      bugId,
+      name,
+      kind: type.kind,
+      uploadedBy: file.uploadedBy,
+      externalId: file.externalId,
+    });
+    return true;
+  }
+
   /** Storage first, then the row; a failed insert removes the stored file again. */
   private async store(
     key: string,
@@ -134,6 +161,7 @@ export class BugAttachmentsService {
       name: string;
       kind: AttachmentKind;
       uploadedBy: string;
+      externalId?: string;
     },
   ) {
     await this.storage.put(key, body, contentType);

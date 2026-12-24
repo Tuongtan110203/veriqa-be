@@ -16,10 +16,16 @@ import type {
   UpsertIssueIntegrationDto,
 } from '../dto/project-qa.dto';
 import { ProjectQaRepository } from '../repositories/project-qa.repository';
+import { ProjectErrors } from '../projects.errors';
+import { TokenService } from '../../security/token.service';
+import { openIssueToken, sealIssueToken } from '../issue-token';
 
 @Injectable()
 export class ProjectQaService {
-  constructor(private readonly repo: ProjectQaRepository) {}
+  constructor(
+    private readonly repo: ProjectQaRepository,
+    private readonly tokens: TokenService,
+  ) {}
 
   listPlans(projectId: string, query?: ListProjectQaQueryDto) {
     return this.repo.listPlans(projectId, query);
@@ -106,7 +112,13 @@ export class ProjectQaService {
   }
 
   upsertIssueIntegration(projectId: string, dto: UpsertIssueIntegrationDto) {
-    return this.repo.upsertIssueIntegration(projectId, dto);
+    // the token never reaches the database in clear text
+    return this.repo.upsertIssueIntegration(projectId, {
+      ...dto,
+      apiToken: dto.apiToken
+        ? sealIssueToken(this.tokens, dto.apiToken)
+        : dto.apiToken,
+    });
   }
 
   async deleteIssueIntegration(projectId: string, provider: IssueProvider) {
@@ -122,6 +134,8 @@ export class ProjectQaService {
   ) {
     const bug = await this.repo.findBugForIssue(projectId, bugId);
     if (!bug) throw new NotFoundException('Bug not found');
+    if (bug.externalIssueKey)
+      throw ProjectErrors.issueAlreadyLinked(bug.externalIssueKey);
 
     const cfg = await this.repo.findIssueIntegration(projectId, provider);
     if (!cfg || !cfg.enabled || !cfg.apiToken) {
@@ -129,6 +143,7 @@ export class ProjectQaService {
         `${provider.toUpperCase()} integration is not configured with an API token for this project.`,
       );
     }
+    const apiToken = openIssueToken(this.tokens, cfg.apiToken);
 
     const description = [
       bug.stepsToReproduce
@@ -144,9 +159,7 @@ export class ProjectQaService {
     if (provider === 'jira') {
       const base = cfg.baseUrl.replace(/\/+$/, '');
       if (!base) throw new BadRequestException('Jira base URL is required');
-      const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString(
-        'base64',
-      );
+      const auth = Buffer.from(`${cfg.email}:${apiToken}`).toString('base64');
       const res = await fetch(`${base}/rest/api/3/issue`, {
         method: 'POST',
         headers: {
@@ -191,7 +204,7 @@ export class ProjectQaService {
     const res = await fetch('https://api.linear.app/graphql', {
       method: 'POST',
       headers: {
-        Authorization: cfg.apiToken,
+        Authorization: apiToken,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({

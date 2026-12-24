@@ -14,6 +14,7 @@ import {
 import {
   ApiCookieAuth,
   ApiOperation,
+  ApiResponse,
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
@@ -263,6 +264,7 @@ export class ProjectQaController {
   })
   @ApiParam({ name: 'projectId', format: 'uuid' })
   @ApiParam({ name: 'bugId', format: 'uuid' })
+  @ApiResponse({ status: 409, description: 'BUG_ALREADY_LINKED' })
   pushBugToIssue(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('bugId', ParseUUIDPipe) bugId: string,

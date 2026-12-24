@@ -772,8 +772,11 @@ export const bugComments = pgTable("bug_comments", {
 	authorId: uuid("author_id"),
 	body: text().notNull(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	externalId: text("external_id"),
+	externalAuthor: text("external_author"),
 }, (table) => [
 	index("bug_comments_bug_idx").using("btree", table.bugId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	uniqueIndex("bug_comments_external_uq").using("btree", table.bugId.asc().nullsLast().op("uuid_ops"), table.externalId.asc().nullsLast().op("uuid_ops")).where(sql`(external_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.authorId],
 			foreignColumns: [users.id],
@@ -867,8 +870,10 @@ export const bugAttachments = pgTable("bug_attachments", {
 	sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
 	uploadedBy: uuid("uploaded_by"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	externalId: text("external_id"),
 }, (table) => [
 	index("bug_attachments_bug_idx").using("btree", table.bugId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	uniqueIndex("bug_attachments_external_uq").using("btree", table.bugId.asc().nullsLast().op("uuid_ops"), table.externalId.asc().nullsLast().op("uuid_ops")).where(sql`(external_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.bugId],
 			foreignColumns: [bugs.id],
@@ -1014,6 +1019,7 @@ export const bugs = pgTable("bugs", {
 }, (table) => [
 	index("bugs_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")),
 	index("bugs_cluster_idx").using("btree", table.failureClusterId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_external_issue_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.externalProvider.asc().nullsLast().op("uuid_ops"), table.externalIssueKey.asc().nullsLast().op("text_ops")).where(sql`(external_issue_key IS NOT NULL)`),
 	index("bugs_project_status_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.status.asc().nullsLast().op("uuid_ops")),
 	index("bugs_qa_assignee_idx").using("btree", table.qaAssigneeId.asc().nullsLast().op("uuid_ops")),
 	index("bugs_result_idx").using("btree", table.resultId.asc().nullsLast().op("uuid_ops")),

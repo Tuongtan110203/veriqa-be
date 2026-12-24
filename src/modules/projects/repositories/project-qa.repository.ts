@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { type Database, InjectDb } from '../../../db/database.module';
 import {
   bugs,
@@ -431,6 +431,32 @@ export class ProjectQaRepository {
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     }));
+  }
+
+  /** Tokens saved before they were encrypted. */
+  plainIssueTokens() {
+    return this.db
+      .select({
+        id: issueIntegrations.id,
+        apiToken: issueIntegrations.apiToken,
+      })
+      .from(issueIntegrations)
+      .where(
+        and(
+          ne(issueIntegrations.apiToken, ''),
+          sql`${issueIntegrations.apiToken} not like 'enc:%'`,
+        ),
+      );
+  }
+
+  /** Only if it still holds `was` (two servers booting at once must not encrypt twice). */
+  async setIssueToken(id: string, sealed: string, was: string) {
+    await this.db
+      .update(issueIntegrations)
+      .set({ apiToken: sealed })
+      .where(
+        and(eq(issueIntegrations.id, id), eq(issueIntegrations.apiToken, was)),
+      );
   }
 
   async findIssueIntegration(projectId: string, provider: IssueProvider) {

@@ -14,12 +14,14 @@ import { ProjectQaRepository } from './repositories/project-qa.repository';
 import { ProjectSettingsRepository } from './repositories/project-settings.repository';
 import { ProjectMembersService } from './services/project-members.service';
 import { ProjectQaService } from './services/project-qa.service';
+import { IssueTokensAtRestService } from './services/issue-tokens-at-rest.service';
+import { SecurityModule } from '../security/security.module';
 import { ProjectSettingsService } from './services/project-settings.service';
 import { ProjectsRepository } from './repositories/projects.repository';
 import { ProjectsService } from './services/projects.service';
 
 @Module({
-  imports: [WorkspacesModule, StorageModule],
+  imports: [WorkspacesModule, StorageModule, SecurityModule],
   controllers: [
     WorkspaceProjectsController,
     ProjectsController,
@@ -36,6 +38,7 @@ import { ProjectsService } from './services/projects.service';
     ProjectMembersService,
     ProjectSettingsService,
     ProjectQaService,
+    IssueTokensAtRestService,
     ProjectAccessGuard,
   ],
   // Feature modules under /projects/:projectId/… (test management, …) reuse the guard and project lookup.

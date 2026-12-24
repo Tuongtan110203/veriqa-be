@@ -199,6 +199,19 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Import bugs from Jira** (user's calls: pick from a list, a "Sync from Jira" button, comments + files
+  come along). `src/modules/bugs/`: `JiraClient` port (`FetchJiraClient`, Jira Cloud REST v3 `/search/jql`, issue, comment,
+  attachment content; URL guard as visual checks) + pure `jira-mapping.ts` (ADF → text, Steps/Expected/Actual headings → bug
+  fields, status category + resolution → status, priority → priority and initial severity). Routes (member, Team feature
+  integrations): `GET /projects/:id/jira/issues`, `POST …/jira/import` (≤ 25 keys, only the connected Jira project, each issue
+  on its own), `POST …/bugs/:bugId/jira-sync`. A bug is found again by `external_provider/external_issue_key`; comments and files
+  by `external_id` (`0043`, dev + test); Jira comments have no Veriqa author (`external_author`). Assignee matched by email
+  only. Bugs now return `externalProvider/Key/Url/Status`. FE: Bugs → Import from Jira dialog, Jira chip in the list, External
+  issue card with link + Sync. Checked with a local fake Jira server; never against real Jira Cloud.
+  Same day: Jira/Linear API tokens are encrypted at rest (`enc:` + TokenService AES-GCM, `projects/issue-token.ts`); tokens
+  saved before are encrypted at boot by `IssueTokensAtRestService` (plain ones still read). A bug linked to an issue refuses
+  another push (409 `BUG_ALREADY_LINKED`; one link per bug) and the FE hides both Push buttons then.
+
 - 2026-12-24 — **Notification gaps closed** (user asked to find and add missing ones): new events `test_activity`
   (comment on a manual test → its tester + run creator) and `billing` (owners/admins only; FE hides the row for others):
   plan/trial ends in ≤ 3 days, has ended (≤ 7 days ago), AI turns ≥ 80 % / used up (per month). Also: failure cluster
@@ -582,7 +595,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0042 (2026-12-24).
+  that lacks migrations the code already has. Dev and test both have 0000–0043 (2026-12-24).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
