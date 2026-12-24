@@ -213,6 +213,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   moved amber; at most 8 content + 4 moved areas. A moved screenshot still has to be reviewed. The AI gets the measurements; its "noise" on
   a moved area is dropped (kind stays null). "Explain with AI" on an old screenshot measures it first. Known: rows below a table row
   that also re-flowed its columns by half pixels stay partly red.
+  AI labels: "intentional" needs evidence in the screenshot (several elements changed alike, a complete new element); one thing changed
+  alone or in doubt = regression. Real AI, 5 runs each: lone red button intentional 4/5 → 0/5, whole-page theme still 5/5. Known: rows of
+  look-alike buttons can be measured as a wrong move.
   **Report bug** sits next to Approve for new/changed/rejected screenshots (also website checks): bug source `snapshotId`
   (`bugs.visual_snapshot_id`), three pictures attached, bug + reject in one transaction; approved/passed → 409. Bugs raised before
   this from the test result are not shown on the screenshot.
