@@ -28,6 +28,7 @@ import {
 import {
   AnalyzeRunDto,
   ListFailuresQuery,
+  UpdateFailureSettingsDto,
   ListFlakyTestsQuery,
   QuarantineCaseDto,
   UpdateFailureClusterDto,
@@ -77,6 +78,31 @@ export class FailureAnalysisController {
       pageSize: query.pageSize,
       total,
     });
+  }
+
+  // before failures/:clusterId, which would read "settings" as an id
+  @Get('failures/settings')
+  @RequireRole('viewer')
+  @ApiOperation({
+    summary:
+      'Automatic analysis of CI failures: grouping is always on; autoAnalyzeWithAi also asks the AI (viewer+)',
+  })
+  failureSettings(@Param('projectId') projectId: string) {
+    return this.analysis.settings(projectId);
+  }
+
+  @Patch('failures/settings')
+  @RequireRole('admin')
+  @ApiOperation({
+    summary:
+      'Switch the automatic AI analysis of CI failures on or off (admin+; it spends AI turns in your name)',
+  })
+  updateFailureSettings(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Body() dto: UpdateFailureSettingsDto,
+  ) {
+    return this.analysis.setSettings(m, projectId, dto);
   }
 
   // before failures/:clusterId, which would read "facets" as an id

@@ -70,7 +70,12 @@ export const usersRelations = relations(users, ({many}) => ({
 	notifications: many(notifications),
 	accounts: many(accounts),
 	workspaceInvitations: many(workspaceInvitations),
-	projects: many(projects),
+	projects_failureAutoAiBy: many(projects, {
+		relationName: "projects_failureAutoAiBy_users_id"
+	}),
+	projects_ownerId: many(projects, {
+		relationName: "projects_ownerId_users_id"
+	}),
 	resultAttachments: many(resultAttachments),
 	testCases_createdBy: many(testCases, {
 		relationName: "testCases_createdBy_users_id"
@@ -194,9 +199,15 @@ export const projectsRelations = relations(projects, ({one, many}) => ({
 	aiJobs: many(aiJobs),
 	externalIssues: many(externalIssues),
 	notifications: many(notifications),
-	user: one(users, {
+	user_failureAutoAiBy: one(users, {
+		fields: [projects.failureAutoAiBy],
+		references: [users.id],
+		relationName: "projects_failureAutoAiBy_users_id"
+	}),
+	user_ownerId: one(users, {
 		fields: [projects.ownerId],
-		references: [users.id]
+		references: [users.id],
+		relationName: "projects_ownerId_users_id"
 	}),
 	workspace: one(workspaces, {
 		fields: [projects.workspaceId],

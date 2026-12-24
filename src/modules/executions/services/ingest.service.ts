@@ -11,6 +11,7 @@ import { UnitOfWork } from '../../../db/database.module';
 import type { resultAttachments } from '../../../db/schema';
 import type { AuthenticatedApiToken } from '../../api-tokens/services/api-tokens.service';
 import { FlakyService } from '../../failure-analysis/services/flaky.service';
+import { FailureAutoService } from '../../failure-analysis/services/failure-auto.service';
 import { ProjectErrors } from '../../projects/projects.errors';
 import { ProjectsService } from '../../projects/services/projects.service';
 import type {
@@ -48,6 +49,7 @@ export class IngestService {
     private readonly coverage: CaseCoverageService,
     private readonly realtime: RealtimeService,
     private readonly plans: PlanLimitsService,
+    private readonly failureAuto: FailureAutoService,
   ) {}
 
   async startRun(
@@ -346,6 +348,13 @@ export class IngestService {
     await this.flaky.recompute(projectId);
     await this.slack.notifyRunFinished(projectId, finished);
     this.events.ciRunFinished({ projectId, runId, failed: finished.failed });
+    // group the failures (and explain them, if the project asked) without making CI wait
+    if (finished.failed)
+      void this.failureAuto.afterRun({
+        projectId,
+        runId,
+        failed: finished.failed,
+      });
     if (finished && finished.status === 'failed')
       await this.notifications.send({
         projectId,

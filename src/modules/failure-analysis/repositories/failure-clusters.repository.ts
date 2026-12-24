@@ -16,7 +16,11 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import {
+  bugs,
+  projects,
   failureClusters,
+  resultAttachments,
+  resultSteps,
   failureOccurrences,
   testResults,
   testRuns,
@@ -24,6 +28,7 @@ import {
   workspaceMembers,
 } from '../../../db/schema';
 import { FAILURE_CLASSES } from '../dto/failure-analysis.dto';
+import { effectiveRole } from '../../projects/effective-role';
 import type {
   ClassFilter,
   FailureClass,
@@ -40,6 +45,9 @@ export type ClusterFilters = {
   /** only the clusters assigned to this person */
   assigneeId?: string;
 };
+
+/** Runs after a cluster last failed in which one of its tests passed. */
+const PASSED_SINCE = sql<number>`(select count(distinct p.run_id)::int from test_results p where p.project_id = "failure_clusters"."project_id" and p.status in ('passed', 'flaky') and p.created_at > "failure_clusters"."last_seen_at" and exists (select 1 from failure_occurrences fo join test_results tr on tr.id = fo.result_id where fo.cluster_id = "failure_clusters"."id" and (tr.test_case_id = p.test_case_id or (tr.test_case_id is null and p.test_case_id is null and tr.title = p.title))))`;
 
 /** Distinct tests a cluster hit (by test case, or by title for results without one). */
 const TESTS_HIT = sql<number>`(select count(distinct coalesce(tr.test_case_id::text, tr.title))::int from failure_occurrences fo join test_results tr on tr.id = fo.result_id where fo.cluster_id = "failure_clusters"."id")`;
@@ -120,6 +128,9 @@ export class FailureClustersRepository {
           eq(testResults.projectId, projectId),
           eq(testResults.runId, runId),
           inArray(testResults.status, ['failed', 'blocked']),
+          // CI sends every attempt of a retried test: only its last attempt counts, so a test that
+          // passed on retry (flaky) is not a failure here and one that kept failing counts once
+          sql`not exists (select 1 from test_results later where later.run_id = "test_results"."run_id" and later.title = "test_results"."title" and coalesce(later.file_path, '') = coalesce("test_results"."file_path", '') and coalesce(later.browser, '') = coalesce("test_results"."browser", '') and later.retries > "test_results"."retries")`,
         ),
       );
   }
@@ -160,10 +171,75 @@ export class FailureClustersRepository {
     return row;
   }
 
+  // ── automatic analysis setting ──
+  async autoSettings(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ autoAi: projects.failureAutoAi, by: projects.failureAutoAiBy })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    return {
+      autoAnalyzeWithAi: row?.autoAi ?? false,
+      enabledBy: row?.by ?? null,
+    };
+  }
+
+  async setAuto(
+    projectId: string,
+    on: boolean,
+    userId: string,
+    db: Executor = this.db,
+  ) {
+    await db
+      .update(projects)
+      .set({ failureAutoAi: on, failureAutoAiBy: on ? userId : null })
+      .where(eq(projects.id, projectId));
+  }
+
+  /** Who the automatic AI analysis acts for: the person who switched it on, with their role today. */
+  async autoOwner(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({
+        workspaceId: workspaceMembers.workspaceId,
+        userId: workspaceMembers.userId,
+        role: effectiveRole,
+      })
+      .from(projects)
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, projects.workspaceId),
+          eq(workspaceMembers.userId, projects.failureAutoAiBy),
+        ),
+      )
+      .where(and(eq(projects.id, projectId), eq(projects.failureAutoAi, true)));
+    return row;
+  }
+
+  /** Recent clusters of the project, to match a failure worded a little differently to its root cause. */
+  signatures(projectId: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: failureClusters.id,
+        fingerprint: failureClusters.fingerprint,
+        errorMessage: failureClusters.errorMessage,
+        stackTrace: failureClusters.stackTrace,
+      })
+      .from(failureClusters)
+      .where(eq(failureClusters.projectId, projectId))
+      .orderBy(desc(failureClusters.lastSeenAt))
+      .limit(300);
+  }
+
+  /**
+   * Adds the failures to their cluster (the one with this fingerprint, or `clusterId` when a close match was
+   * found), creating it if needed. A resolved cluster that gets new failures is reopened as a regression;
+   * an ignored one stays ignored.
+   */
   async upsertCluster(
     input: {
       projectId: string;
       fingerprint: string;
+      clusterId?: string;
       title: string;
       errorMessage: string;
       stackTrace: string | null;
@@ -171,11 +247,20 @@ export class FailureClustersRepository {
     },
     db: Executor = this.db,
   ) {
-    let cluster = await this.findByFingerprint(
-      input.projectId,
-      input.fingerprint,
-      db,
-    );
+    let cluster = input.clusterId
+      ? (
+          await db
+            .select()
+            .from(failureClusters)
+            .where(
+              and(
+                eq(failureClusters.projectId, input.projectId),
+                eq(failureClusters.id, input.clusterId),
+              ),
+            )
+            .limit(1)
+        )[0]
+      : await this.findByFingerprint(input.projectId, input.fingerprint, db);
     if (!cluster) {
       const [created] = await db
         .insert(failureClusters)
@@ -188,8 +273,14 @@ export class FailureClustersRepository {
           stackTrace: input.stackTrace,
           occurrences: 0,
         })
+        // another grouping of the same failure may have created it meanwhile
+        .onConflictDoNothing({
+          target: [failureClusters.projectId, failureClusters.fingerprint],
+        })
         .returning();
-      cluster = created;
+      cluster =
+        created ??
+        (await this.findByFingerprint(input.projectId, input.fingerprint, db));
     }
 
     if (input.resultIds.length > 0) {
@@ -205,19 +296,30 @@ export class FailureClustersRepository {
         .returning({ resultId: failureOccurrences.resultId });
 
       if (inserted.length > 0) {
+        const regressed = cluster.status === 'resolved';
+        const previousResolvedBy = cluster.resolvedBy;
         const [updated] = await db
           .update(failureClusters)
           .set({
             occurrences: sql`${failureClusters.occurrences} + ${inserted.length}`,
             lastSeenAt: sql`now()`,
+            ...(regressed
+              ? {
+                  status: 'new' as const,
+                  regressedAt: sql`now()`,
+                  regressions: sql`${failureClusters.regressions} + 1`,
+                  resolvedAt: null,
+                  resolvedBy: null,
+                }
+              : {}),
           })
           .where(eq(failureClusters.id, cluster.id))
           .returning();
-        cluster = updated;
+        return { ...updated, regressed, previousResolvedBy };
       }
     }
 
-    return cluster;
+    return { ...cluster, regressed: false, previousResolvedBy: null };
   }
 
   /** The conditions of a list; `skip` leaves one filter out (for its own counts). */
@@ -361,6 +463,9 @@ export class FailureClustersRepository {
           resolvedBy: failureClusters.resolvedBy,
           resolvedAt: failureClusters.resolvedAt,
           updatedAt: failureClusters.updatedAt,
+          regressedAt: failureClusters.regressedAt,
+          regressions: failureClusters.regressions,
+          passedSince: PASSED_SINCE,
         })
         .from(failureClusters)
         .leftJoin(users, eq(failureClusters.assigneeId, users.id))
@@ -375,7 +480,10 @@ export class FailureClustersRepository {
     ]);
 
     const clusterIds = rows.map((r) => r.id);
-    const metaByCluster = await this.occurrenceSummary(clusterIds, db);
+    const [metaByCluster, bugsByCluster] = await Promise.all([
+      this.occurrenceSummary(clusterIds, db),
+      this.openBugs(clusterIds, db),
+    ]);
 
     const items = rows.map((r) => {
       const meta = metaByCluster.get(r.id);
@@ -388,6 +496,10 @@ export class FailureClustersRepository {
         /** the runs it was seen in, newest first (at most 5) */
         runs: meta?.runs ?? [],
         runCount: meta?.runCount ?? 0,
+        /** bugs reported for it and not closed: a known issue */
+        bugs: bugsByCluster.get(r.id) ?? [],
+        /** runs since it last failed in which its tests passed (3+ while open = likely fixed) */
+        passedSince: r.passedSince,
       };
     });
 
@@ -422,6 +534,8 @@ export class FailureClustersRepository {
         resolvedBy: failureClusters.resolvedBy,
         resolvedAt: failureClusters.resolvedAt,
         updatedAt: failureClusters.updatedAt,
+        regressedAt: failureClusters.regressedAt,
+        regressions: failureClusters.regressions,
       })
       .from(failureClusters)
       .leftJoin(users, eq(failureClusters.assigneeId, users.id))
@@ -465,6 +579,8 @@ export class FailureClustersRepository {
       investigationSteps: string[];
       fixes: FixItem[];
       aiJobId: string;
+      /** a person chose the class: the AI explains it but does not change it */
+      keepClassification?: boolean;
     },
     db: Executor = this.db,
   ) {
@@ -472,8 +588,12 @@ export class FailureClustersRepository {
       .update(failureClusters)
       .set({
         ...(patch.title ? { title: patch.title } : {}),
-        classification: patch.classification,
-        classifiedBy: 'ai',
+        ...(patch.keepClassification
+          ? {}
+          : {
+              classification: patch.classification,
+              classifiedBy: 'ai' as const,
+            }),
         confidence: patch.confidence,
         evidence: patch.evidence,
         hypotheses: patch.hypotheses,
@@ -551,10 +671,16 @@ export class FailureClustersRepository {
         errorMessage: testResults.errorMessage,
         stackTrace: testResults.stackTrace,
         stdout: testResults.stdout,
+        testCaseId: testResults.testCaseId,
+        filePath: testResults.filePath,
+        line: testResults.line,
+        browser: testResults.browser,
+        retries: testResults.retries,
         runId: testRuns.id,
         runNumber: testRuns.number,
         environment: testRuns.environment,
         branch: testRuns.branch,
+        commitSha: testRuns.commitSha,
       })
       .from(failureOccurrences)
       .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
@@ -568,6 +694,110 @@ export class FailureClustersRepository {
       .orderBy(desc(testRuns.createdAt))
       .limit(5);
     return occRows;
+  }
+
+  /** The last results of one test (by test case, else by title), newest first: did it pass before? */
+  testHistory(
+    projectId: string,
+    test: { testCaseId: string | null; title: string },
+    db: Executor = this.db,
+  ) {
+    return db
+      .select({
+        status: testResults.status,
+        runNumber: testRuns.number,
+        branch: testRuns.branch,
+        commitSha: testRuns.commitSha,
+        at: testResults.createdAt,
+      })
+      .from(testResults)
+      .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+      .where(
+        and(
+          eq(testResults.projectId, projectId),
+          test.testCaseId
+            ? eq(testResults.testCaseId, test.testCaseId)
+            : and(
+                isNull(testResults.testCaseId),
+                eq(testResults.title, test.title),
+              ),
+          inArray(testResults.status, [
+            'passed',
+            'failed',
+            'flaky',
+            'blocked',
+            'skipped',
+          ]),
+        ),
+      )
+      .orderBy(desc(testResults.createdAt))
+      .limit(12);
+  }
+
+  /** The steps Playwright reported for a result (what was done before it broke). */
+  stepsOf(resultId: string, db: Executor = this.db) {
+    return db
+      .select({
+        action: resultSteps.action,
+        status: resultSteps.status,
+        actual: resultSteps.actual,
+      })
+      .from(resultSteps)
+      .where(eq(resultSteps.resultId, resultId))
+      .orderBy(resultSteps.position)
+      .limit(40);
+  }
+
+  /** The failure screenshot and the page snapshot (error-context.md) of a result, if it has them. */
+  async evidenceFiles(resultId: string, db: Executor = this.db) {
+    const rows = await db
+      .select({
+        name: resultAttachments.name,
+        kind: resultAttachments.kind,
+        key: resultAttachments.storageKey,
+        contentType: resultAttachments.contentType,
+        size: resultAttachments.sizeBytes,
+      })
+      .from(resultAttachments)
+      .where(eq(resultAttachments.resultId, resultId))
+      .orderBy(desc(resultAttachments.createdAt));
+    return {
+      screenshot: rows.find(
+        (r) => r.contentType === 'image/png' && r.kind === 'screenshot',
+      ),
+      snapshot: rows.find(
+        (r) => r.name === 'error-context.md' || r.kind === 'dom_snapshot',
+      ),
+    };
+  }
+
+  private async openBugs(clusterIds: string[], db: Executor) {
+    const map = new Map<
+      string,
+      { id: string; code: string; status: string }[]
+    >();
+    if (!clusterIds.length) return map;
+    const rows = await db
+      .select({
+        clusterId: bugs.failureClusterId,
+        id: bugs.id,
+        number: bugs.number,
+        status: bugs.status,
+      })
+      .from(bugs)
+      .where(
+        and(
+          inArray(bugs.failureClusterId, clusterIds),
+          inArray(bugs.status, ['open', 'in_progress', 'resolved']),
+        ),
+      )
+      .orderBy(desc(bugs.number));
+    for (const r of rows) {
+      const list = map.get(r.clusterId!) ?? [];
+      list.push({ id: r.id, code: `BUG-${r.number}`, status: r.status });
+      map.set(r.clusterId!, list);
+    }
+    return map;
   }
 
   private async occurrenceSummary(clusterIds: string[], db: Executor) {
@@ -731,6 +961,8 @@ export class FailureClustersRepository {
     resolvedBy: string | null;
     resolvedAt: string | null;
     updatedAt: string;
+    regressedAt?: string | null;
+    regressions?: number;
   }) {
     return {
       id: row.id,
@@ -764,6 +996,9 @@ export class FailureClustersRepository {
       resolvedBy: row.resolvedBy,
       resolvedAt: row.resolvedAt,
       updatedAt: row.updatedAt,
+      /** last time a resolved cluster failed again (null = never), and how many times */
+      regressedAt: row.regressedAt ?? null,
+      regressions: row.regressions ?? 0,
     };
   }
 }

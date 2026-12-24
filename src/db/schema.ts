@@ -503,7 +503,14 @@ export const projects = pgTable("projects", {
 	avatarKey: text("avatar_key"),
 	avatarType: text("avatar_type"),
 	customStatuses: jsonb("custom_statuses").default({"failed":["Expected error","Known issue","Dependent defect"],"passed":["Expected behaviour","Management decision","Minor issue"],"skipped":["Blocked","Obsolete","Missing implementation","Unexecuted","Not ready","No time"]}).notNull(),
+	failureAutoAi: boolean("failure_auto_ai").default(false).notNull(),
+	failureAutoAiBy: uuid("failure_auto_ai_by"),
 }, (table) => [
+	foreignKey({
+			columns: [table.failureAutoAiBy],
+			foreignColumns: [users.id],
+			name: "projects_failure_auto_ai_by_fkey"
+		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.ownerId],
 			foreignColumns: [users.id],
@@ -1264,6 +1271,8 @@ export const failureClusters = pgTable("failure_clusters", {
 	firstSeenAt: timestamp("first_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	lastSeenAt: timestamp("last_seen_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	assigneeId: uuid("assignee_id"),
+	regressedAt: timestamp("regressed_at", { withTimezone: true, mode: 'string' }),
+	regressions: integer().default(0).notNull(),
 	resolvedBy: uuid("resolved_by"),
 	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),

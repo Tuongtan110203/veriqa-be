@@ -11,6 +11,15 @@ import {
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { FailureClustersRepository } from '../repositories/failure-clusters.repository';
 import { FailureClusteringService } from './failure-clustering.service';
+import { buffer } from 'node:stream/consumers';
+import { FileStorage } from '../../storage/file-storage';
+
+/** AI explanations per "Analyze failures" (each is one AI turn); the rest wait for the next call. */
+export const AI_PER_CALL = 5;
+
+/** Bigger files are not sent to the AI (cost and context size). */
+const MAX_SNAPSHOT_BYTES = 200_000;
+const MAX_SCREENSHOT_BYTES = 2_500_000;
 
 const AnalysisReplySchema = z.object({
   title: z.string().min(1).max(160).optional(),
@@ -114,6 +123,7 @@ export class FailureAnalysisService {
     private readonly clustering: FailureClusteringService,
     private readonly aiJobs: AiJobsService,
     private readonly notifications: NotificationsService,
+    private readonly storage: FileStorage,
   ) {}
 
   async list(m: Membership, projectId: string, query: ListFailuresQuery) {
@@ -162,9 +172,8 @@ export class FailureAnalysisService {
       projectId,
       runId,
     );
-    const toAnalyze = clustered
-      .filter((c) => reanalyze || !c.aiJobId)
-      .slice(0, 5);
+    const waiting = clustered.filter((c) => reanalyze || !c.aiJobId);
+    const toAnalyze = waiting.slice(0, AI_PER_CALL);
 
     const analyzed = [];
     for (const c of toAnalyze) {
@@ -175,8 +184,23 @@ export class FailureAnalysisService {
     return {
       clusteredCount: clustered.length,
       analyzedCount: analyzed.length,
+      /** clusters still without an AI explanation (AI_PER_CALL per call): analyze again for the rest */
+      pending: waiting.length - analyzed.length,
       clusters: analyzed,
     };
+  }
+
+  settings(projectId: string) {
+    return this.clusters.autoSettings(projectId);
+  }
+
+  async setSettings(
+    m: Membership,
+    projectId: string,
+    dto: { autoAnalyzeWithAi: boolean },
+  ) {
+    await this.clusters.setAuto(projectId, dto.autoAnalyzeWithAi, m.userId);
+    return this.settings(projectId);
   }
 
   async analyzeCluster(m: Membership, projectId: string, clusterId: string) {
@@ -184,6 +208,7 @@ export class FailureAnalysisService {
     if (!cluster) throw FailureAnalysisErrors.clusterNotFound();
 
     const occs = await this.clusters.contextForAi(projectId, clusterId);
+    const facts = await this.factsFor(projectId, occs);
 
     const { job, target } = await this.aiJobs.begin({
       workspaceId: m.workspaceId,
@@ -199,6 +224,9 @@ export class FailureAnalysisService {
       'Separate MEASURED FACTS ("evidence" — directly observed in errorMessage, stackTrace, stdout, or run history) from AI REASONING ("hypotheses" — inferred root causes).',
       'Classify into exactly one of: product_bug, test_script_issue, environment, flaky_timing, test_data.',
       'Confidence values must be between 0 and 1. Keep investigationSteps actionable and fixes concrete.',
+      'Use everything given: testHistory (did these tests pass before, on which branch/commit — a test that passed until a new commit points at the change; one that never passed points at the test or its data), steps (what ran before it broke), pageSnapshot (the page as Playwright saw it at the failure) and the screenshot.',
+      'A login or setup step failing because an account, password or record does not exist or is wrong is test_data or environment, not product_bug, unless the evidence shows the application itself is broken.',
+      'If personClassification is set, a person decided the class: keep it and explain the failure consistently with it.',
     ].join(' ');
 
     const userPrompt = JSON.stringify({
@@ -207,14 +235,23 @@ export class FailureAnalysisService {
       occurrences: cluster.occurrences,
       errorMessage: cluster.errorMessage.slice(0, 2000),
       stackTrace: cluster.stackTrace.slice(0, 3000),
+      personClassification:
+        cluster.classifiedBy === 'user' ? cluster.classification : null,
       recentOccurrences: occs.map((o) => ({
         run: `RUN-${o.runNumber}`,
         env: o.environment,
         branch: o.branch,
+        commit: o.commitSha?.slice(0, 12) ?? null,
         caseCode: o.caseCode,
         title: o.title,
-        stdout: o.stdout?.slice(0, 800) ?? null,
+        file: o.filePath ? `${o.filePath}${o.line ? `:${o.line}` : ''}` : null,
+        browser: o.browser,
+        attempt: o.retries + 1,
+        stdout: o.stdout?.slice(0, 1500) ?? null,
       })),
+      testHistory: facts.history,
+      steps: facts.steps,
+      pageSnapshot: facts.snapshot,
     });
 
     await this.aiJobs.execute(
@@ -225,6 +262,9 @@ export class FailureAnalysisService {
           {
             system,
             user: userPrompt,
+            images: facts.screenshot
+              ? [{ label: 'Screenshot at the failure', data: facts.screenshot }]
+              : undefined,
             schema: ANALYSIS_JSON_SCHEMA,
             effort: 'medium',
             maxTokens: 2500,
@@ -241,11 +281,80 @@ export class FailureAnalysisService {
           investigationSteps: reply.investigationSteps,
           fixes: reply.fixes,
           aiJobId: job.id,
+          keepClassification: cluster.classifiedBy === 'user',
         });
       },
     );
 
     return this.get(projectId, clusterId);
+  }
+
+  /**
+   * What the AI sees besides the error: each affected test's recent history, the steps and the page snapshot
+   * and screenshot of the newest failure. Missing files are simply left out.
+   */
+  private async factsFor(
+    projectId: string,
+    occs: Awaited<ReturnType<FailureClustersRepository['contextForAi']>>,
+  ) {
+    const newest = occs[0];
+    const tests = new Map<
+      string,
+      { testCaseId: string | null; title: string }
+    >();
+    for (const o of occs)
+      tests.set(o.testCaseId ?? o.title, {
+        testCaseId: o.testCaseId,
+        title: o.title,
+      });
+    const history = await Promise.all(
+      [...tests.values()].slice(0, 3).map(async (t) => ({
+        test: t.title,
+        results: (await this.clusters.testHistory(projectId, t)).map((h) => ({
+          run: `RUN-${h.runNumber}`,
+          status: h.status,
+          branch: h.branch,
+          commit: h.commitSha?.slice(0, 12) ?? null,
+          at: h.at,
+        })),
+      })),
+    );
+    if (!newest)
+      return { history, steps: [], snapshot: null, screenshot: null };
+    const [steps, files] = await Promise.all([
+      this.clusters.stepsOf(newest.resultId),
+      this.clusters.evidenceFiles(newest.resultId),
+    ]);
+    const snapshot =
+      files.snapshot && files.snapshot.size <= MAX_SNAPSHOT_BYTES
+        ? ((await this.readFile(files.snapshot.key))
+            ?.toString('utf8')
+            .slice(0, 8_000) ?? null)
+        : null;
+    const screenshot =
+      files.screenshot && files.screenshot.size <= MAX_SCREENSHOT_BYTES
+        ? ((await this.readFile(files.screenshot.key))?.toString('base64') ??
+          null)
+        : null;
+    return {
+      history,
+      steps: steps.map((st) => ({
+        step: st.action.slice(0, 200),
+        status: st.status,
+        error: st.actual ? st.actual.slice(0, 300) : undefined,
+      })),
+      snapshot,
+      screenshot,
+    };
+  }
+
+  private async readFile(key: string) {
+    try {
+      const obj = await this.storage.get(key);
+      return obj ? await buffer(obj.body) : null;
+    } catch {
+      return null;
+    }
   }
 
   async update(

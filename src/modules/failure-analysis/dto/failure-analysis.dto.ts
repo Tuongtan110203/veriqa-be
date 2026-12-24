@@ -263,3 +263,12 @@ export class AssistantChatDto {
   @Transform(trim)
   pathname?: string;
 }
+
+export class UpdateFailureSettingsDto {
+  @ApiProperty({
+    description:
+      'When a CI run finishes with failures, also explain the new groups with AI (spends AI turns, in the name of the admin who switched it on)',
+  })
+  @IsBoolean()
+  autoAnalyzeWithAi!: boolean;
+}

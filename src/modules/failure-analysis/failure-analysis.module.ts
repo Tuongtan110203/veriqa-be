@@ -19,6 +19,8 @@ import { FlakyService } from './services/flaky.service';
 
 /** Phase 4 — AI failure analysis, flaky detection & quarantine, and AI assistant (⌘J). */
 import { MailModule } from '../mail/mail.module';
+import { StorageModule } from '../storage/storage.module';
+import { FailureAutoService } from './services/failure-auto.service';
 import { AssistantSupportRepository } from './repositories/assistant-support.repository';
 import { AssistantSupportService } from './services/assistant-support.service';
 @Module({
@@ -29,6 +31,7 @@ import { AssistantSupportService } from './services/assistant-support.service';
     BugsModule,
     TestManagementModule,
     MailModule,
+    StorageModule,
   ],
   controllers: [FailureAnalysisController, AssistantController],
   providers: [
@@ -37,6 +40,7 @@ import { AssistantSupportService } from './services/assistant-support.service';
     AssistantRepository,
     FailureClusteringService,
     FailureAnalysisService,
+    FailureAutoService,
     FlakyService,
     AssistantRagService,
     AssistantToolsService,
@@ -45,6 +49,11 @@ import { AssistantSupportService } from './services/assistant-support.service';
     AssistantSupportRepository,
     AssistantSupportService,
   ],
-  exports: [FlakyService, FailureAnalysisService, AssistantSupportService],
+  exports: [
+    FlakyService,
+    FailureAnalysisService,
+    FailureAutoService,
+    AssistantSupportService,
+  ],
 })
 export class FailureAnalysisModule {}

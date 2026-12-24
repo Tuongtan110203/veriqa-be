@@ -199,6 +199,18 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **AI Failure Analysis made closer to ReportPortal-style tools** (user's call "làm hết"; `0044`, `0044a` dev + test).
+  A finished CI run with failures is grouped by itself (`FailureAutoService.afterRun`, called by ingest, not awaited); the AI
+  explanation is automatic only when an admin turns on `GET/PATCH /projects/:id/failures/settings` (`projects.failure_auto_ai`
+  + `_by`; acts as that admin while still admin, like Self-Healing). Only the last attempt of a retried test is clustered
+  (`retries`); passed-on-retry = flaky, not clustered. Grouping: exact fingerprint, else Jaccard of error words ≥ 0.8 with the
+  same first stack frame (`failureSimilarity`), also against the 300 latest clusters. Resolved cluster failing again →
+  status new, `regressed_at`, `regressions`+1, notice to assignee/resolver; ignored stays ignored. Grouping is serialized per
+  project + insert ON CONFLICT (unique project+fingerprint). AI input now has test history (branch/commit), steps,
+  error-context.md and the PNG screenshot; a class set by a person is kept on re-analysis. analyzeRun returns `pending`
+  (5 per call). List items carry `bugs` (open, = known issue) and `passedSince` (≥3 = likely fixed). FE: flags, regression
+  banner, Automation dialog, run button "Explain N with AI", run chip "N root causes".
+
 - 2026-12-24 — **Import bugs from Jira** (user's calls: pick from a list, a "Sync from Jira" button, comments + files
   come along). `src/modules/bugs/`: `JiraClient` port (`FetchJiraClient`, Jira Cloud REST v3 `/search/jql`, issue, comment,
   attachment content; URL guard as visual checks) + pure `jira-mapping.ts` (ADF → text, Steps/Expected/Actual headings → bug
@@ -595,7 +607,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0043 (2026-12-24).
+  that lacks migrations the code already has. Dev and test both have 0000–0044a (2026-12-24).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
