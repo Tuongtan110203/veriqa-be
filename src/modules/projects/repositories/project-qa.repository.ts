@@ -7,6 +7,7 @@ import {
   projectEnvironments,
   sharedSteps,
   testPlans,
+  testResults,
   testRuns,
 } from '../../../db/schema';
 import type {
@@ -102,19 +103,37 @@ export class ProjectQaRepository {
       )
       .orderBy(desc(testRuns.createdAt));
 
-    const [{ blockerBugs }] = await this.db
-      .select({ blockerBugs: sql<number>`count(*)::int` })
+    // A plan's blocker bugs: open critical/high bugs reported from one of its runs, or on a test
+    // case one of its runs tested — not every blocker of the project.
+    const blockerRows = await this.db
+      .select({
+        testPlanId: testRuns.testPlanId,
+        n: sql<number>`count(distinct ${bugs.id})::int`,
+      })
       .from(bugs)
+      .innerJoin(
+        testRuns,
+        and(
+          inArray(testRuns.testPlanId, planIds),
+          or(
+            eq(bugs.runId, testRuns.id),
+            sql`exists (select 1 from ${testResults} tr where tr.run_id = ${testRuns.id} and tr.test_case_id = ${bugs.testCaseId})`,
+          ),
+        ),
+      )
       .where(
         and(
           eq(bugs.projectId, projectId),
           inArray(bugs.severity, ['critical', 'high']),
           inArray(bugs.status, ['open', 'in_progress']),
         ),
-      );
+      )
+      .groupBy(testRuns.testPlanId);
+    const blockersOf = new Map(blockerRows.map((r) => [r.testPlanId, r.n]));
 
     const mapped = plans.map((plan) => {
       const linked = runs.filter((r) => r.testPlanId === plan.id);
+      const blockerBugs = blockersOf.get(plan.id) ?? 0;
       const totalRuns = linked.reduce((s, r) => s + r.total, 0);
       const passed = linked.reduce((s, r) => s + r.passed, 0);
       const failed = linked.reduce((s, r) => s + r.failed, 0);

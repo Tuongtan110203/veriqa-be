@@ -144,4 +144,99 @@ describe('Enterprise QA features: Test Plans, Shared Steps, Environments, Issue 
     ).body.data as { title: string };
     expect(restored.title).toBe('Original Case Title');
   });
+  it('counts as blockers of a test plan only the open critical/high bugs of its runs and of the cases they tested', async () => {
+    const owner = await ctx.signUp('Owner', 'qa-owner@veriqa.test');
+    const http = () => ctx.http();
+    const post = (url: string, body: object) =>
+      http().post(url).set('Cookie', owner.cookie).send(body);
+    const pid = (
+      await post(`/workspaces/${owner.workspaceId}/projects`, {
+        key: 'REL',
+        name: 'Release',
+      }).expect(201)
+    ).body.data.id as string;
+    const caseId = async (title: string) =>
+      (await post(`/projects/${pid}/test-cases`, { title }).expect(201)).body
+        .data.id as string;
+    const a = await caseId('Checkout');
+    const b = await caseId('Refund');
+    const planId = async (name: string) =>
+      (await post(`/projects/${pid}/test-plans`, { name }).expect(201)).body
+        .data.id as string;
+    const [planA, planB, planC] = [
+      await planId('A'),
+      await planId('B'),
+      await planId('C'),
+    ];
+    const runFor = async (plan: string, ids: string[]) => {
+      const run = (
+        await post(`/projects/${pid}/runs`, {
+          name: 'Run',
+          environment: 'staging',
+          caseIds: ids,
+        }).expect(201)
+      ).body.data as { id: string };
+      await post(`/projects/${pid}/test-plans/${plan}/runs`, {
+        runIds: [run.id],
+      }).expect((r) => expect(r.status).toBeLessThan(300));
+      return run.id;
+    };
+    await runFor(planA, [a]);
+    const runB = await runFor(planB, [b]);
+    const [resultB] = (
+      await http()
+        .get(`/projects/${pid}/runs/${runB}/results`)
+        .set('Cookie', owner.cookie)
+        .expect(200)
+    ).body.data as { id: string }[];
+
+    const bug = async (body: object) =>
+      (await post(`/projects/${pid}/bugs`, body).expect(201)).body.data
+        .id as string;
+    await bug({ title: 'Card declined', severity: 'critical', testCaseId: a }); // A, by case
+    await bug({
+      title: 'Refund stuck',
+      severity: 'high',
+      resultId: resultB.id,
+    }); // B, from its run
+    await bug({ title: 'Unrelated', severity: 'critical' }); // no plan
+    await bug({ title: 'Typo', severity: 'low', testCaseId: a }); // not a blocker
+    const fixed = await bug({
+      title: 'Fixed',
+      severity: 'critical',
+      testCaseId: a,
+    });
+    await http()
+      .patch(`/projects/${pid}/bugs/${fixed}`)
+      .set('Cookie', owner.cookie)
+      .send({ status: 'resolved' })
+      .expect(200);
+
+    const plans = (
+      await http()
+        .get(`/projects/${pid}/test-plans?pageSize=10`)
+        .set('Cookie', owner.cookie)
+        .expect(200)
+    ).body.data as {
+      items: Array<{
+        id: string;
+        stats: { blockerBugs: number; readiness: string; runCount: number };
+      }>;
+    };
+    const stats = (id: string) => plans.items.find((p) => p.id === id)!.stats;
+    expect(stats(planA)).toMatchObject({
+      blockerBugs: 1,
+      readiness: 'blocked',
+    });
+    expect(stats(planB)).toMatchObject({
+      blockerBugs: 1,
+      readiness: 'blocked',
+    });
+    // no runs and no blockers of its own: not blocked by the project's other bugs
+    expect(stats(planC)).toMatchObject({
+      blockerBugs: 0,
+      runCount: 0,
+      readiness: 'at_risk',
+    });
+  });
 });

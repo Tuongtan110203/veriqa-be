@@ -199,6 +199,14 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Test plan blocker bugs are the plan's own** (user's call): open critical/high bugs whose `run_id` is one of
+  the plan's runs, or whose `test_case_id` was tested in one of them (`ProjectQaRepository.listPlans`). Readiness rule
+  unchanged (blocked: > 2 failed or a blocker; at risk: any failure or no runs). FE shows the reason under the badge
+  (`components/test-plans/readiness.ts`). Same day, FE: mobile cards for Bugs / Executions table / Test Plans, collapsible
+  sidebar groups (localStorage), one-line announcement bar, PageHeader order title → description → actions on phones,
+  landing page redesign (centered hero + tilting product window, logo marquee, "How it works", scroll reveal, card
+  spotlight; all off under prefers-reduced-motion).
+
 - 2026-12-24 — **Overview "what needs attention" panels** (user's call, Quick actions kept): `GET /projects/:projectId/attention`
   (`analytics/…/project-attention.*`, any member, read-only) = open bugs by severity + newest 5, my work (results assigned to me
   `not_run|retest` in queued/running runs; bugs I fix open/in progress; bugs I verify = qa_assignee + resolved), most failing live
