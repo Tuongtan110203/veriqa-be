@@ -9,7 +9,20 @@ jest.setTimeout(90_000);
 
 type Inbox = {
   unread: number;
-  badges: { runningRuns: number; newFailures: number };
+  badges: Record<
+    | 'runningRuns'
+    | 'newFailures'
+    | 'requirementsToAnalyze'
+    | 'casesToReview'
+    | 'generatedToReview'
+    | 'scriptsToReview'
+    | 'openBugs'
+    | 'pullRequestsToReview'
+    | 'healsToReview'
+    | 'openFindings'
+    | 'visualToReview',
+    number
+  >;
   items: {
     id: string;
     kind: string;
@@ -272,7 +285,7 @@ describe('Notifications and sidebar counts (e2e)', () => {
     const runId = run.body.data.id as string;
 
     expect(await titles(c, c.dev)).toEqual(['Tests assigned to you']);
-    expect((await inbox(c, c.viewer)).badges).toEqual({
+    expect((await inbox(c, c.viewer)).badges).toMatchObject({
       runningRuns: 1,
       newFailures: 0,
     });
@@ -646,6 +659,172 @@ describe('Notifications and sidebar counts (e2e)', () => {
     expect(await titles(c, c.owner)).toEqual([]);
   });
 
+  it('counts only what still waits for someone in each sidebar section', async () => {
+    const c = await setup();
+    const pid = c.projectId;
+    const badges = async (who = c.owner) => (await inbox(c, who, pid)).badges;
+    const zero = await badges();
+    expect(Object.values(zero).every((n) => n === 0)).toBe(true);
+
+    const id = async (q: ReturnType<typeof sql>) =>
+      ((await t.db.execute(q)).rows[0] as { id: string }).id;
+    const each = async (
+      values: string[],
+      insert: (v: string, i: number) => ReturnType<typeof sql>,
+    ) => {
+      for (const [i, v] of values.entries()) await t.db.execute(insert(v, i));
+    };
+
+    await each(
+      ['draft', 'in_review', 'active', 'deprecated'],
+      (v, i) =>
+        sql`insert into test_cases (project_id, number, title, status) values (${pid}, ${900 + i}, ${v}, ${v}::case_status)`,
+    );
+    // in the bin: no longer waiting
+    await t.db.execute(
+      sql`insert into test_cases (project_id, number, title, status, deleted_at) values (${pid}, 950, 'gone', 'draft', now())`,
+    );
+    await each(
+      ['queued', 'running', 'passed', 'failed', 'cancelled'],
+      (v, i) =>
+        sql`insert into test_runs (project_id, number, name, environment, status) values (${pid}, ${900 + i}, ${v}, 'staging', ${v}::run_status)`,
+    );
+    await each(
+      ['open', 'in_progress', 'resolved', 'closed', 'rejected'],
+      (v, i) =>
+        sql`insert into bugs (project_id, number, title, status) values (${pid}, ${900 + i}, ${v}, ${v}::bug_status)`,
+    );
+    await each(
+      ['new', 'changed', 'passed', 'approved', 'rejected'],
+      (v) =>
+        sql`insert into visual_snapshots (project_id, run_id, name, browser, viewport, storage_key, status) values (${pid}, (select id from test_runs where project_id = ${pid} limit 1), ${v}, 'chromium', '1366', 'x', ${v}::visual_status)`,
+    );
+
+    await each(
+      ['ai_generated', 'draft', 'in_review', 'approved'],
+      (v) =>
+        sql`insert into scripts (project_id, path, content, status) values (${pid}, ${v + '.spec.ts'}, 'x', ${v}::script_status)`,
+    );
+    const runId = await id(
+      sql`select id from test_runs where project_id = ${pid} limit 1`,
+    );
+    for (const v of [
+      'pending_review',
+      'auto_applied',
+      'approved',
+      'rejected',
+    ]) {
+      const resultId = await id(
+        sql`insert into test_results (run_id, project_id, title) values (${runId}, ${pid}, ${v}) returning id`,
+      );
+      await t.db.execute(
+        sql`insert into heal_events (project_id, result_id, file_path, broken_locator, status) values (${pid}, ${resultId}, 'a.spec.ts', '#a', ${v}::heal_status)`,
+      );
+    }
+
+    // explorer findings wait until they are reported as a bug or dismissed
+    const session = await id(
+      sql`insert into explorer_sessions (project_id, target_url, max_steps, time_budget_s) values (${pid}, 'https://shop.example', 10, 60) returning id`,
+    );
+    const finding = (
+      bug: ReturnType<typeof sql>,
+      dismissed: ReturnType<typeof sql>,
+    ) =>
+      t.db.execute(
+        sql`insert into explorer_findings (session_id, severity, kind, from_ai, title, page, evidence, bug_id, dismissed_at) values (${session}, 'high', 'bug', true, 'F', '/', 'e', ${bug}, ${dismissed})`,
+      );
+    await finding(sql`null`, sql`null`);
+    await finding(
+      sql`(select id from bugs where project_id = ${pid} limit 1)`,
+      sql`null`,
+    );
+    await finding(sql`null`, sql`now()`);
+
+    // generated cases wait only in the last generation of an analyzed requirement: the screen opens no other
+    let number = 900;
+    const requirement = (title: string, status: string) =>
+      id(
+        sql`insert into requirements (project_id, number, title, format, status) values (${pid}, ${number++}, ${title}, 'pdf', ${status}::analysis_status) returning id`,
+      );
+    const generation = async (
+      reqId: string,
+      ageMin: number,
+      cases: string[],
+    ) => {
+      const job = await id(
+        sql`insert into ai_jobs (workspace_id, project_id, kind, input, created_at) values (${c.ws}, ${pid}, 'test_generation', jsonb_build_object('requirementId', ${reqId}::text), now() - make_interval(mins => ${ageMin}::int)) returning id`,
+      );
+      if (!cases.length) return; // a generation that failed
+      const scenario = await id(
+        sql`insert into generated_scenarios (ai_job_id, requirement_id, code, title, kind) values (${job}, ${reqId}, 'SC-1', 'S', 'positive') returning id`,
+      );
+      for (const v of cases)
+        await t.db.execute(
+          sql`insert into generated_cases (scenario_id, title, priority, type, confidence, status) values (${scenario}, 'C', 'high', 'functional', 0.9, ${v}::gen_status)`,
+        );
+    };
+    const regenerated = await requirement('Regenerated', 'analyzed');
+    await generation(regenerated, 60, ['new', 'new', 'new']);
+    await generation(regenerated, 0, ['new', 'accepted', 'rejected']);
+    const lastFailed = await requirement('Last one failed', 'analyzed');
+    await generation(lastFailed, 60, ['new']);
+    await generation(lastFailed, 0, []);
+    await generation(await requirement('Not analyzed', 'failed'), 0, ['new']);
+    await requirement('Uploaded', 'pending');
+    await requirement('Being analyzed', 'analyzing');
+
+    // a pull request waits while its latest analysis has undecided proposals and it is open
+    const pr = (n: number, state: string) =>
+      id(
+        sql`insert into pull_requests (project_id, repo, number, title, branch, base_branch, head_sha, author_login, url, state) values (${pid}, 'a/b', ${n}, 'PR', 'f', 'main', 'sha', 'dev', 'https://x', ${state}::pr_state) returning id`,
+      );
+    const analysis = (prId: string, ageMin: number) =>
+      id(
+        sql`insert into pr_impact_analyses (pull_request_id, head_sha, risk_score, risk_level, selected_tests, total_tests, created_at) values (${prId}, ${`sha-${ageMin}`}, 10, 'low', 0, 0, now() - make_interval(mins => ${ageMin}::int)) returning id`,
+      );
+    const propose = (aId: string, status: string) =>
+      t.db.execute(
+        sql`insert into pr_proposed_tests (analysis_id, change_id, change_title, title, status) values (${aId}, 'c1', 'Change', 'Test', ${status}::proposed_test_status)`,
+      );
+    const open = await analysis(await pr(1, 'open'), 0);
+    await propose(open, 'proposed');
+    await propose(open, 'proposed'); // still one pull request
+    await propose(await analysis(await pr(2, 'merged'), 0), 'proposed');
+    const reanalyzed = await pr(3, 'open');
+    await propose(await analysis(reanalyzed, 60), 'proposed'); // an older analysis
+    await propose(await analysis(reanalyzed, 0), 'accepted');
+
+    expect(await badges()).toEqual({
+      ...zero,
+      runningRuns: 2,
+      casesToReview: 2,
+      openBugs: 2,
+      visualToReview: 2,
+      pullRequestsToReview: 1,
+      scriptsToReview: 3,
+      healsToReview: 1,
+      openFindings: 1,
+      generatedToReview: 1,
+      requirementsToAnalyze: 2, // the uploaded one and the one whose analysis failed
+    });
+
+    // a project hidden from someone does not count for them, archived projects for nobody
+    await t
+      .http()
+      .put(`/projects/${pid}/members/${c.dev.userId}`)
+      .set('Cookie', c.owner.cookie)
+      .send({ role: 'none' })
+      .expect((r) => {
+        if (r.status >= 300) throw new Error(JSON.stringify(r.body));
+      });
+    expect((await inbox(c, c.dev)).badges).toEqual(zero);
+    expect((await inbox(c, c.owner)).badges.openBugs).toBe(2);
+    await t.db.execute(
+      sql`update projects set archived_at = now() where id = ${pid}`,
+    );
+    expect((await inbox(c, c.owner)).badges).toEqual(zero);
+  });
+
   it('scopes notifications, sidebar badges, and mark-all-read to the selected project', async () => {
     const c = await setup();
     const otherProj = await t
@@ -689,8 +868,17 @@ describe('Notifications and sidebar counts (e2e)', () => {
 
     const savoyInbox = await inbox(c, c.dev, c.projectId);
     const bylInbox = await inbox(c, c.dev, otherId);
-    expect(savoyInbox.badges).toEqual({ runningRuns: 1, newFailures: 1 });
-    expect(bylInbox.badges).toEqual({ runningRuns: 0, newFailures: 0 });
+    expect(savoyInbox.badges).toMatchObject({
+      runningRuns: 1,
+      newFailures: 1,
+      openBugs: 1,
+    });
+    expect(bylInbox.badges).toMatchObject({
+      runningRuns: 0,
+      newFailures: 0,
+      casesToReview: 0,
+      openBugs: 1,
+    });
     expect(savoyInbox.items.map((i) => i.body)).toContain(
       'Pay · BUG-1 Savoy bug',
     );

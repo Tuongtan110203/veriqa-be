@@ -199,6 +199,21 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Sidebar numbers = what still waits for someone** (the user confirmed every rule). `GET /workspaces/:id/inbox` →
+  `badges`, one query (`NotificationsRepository.sidebarCounts`) for the chosen project: requirements pending|failed; test cases
+  draft|in_review (hand-made cases start as draft, on purpose); generated cases `new` of the **last** generation of an analyzed
+  requirement only (the screen opens no other, so older ones could never be cleared); scripts not approved; runs queued|running;
+  bugs open|in_progress; open PRs whose latest analysis has undecided proposals (counts PRs, not tests); heals pending_review;
+  explorer findings neither reported nor dismissed; failure groups new; screenshots new|changed. One red look for all (user's
+  call), none on sections the plan locks. FE `lib/inbox.tsx` drops late answers (they used to blank the sidebar and the bell when a
+  link opened another project) and reloads after any own write (`veriqa:changed` from `lib/api/client.ts`) and on `data.changed`.
+  Known, not fixed: a CI run cancelled midway stays `running` and is counted until someone deletes it.
+
+- 2026-12-24 — **Visual Regression screen redesigned** (user left the layout to us): queue with thumbnails grouped by run, status
+  chips, Side by side / Overlay / Diff, a Changes panel whose rows highlight their area. The AI label `regression` is shown as
+  **"Bug"** (the API value is unchanged); areas nobody classified yet are amber, not red. The diff file is a mask (changed pixels on
+  transparent), laid over a faded screenshot; diffs stored before that keep the old look.
+
 - 2026-12-24 — **AI Failure Analysis screen redesigned** (FE only, same data and actions). `components/failure-analysis/` is split into
   `failure-analysis-view` (state), `cluster-list`, `cluster-detail`, `flaky-tests`, `labels`. Order: AI root cause → steps → evidence →
   fixes → runs; two columns by the width of the detail pane (container queries), not the window. The legend strip became the

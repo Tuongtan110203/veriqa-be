@@ -190,13 +190,12 @@ export class NotificationsService {
       if (!visible) throw ProjectErrors.notFound();
     }
     const filter = { projectId, visibleToUserId };
-    const [items, unread, runningRuns, newFailures] = await Promise.all([
+    const [items, unread, badges] = await Promise.all([
       this.repo.list(m.workspaceId, m.userId, LIMIT, filter),
       this.repo.unread(m.workspaceId, m.userId, filter),
-      this.repo.runningRuns(m.workspaceId, visibleToUserId, projectId),
-      this.repo.newFailures(m.workspaceId, visibleToUserId, projectId),
+      this.repo.sidebarCounts(m.workspaceId, visibleToUserId, projectId),
     ]);
-    return { unread, badges: { runningRuns, newFailures }, items };
+    return { unread, badges, items };
   }
 
   async markRead(m: Membership, ids?: string[], projectId?: string) {

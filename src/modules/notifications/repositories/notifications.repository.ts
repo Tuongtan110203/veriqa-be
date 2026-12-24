@@ -16,13 +16,11 @@ import {
   InjectDb,
 } from '../../../db/database.module';
 import {
-  failureClusters,
   notificationOnce,
   notificationPreferences,
   notifications,
   projectMembers,
   projects,
-  testRuns,
   users,
   workspaceMembers,
 } from '../../../db/schema';
@@ -208,51 +206,74 @@ export class NotificationsRepository {
   }
 
   // ── sidebar counts ──
-  async runningRuns(
+  /**
+   * What is waiting in each sidebar section, over the projects the caller can see
+   * (one project when `projectId` is given). One round trip: the FE polls this every 30 s.
+   */
+  async sidebarCounts(
     workspaceId: string,
     visibleToUserId?: string,
     projectId?: string,
     db: Executor = this.db,
-  ) {
-    const [row] = await db
-      .select({ n: count() })
-      .from(testRuns)
-      .innerJoin(projects, eq(projects.id, testRuns.projectId))
-      .where(
-        and(
-          eq(projects.workspaceId, workspaceId),
-          isNull(projects.archivedAt),
-          eq(testRuns.status, 'running'),
-          projectId ? eq(testRuns.projectId, projectId) : undefined,
-          visibleToUserId
-            ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
-            : undefined,
-        ),
-      );
-    return row.n;
-  }
-
-  async newFailures(
-    workspaceId: string,
-    visibleToUserId?: string,
-    projectId?: string,
-    db: Executor = this.db,
-  ) {
-    const [row] = await db
-      .select({ n: count() })
-      .from(failureClusters)
-      .innerJoin(projects, eq(projects.id, failureClusters.projectId))
-      .where(
-        and(
-          eq(projects.workspaceId, workspaceId),
-          isNull(projects.archivedAt),
-          eq(failureClusters.status, 'new'),
-          projectId ? eq(failureClusters.projectId, projectId) : undefined,
-          visibleToUserId
-            ? sql`not exists (select 1 from ${projectMembers} pm where pm.project_id = ${projects.id} and pm.user_id = ${visibleToUserId} and pm.hidden)`
-            : undefined,
-        ),
-      );
-    return row.n;
+  ): Promise<SidebarCounts> {
+    const visible = sql`select p.id from ${projects} p
+      where p.workspace_id = ${workspaceId} and p.archived_at is null
+      ${projectId ? sql`and p.id = ${projectId}` : sql``}
+      ${visibleToUserId ? sql`and not exists (select 1 from ${projectMembers} pm where pm.project_id = p.id and pm.user_id = ${visibleToUserId} and pm.hidden)` : sql``}`;
+    const res = await db.execute(sql`with v as (${visible}),
+      -- the generator screen opens only the last generation of an analyzed requirement: cases of
+      -- earlier ones cannot be decided any more and would keep the number up for ever
+      latest_generations as (
+        select distinct on (rq.id) j.id from ai_jobs j
+        join requirements rq on rq.id::text = j.input ->> 'requirementId'
+          and rq.project_id = j.project_id and rq.status = 'analyzed'
+        where j.workspace_id = ${workspaceId} and j.kind = 'test_generation'
+          and j.project_id in (select id from v)
+        order by rq.id, j.created_at desc)
+      select
+      (select count(*) from test_runs r where r.project_id in (select id from v)
+        and r.status in ('queued', 'running'))::int as "runningRuns",
+      (select count(*) from failure_clusters c where c.project_id in (select id from v)
+        and c.status = 'new')::int as "newFailures",
+      (select count(*) from requirements rq where rq.project_id in (select id from v)
+        and rq.status in ('pending', 'failed'))::int as "requirementsToAnalyze",
+      (select count(*) from test_cases tc where tc.project_id in (select id from v)
+        and tc.deleted_at is null and tc.status in ('draft', 'in_review'))::int as "casesToReview",
+      (select count(*) from generated_cases g
+        join generated_scenarios gs on gs.id = g.scenario_id
+        where g.status = 'new' and gs.ai_job_id in (select id from latest_generations))::int as "generatedToReview",
+      (select count(*) from scripts sc where sc.project_id in (select id from v)
+        and sc.status <> 'approved')::int as "scriptsToReview",
+      (select count(*) from bugs b where b.project_id in (select id from v)
+        and b.status in ('open', 'in_progress'))::int as "openBugs",
+      (select count(*) from pull_requests pr where pr.project_id in (select id from v)
+        and pr.state = 'open' and exists (
+          select 1 from pr_proposed_tests pt where pt.status = 'proposed' and pt.analysis_id = (
+            select a.id from pr_impact_analyses a where a.pull_request_id = pr.id
+            order by a.created_at desc limit 1)))::int as "pullRequestsToReview",
+      (select count(*) from heal_events h where h.project_id in (select id from v)
+        and h.status = 'pending_review')::int as "healsToReview",
+      (select count(*) from explorer_findings f
+        join explorer_sessions es on es.id = f.session_id
+        where es.project_id in (select id from v)
+        and f.bug_id is null and f.dismissed_at is null)::int as "openFindings",
+      (select count(*) from visual_snapshots vs where vs.project_id in (select id from v)
+        and vs.status in ('new', 'changed'))::int as "visualToReview"`);
+    return res.rows[0] as unknown as SidebarCounts;
   }
 }
+
+/** Sidebar numbers; the FE shows each next to its section. */
+export type SidebarCounts = {
+  runningRuns: number;
+  newFailures: number;
+  requirementsToAnalyze: number;
+  casesToReview: number;
+  generatedToReview: number;
+  scriptsToReview: number;
+  openBugs: number;
+  pullRequestsToReview: number;
+  healsToReview: number;
+  openFindings: number;
+  visualToReview: number;
+};
