@@ -199,6 +199,16 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **AI Failure Analysis screen redesigned** (FE only, same data and actions). `components/failure-analysis/` is split into
+  `failure-analysis-view` (state), `cluster-list`, `cluster-detail`, `flaky-tests`, `labels`. Order: AI root cause → steps → evidence →
+  fixes → runs; two columns by the width of the detail pane (container queries), not the window. The legend strip became the
+  subtitles of the AI and Evidence panels; the lead hypothesis is shown once. Flag "Regression" is now `t("Regressed")` because the key
+  `Regression` is already "Lỗi giao diện" in vi.ts. List loads ignore answers of older filters.
+  Same day, more of the user's calls: Unassign in the assign menu (`assigneeId: null`), the assignee's avatar in each row, the branch in
+  Related test executions; tab and type counts are read again after every change. On **every page**: no "AI workspace" / "AI agent" label
+  above the title (`PageHeader` has no `eyebrow` any more) and the content starts 20 px (phones 16) below the top bar —
+  `PageContainer` and the own container of `automation-view.tsx` hold the same numbers, change both.
+
 - 2026-12-24 — **API opened to the Vercel domain** (user's call, so the CI demo can sign in on veriqa-fe.vercel.app;
   veriqa.xyz is behind a Cloudflare challenge that CI browsers cannot pass). `CORS_ORIGIN` takes a comma list; on the VPS
   it needs `https://veriqa.xyz,https://veriqa-fe.vercel.app` + `COOKIE_SAME_SITE=none`. Instead of a CSRF token,

@@ -295,6 +295,13 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
     const url = `/projects/${projectId}/failures/${cluster.id}`;
     const patch = (body: object) =>
       ctx.http().patch(url).set('Cookie', owner.cookie).send(body);
+    // null takes the assignee off again and leaves the rest alone
+    const freed = await patch({ assigneeId: null }).expect(200);
+    expect(freed.body.data).toMatchObject({
+      assignee: null,
+      status: 'resolved',
+      classification: 'environment',
+    });
     const ticked = await patch({ investigationDone: [0] }).expect(200);
     expect(ticked.body.data.investigationDone).toEqual([0]);
     await patch({ investigationDone: [0, 0] }).expect(400);
