@@ -105,6 +105,9 @@ function regionsOf(
     .sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+/** What a changed pixel looks like on the diff mask (red-500). */
+const DIFF_COLOR: [number, number, number] = [239, 68, 68];
+
 export function compareImages(before: Buffer, after: Buffer, masks: Rect[]) {
   const a = PNG.sync.read(before);
   const b = PNG.sync.read(after);
@@ -118,20 +121,18 @@ export function compareImages(before: Buffer, after: Buffer, masks: Rect[]) {
     paint(right, m);
   }
   const diff = new PNG({ width, height });
+  // a mask: changed pixels on a transparent background (the FE lays it over a faded
+  // screenshot); anti-aliased edges are not differences and are not drawn
   const changed = pixelmatch(left.data, right.data, diff.data, width, height, {
     threshold: 0.1,
-    alpha: 0.2,
+    diffMask: true,
+    diffColor: DIFF_COLOR,
   });
   const cols = Math.ceil(width / CELL);
   const counts = new Int32Array(cols * Math.ceil(height / CELL));
   for (let i = 0; i < diff.data.length; i += 4) {
-    // pixelmatch marks mismatches pure red
-    if (
-      diff.data[i] !== 255 ||
-      diff.data[i + 1] !== 0 ||
-      diff.data[i + 2] !== 0
-    )
-      continue;
+    // only changed pixels are drawn (opaque) on the mask
+    if (diff.data[i + 3] === 0) continue;
     const p = i / 4;
     counts[
       Math.floor(Math.floor(p / width) / CELL) * cols +
