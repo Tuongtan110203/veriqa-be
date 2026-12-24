@@ -122,6 +122,8 @@ export class RunsRepository {
       untested: r.untested,
       progress: r.progress,
       durationMs: r.durationMs,
+      /** failure clusters (AI Failure Analysis) with a failure in this run; 0 = not analyzed */
+      failureClusters: sql<number>`(select count(distinct fo.cluster_id)::int from failure_occurrences fo join test_results tr on tr.id = fo.result_id where tr.run_id = "test_runs"."id")`,
       startedAt: r.startedAt,
       finishedAt: r.finishedAt,
       createdAt: r.createdAt,

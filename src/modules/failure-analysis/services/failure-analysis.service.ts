@@ -123,6 +123,7 @@ export class FailureAnalysisService {
         q: query.q,
         classification: query.classification,
         status: query.status,
+        runId: query.runId,
       },
       { page: query.page, pageSize: query.pageSize },
     );

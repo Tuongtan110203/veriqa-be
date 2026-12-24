@@ -197,6 +197,7 @@ export class FailureClustersRepository {
       q?: string;
       classification?: FailureClass;
       status?: FailureStatus;
+      runId?: string;
     },
     page: { page: number; pageSize: number },
     db: Executor = this.db,
@@ -207,6 +208,10 @@ export class FailureClustersRepository {
     if (filters.classification)
       conds.push(eq(failureClusters.classification, filters.classification));
     if (filters.status) conds.push(eq(failureClusters.status, filters.status));
+    if (filters.runId)
+      conds.push(
+        sql`exists (select 1 from ${failureOccurrences} fo join ${testResults} tr on tr.id = fo.result_id where fo.cluster_id = "failure_clusters"."id" and tr.run_id = ${filters.runId})`,
+      );
     if (filters.q) {
       const like = `%${filters.q}%`;
       conds.push(
@@ -270,6 +275,9 @@ export class FailureClustersRepository {
         testCaseId: meta?.testCaseId ?? null,
         caseCode: meta?.caseCode ?? null,
         testTitle: meta?.testTitle ?? null,
+        /** the runs it was seen in, newest first (at most 5) */
+        runs: meta?.runs ?? [],
+        runCount: meta?.runCount ?? 0,
       };
     });
 
@@ -460,6 +468,8 @@ export class FailureClustersRepository {
         testCaseId: string | null;
         caseCode: string | null;
         testTitle: string | null;
+        runs: { id: string; number: number; name: string }[];
+        runCount: number;
       }
     >();
     if (clusterIds.length === 0) return map;
@@ -470,13 +480,29 @@ export class FailureClustersRepository {
         testCaseId: testResults.testCaseId,
         caseCode: testResults.caseCode,
         title: testResults.title,
+        runId: testRuns.id,
+        runNumber: testRuns.number,
+        runName: testRuns.name,
+        runAt: testRuns.createdAt,
       })
       .from(failureOccurrences)
       .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
-      .where(inArray(failureOccurrences.clusterId, clusterIds));
+      .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+      .where(inArray(failureOccurrences.clusterId, clusterIds))
+      .orderBy(desc(testRuns.createdAt));
 
     const sets = new Map<string, Set<string>>();
+    type RunRef = { id: string; number: number; name: string };
+    const runsOf = new Map<string, Map<string, RunRef>>();
     for (const r of rows) {
+      let runs = runsOf.get(r.clusterId);
+      if (!runs) runsOf.set(r.clusterId, (runs = new Map<string, RunRef>()));
+      if (!runs.has(r.runId))
+        runs.set(r.runId, {
+          id: r.runId,
+          number: r.runNumber,
+          name: r.runName,
+        });
       let s = sets.get(r.clusterId);
       if (!s) {
         s = new Set<string>();
@@ -489,8 +515,16 @@ export class FailureClustersRepository {
           testCaseId: r.testCaseId,
           caseCode: r.caseCode,
           testTitle: r.title,
+          runs: [],
+          runCount: 0,
         });
       }
+    }
+    for (const [cid, runs] of runsOf) {
+      const entry = map.get(cid);
+      if (!entry) continue;
+      entry.runs = [...runs.values()].slice(0, 5);
+      entry.runCount = runs.size;
     }
     for (const [cid, s] of sets) {
       const entry = map.get(cid);

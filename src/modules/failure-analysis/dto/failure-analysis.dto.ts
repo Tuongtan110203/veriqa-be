@@ -57,6 +57,14 @@ export class ListFailuresQuery {
   @IsIn(FAILURE_STATUSES)
   status?: FailureStatus;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Only the clusters with a failure in this run',
+  })
+  @IsOptional()
+  @IsUUID()
+  runId?: string;
+
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()
   @Type(() => Number)

@@ -198,6 +198,32 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .expect(200);
     expect(listRes.body.data).toHaveLength(1);
     expect(listRes.body.meta.total).toBe(1);
+    // each cluster names the runs it was seen in, and the list filters by run
+    expect(listRes.body.data[0]).toMatchObject({
+      runCount: 1,
+      runs: [{ id: run1Id, number: expect.any(Number) as number }],
+    });
+    const byRun = await ctx
+      .http()
+      .get(`/projects/${projectId}/failures?runId=${run1Id}`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(byRun.body.meta.total).toBe(1);
+    const otherRun = await ctx
+      .http()
+      .get(
+        `/projects/${projectId}/failures?runId=00000000-0000-4000-8000-000000000000`,
+      )
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(otherRun.body.meta.total).toBe(0);
+    // the run says it was analyzed
+    const runRes = await ctx
+      .http()
+      .get(`/projects/${projectId}/runs/${run1Id}`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(runRes.body.data.failureClusters).toBe(1);
 
     // Detail includes relatedRuns
     const detailRes = await ctx
@@ -429,12 +455,16 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
     // Delete: a member cannot delete someone else's conversation (404), the owner can
     await ctx
       .http()
-      .delete(`/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`)
+      .delete(
+        `/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`,
+      )
       .set('Cookie', mate.cookie)
       .expect(404);
     await ctx
       .http()
-      .delete(`/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`)
+      .delete(
+        `/workspaces/${owner.workspaceId}/assistant/conversations/${convId}`,
+      )
       .set('Cookie', owner.cookie)
       .expect(200);
     const left = await ctx
