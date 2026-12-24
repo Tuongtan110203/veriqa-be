@@ -217,6 +217,37 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .set('Cookie', owner.cookie)
       .expect(200);
     expect(otherRun.body.meta.total).toBe(0);
+    // counts for the filter tabs (status ignores the status filter, class ignores the class filter)
+    const facets = await ctx
+      .http()
+      .get(`/projects/${projectId}/failures/facets?status=resolved`)
+      .set('Cookie', owner.cookie)
+      .expect(200);
+    expect(facets.body.data).toMatchObject({
+      status: { open: 1, new: 1, investigating: 0, resolved: 0, all: 1 },
+      classification: { all: 0, product_bug: 0 },
+      runs: [{ id: run1Id, clusters: 1 }],
+    });
+    const count = async (query: string) =>
+      (
+        await ctx
+          .http()
+          .get(`/projects/${projectId}/failures?${query}`)
+          .set('Cookie', owner.cookie)
+          .expect(200)
+      ).body.meta.total as number;
+    expect(await count('status=open')).toBe(1);
+    expect(await count('status=resolved')).toBe(0);
+    expect(await count('classification=unclassified')).toBe(0);
+    expect(await count('assignee=me')).toBe(0);
+    expect(await count('sort=tests')).toBe(1);
+    expect(await count('sort=occurrences&status=open')).toBe(1);
+    await ctx
+      .http()
+      .get(`/projects/${projectId}/failures?sort=random`)
+      .set('Cookie', owner.cookie)
+      .expect(400);
+
     // the run says it was analyzed
     const runRes = await ctx
       .http()

@@ -1,5 +1,15 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -13,7 +23,26 @@ import {
   users,
   workspaceMembers,
 } from '../../../db/schema';
-import type { FailureClass, FailureStatus } from '../dto/failure-analysis.dto';
+import { FAILURE_CLASSES } from '../dto/failure-analysis.dto';
+import type {
+  ClassFilter,
+  FailureClass,
+  FailureSort,
+  FailureStatus,
+  StatusFilter,
+} from '../dto/failure-analysis.dto';
+
+export type ClusterFilters = {
+  q?: string;
+  classification?: ClassFilter;
+  status?: StatusFilter;
+  runId?: string;
+  /** only the clusters assigned to this person */
+  assigneeId?: string;
+};
+
+/** Distinct tests a cluster hit (by test case, or by title for results without one). */
+const TESTS_HIT = sql<number>`(select count(distinct coalesce(tr.test_case_id::text, tr.title))::int from failure_occurrences fo join test_results tr on tr.id = fo.result_id where fo.cluster_id = "failure_clusters"."id")`;
 
 export interface EvidenceItem {
   label: string;
@@ -191,23 +220,25 @@ export class FailureClustersRepository {
     return cluster;
   }
 
-  async list(
+  /** The conditions of a list; `skip` leaves one filter out (for its own counts). */
+  private conditions(
     projectId: string,
-    filters: {
-      q?: string;
-      classification?: FailureClass;
-      status?: FailureStatus;
-      runId?: string;
-    },
-    page: { page: number; pageSize: number },
-    db: Executor = this.db,
+    filters: ClusterFilters,
+    skip?: 'status' | 'classification',
   ) {
     const conds: (SQL | undefined)[] = [
       eq(failureClusters.projectId, projectId),
     ];
-    if (filters.classification)
-      conds.push(eq(failureClusters.classification, filters.classification));
-    if (filters.status) conds.push(eq(failureClusters.status, filters.status));
+    const cls = skip === 'classification' ? undefined : filters.classification;
+    if (cls === 'unclassified')
+      conds.push(isNull(failureClusters.classification));
+    else if (cls) conds.push(eq(failureClusters.classification, cls));
+    const status = skip === 'status' ? undefined : filters.status;
+    if (status === 'open')
+      conds.push(inArray(failureClusters.status, ['new', 'investigating']));
+    else if (status) conds.push(eq(failureClusters.status, status));
+    if (filters.assigneeId)
+      conds.push(eq(failureClusters.assigneeId, filters.assigneeId));
     if (filters.runId)
       conds.push(
         sql`exists (select 1 from ${failureOccurrences} fo join ${testResults} tr on tr.id = fo.result_id where fo.cluster_id = "failure_clusters"."id" and tr.run_id = ${filters.runId})`,
@@ -222,7 +253,86 @@ export class FailureClustersRepository {
         ),
       );
     }
-    const where = and(...conds);
+    return and(...conds);
+  }
+
+  /**
+   * Counts for the filter tabs: per status (with the other filters), per class (with the other filters), and the
+   * runs that have clusters, newest first.
+   */
+  async facets(
+    projectId: string,
+    filters: ClusterFilters,
+    db: Executor = this.db,
+  ) {
+    const [byStatus, byClass, runs] = await Promise.all([
+      db
+        .select({ key: failureClusters.status, n: sql<number>`count(*)::int` })
+        .from(failureClusters)
+        .where(this.conditions(projectId, filters, 'status'))
+        .groupBy(failureClusters.status),
+      db
+        .select({
+          key: failureClusters.classification,
+          n: sql<number>`count(*)::int`,
+        })
+        .from(failureClusters)
+        .where(this.conditions(projectId, filters, 'classification'))
+        .groupBy(failureClusters.classification),
+      db
+        .select({
+          id: testRuns.id,
+          number: testRuns.number,
+          name: testRuns.name,
+          createdAt: testRuns.createdAt,
+          clusters: sql<number>`count(distinct ${failureOccurrences.clusterId})::int`,
+        })
+        .from(failureOccurrences)
+        .innerJoin(testResults, eq(failureOccurrences.resultId, testResults.id))
+        .innerJoin(testRuns, eq(testResults.runId, testRuns.id))
+        .where(eq(testRuns.projectId, projectId))
+        .groupBy(testRuns.id)
+        .orderBy(desc(testRuns.createdAt))
+        .limit(50),
+    ]);
+    const status = {
+      open: 0,
+      new: 0,
+      investigating: 0,
+      resolved: 0,
+      ignored: 0,
+      all: 0,
+    };
+    for (const r of byStatus) {
+      status[r.key] = r.n;
+      status.all += r.n;
+    }
+    status.open = status.new + status.investigating;
+    const classification: Record<string, number> = {
+      all: 0,
+      unclassified: 0,
+      ...Object.fromEntries(FAILURE_CLASSES.map((c) => [c, 0])),
+    };
+    for (const r of byClass) {
+      classification[r.key ?? 'unclassified'] = r.n;
+      classification.all += r.n;
+    }
+    return { status, classification, runs };
+  }
+
+  async list(
+    projectId: string,
+    filters: ClusterFilters & { sort?: FailureSort },
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const where = this.conditions(projectId, filters);
+    const order =
+      filters.sort === 'occurrences'
+        ? [desc(failureClusters.occurrences), desc(failureClusters.lastSeenAt)]
+        : filters.sort === 'tests'
+          ? [desc(TESTS_HIT), desc(failureClusters.lastSeenAt)]
+          : [desc(failureClusters.lastSeenAt), desc(failureClusters.number)];
 
     const [rows, [{ total }]] = await Promise.all([
       db
@@ -255,7 +365,7 @@ export class FailureClustersRepository {
         .from(failureClusters)
         .leftJoin(users, eq(failureClusters.assigneeId, users.id))
         .where(where)
-        .orderBy(desc(failureClusters.lastSeenAt), desc(failureClusters.number))
+        .orderBy(...order)
         .limit(page.pageSize)
         .offset((page.page - 1) * page.pageSize),
       db

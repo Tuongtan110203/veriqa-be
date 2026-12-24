@@ -655,13 +655,17 @@ export class McpRunTools {
           const p = await this.find.project(ctx, a.project);
           const page = a.page ?? 1;
           const pageSize = a.per_page ?? 20;
-          const { items, total } = await this.failures.list(p.id, {
-            q: a.query?.trim() || undefined,
-            status: a.status,
-            classification: a.classification,
-            page,
-            pageSize,
-          });
+          const { items, total } = await this.failures.list(
+            ctx.membership,
+            p.id,
+            {
+              q: a.query?.trim() || undefined,
+              status: a.status,
+              classification: a.classification,
+              page,
+              pageSize,
+            },
+          );
           return {
             data: pageOut(
               items.map((c) => ({

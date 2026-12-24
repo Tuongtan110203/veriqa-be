@@ -67,15 +67,31 @@ export class FailureAnalysisController {
   @RequireRole('viewer')
   @ApiOperation({ summary: 'List failure clusters (viewer+)' })
   async listFailures(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Query() query: ListFailuresQuery,
   ) {
-    const { items, total } = await this.analysis.list(projectId, query);
+    const { items, total } = await this.analysis.list(m, projectId, query);
     return new WithMeta(items, {
       page: query.page,
       pageSize: query.pageSize,
       total,
     });
+  }
+
+  // before failures/:clusterId, which would read "facets" as an id
+  @Get('failures/facets')
+  @RequireRole('viewer')
+  @ApiOperation({
+    summary:
+      'Counts for the failure list filters: per status, per class, and the runs that have clusters (viewer+)',
+  })
+  facets(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Query() query: ListFailuresQuery,
+  ) {
+    return this.analysis.facets(m, projectId, query);
   }
 
   @Get('failures/:clusterId')

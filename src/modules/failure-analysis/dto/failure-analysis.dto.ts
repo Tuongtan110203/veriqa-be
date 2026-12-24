@@ -39,6 +39,14 @@ export const FAILURE_STATUSES = [
 
 export type FailureStatus = (typeof FAILURE_STATUSES)[number];
 
+/** List filters: "open" = new + investigating; "unclassified" = no class yet. */
+export const STATUS_FILTERS = [...FAILURE_STATUSES, 'open'] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
+export const CLASS_FILTERS = [...FAILURE_CLASSES, 'unclassified'] as const;
+export type ClassFilter = (typeof CLASS_FILTERS)[number];
+export const FAILURE_SORTS = ['recent', 'occurrences', 'tests'] as const;
+export type FailureSort = (typeof FAILURE_SORTS)[number];
+
 export class ListFailuresQuery {
   @ApiPropertyOptional({ example: 'timeout' })
   @IsOptional()
@@ -47,15 +55,39 @@ export class ListFailuresQuery {
   @Transform(trim)
   q?: string;
 
-  @ApiPropertyOptional({ enum: FAILURE_CLASSES })
+  @ApiPropertyOptional({
+    enum: CLASS_FILTERS,
+    description: 'unclassified = not classified yet',
+  })
   @IsOptional()
-  @IsIn(FAILURE_CLASSES)
-  classification?: FailureClass;
+  @IsIn(CLASS_FILTERS)
+  classification?: ClassFilter;
 
-  @ApiPropertyOptional({ enum: FAILURE_STATUSES })
+  @ApiPropertyOptional({
+    enum: STATUS_FILTERS,
+    description: 'open = new or investigating',
+  })
   @IsOptional()
-  @IsIn(FAILURE_STATUSES)
-  status?: FailureStatus;
+  @IsIn(STATUS_FILTERS)
+  status?: StatusFilter;
+
+  @ApiPropertyOptional({
+    enum: ['me'],
+    description: 'me = assigned to the caller',
+  })
+  @IsOptional()
+  @IsIn(['me'])
+  assignee?: 'me';
+
+  @ApiPropertyOptional({
+    enum: FAILURE_SORTS,
+    default: 'recent',
+    description:
+      'recent = last seen first; occurrences = most failures; tests = most tests affected',
+  })
+  @IsOptional()
+  @IsIn(FAILURE_SORTS)
+  sort?: FailureSort;
 
   @ApiPropertyOptional({
     format: 'uuid',

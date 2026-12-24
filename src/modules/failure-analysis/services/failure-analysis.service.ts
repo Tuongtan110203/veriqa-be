@@ -116,17 +116,27 @@ export class FailureAnalysisService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async list(projectId: string, query: ListFailuresQuery) {
+  async list(m: Membership, projectId: string, query: ListFailuresQuery) {
     return this.clusters.list(
       projectId,
-      {
-        q: query.q,
-        classification: query.classification,
-        status: query.status,
-        runId: query.runId,
-      },
+      { ...this.filtersOf(m, query), sort: query.sort },
       { page: query.page, pageSize: query.pageSize },
     );
+  }
+
+  /** Counts for the list's filter tabs, with the same filters. */
+  facets(m: Membership, projectId: string, query: ListFailuresQuery) {
+    return this.clusters.facets(projectId, this.filtersOf(m, query));
+  }
+
+  private filtersOf(m: Membership, query: ListFailuresQuery) {
+    return {
+      q: query.q,
+      classification: query.classification,
+      status: query.status,
+      runId: query.runId,
+      assigneeId: query.assignee === 'me' ? m.userId : undefined,
+    };
   }
 
   async get(projectId: string, clusterId: string) {
