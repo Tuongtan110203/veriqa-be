@@ -24,6 +24,7 @@ import {
 } from '../../workspaces/roles';
 import { ImportTestomatDto, TestomatConnectionDto } from '../dto/testomat.dto';
 import { TestomatImportService } from '../services/testomat-import.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('test-cases')
 @ApiCookieAuth()
@@ -38,6 +39,7 @@ export class TestomatImportController {
   constructor(private readonly testomat: TestomatImportService) {}
 
   @Get('connection')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary:
@@ -65,6 +67,7 @@ export class TestomatImportController {
   }
 
   @Post('suites')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -86,6 +89,7 @@ export class TestomatImportController {
   }
 
   @Post('import')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

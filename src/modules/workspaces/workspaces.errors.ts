@@ -101,4 +101,17 @@ export const WorkspaceErrors = {
       messages[resource],
     );
   },
+  /** The workspace's plan does not include this feature (details say which plan does). */
+  planFeatureRequired: (
+    feature: string,
+    featureName: string,
+    requiredPlan: { id: string; name: string },
+    currentPlanName: string,
+  ) =>
+    new AppException(
+      HttpStatus.FORBIDDEN,
+      'PLAN_FEATURE_REQUIRED',
+      `${featureName} is part of the ${requiredPlan.name} plan. Your workspace is on ${currentPlanName}: upgrade in Settings → Plan & billing to use it.`,
+      { feature, requiredPlan: requiredPlan.id },
+    ),
 };

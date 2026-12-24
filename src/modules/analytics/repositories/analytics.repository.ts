@@ -38,12 +38,22 @@ export class AnalyticsRepository {
       .select({
         totalCases: sql<number>`count(*)::int`,
         automatedCases: sql<number>`count(*) filter (where ${testCases.automated})::int`,
+        // same as the Test Cases header: the last result of each case
+        failingCases: sql<number>`count(*) filter (where ${testCases.lastResult} = 'failed')::int`,
+        flakyCases: sql<number>`count(*) filter (where ${testCases.lastResult} = 'flaky')::int`,
       })
       .from(testCases)
       .innerJoin(projects, eq(projects.id, testCases.projectId))
       .where(and(...filters));
 
-    return row ?? { totalCases: 0, automatedCases: 0 };
+    return (
+      row ?? {
+        totalCases: 0,
+        automatedCases: 0,
+        failingCases: 0,
+        flakyCases: 0,
+      }
+    );
   }
 
   async runSummary(
@@ -312,7 +322,12 @@ export class AnalyticsRepository {
       .from(testResults)
       .innerJoin(projects, eq(projects.id, testResults.projectId))
       .where(and(...filters))
-      .groupBy(testResults.title, testResults.caseCode, projects.key, projects.name)
+      .groupBy(
+        testResults.title,
+        testResults.caseCode,
+        projects.key,
+        projects.name,
+      )
       .having(sql`${flakyCount} > 0`)
       .orderBy(desc(sql`${flakyCount}`), testResults.title)
       .limit(limit);

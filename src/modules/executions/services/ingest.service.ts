@@ -26,6 +26,7 @@ import { EvidenceService, type UploadedFile } from './evidence.service';
 import { RunEvents } from '../run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 
@@ -46,6 +47,7 @@ export class IngestService {
     private readonly visual: VisualCaptureService,
     private readonly coverage: CaseCoverageService,
     private readonly realtime: RealtimeService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   async startRun(
@@ -288,7 +290,12 @@ export class IngestService {
     );
     // `<name>.visual.png` is also checked against the approved screenshot
     const name = file ? uploadedName(file.originalname) : '';
-    if (file && VISUAL_FILE.test(name))
+    // (only on plans with Visual Regression; the file stays an ordinary attachment otherwise)
+    if (
+      file &&
+      VISUAL_FILE.test(name) &&
+      (await this.plans.projectHasFeature(projectId, 'visualRegression'))
+    )
       await this.visual.capture(projectId, runId, resultId, name, file.buffer);
     if (file && result.testCaseId && COVERAGE_FILE.test(name))
       await this.coverage.record(result.testCaseId, file.buffer);
@@ -320,11 +327,7 @@ export class IngestService {
       }
 
       const inferredGroupId = !run.runGroupId
-        ? await this.runGroups.resolveAutomatedGroupForRun(
-            projectId,
-            runId,
-            tx,
-          )
+        ? await this.runGroups.resolveAutomatedGroupForRun(projectId, runId, tx)
         : null;
 
       await this.runs.update(

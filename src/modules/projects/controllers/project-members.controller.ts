@@ -23,6 +23,7 @@ import { SetProjectRoleDto } from '../dto/project-members.dto';
 import { ProjectAccessGuard } from '../guards/project-access.guard';
 import { ProjectErrors } from '../projects.errors';
 import { ProjectMembersService } from '../services/project-members.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('projects')
 @ApiCookieAuth()
@@ -40,6 +41,7 @@ export class ProjectMembersController {
   }
 
   @Put(':userId')
+  @RequireFeature('projectRoles')
   @RequireRole('admin')
   @ApiParam({ name: 'userId', format: 'uuid' })
   @ApiOperation({

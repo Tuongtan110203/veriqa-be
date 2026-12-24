@@ -29,6 +29,7 @@ import {
 import { CreateExplorationDto } from '../dto/explorer.dto';
 import { ExplorerErrors } from '../explorer.errors';
 import { ExplorerService } from '../services/explorer.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const uuid = (error: () => Error) =>
   new ParseUUIDPipe({ exceptionFactory: error });
@@ -41,6 +42,7 @@ const caseId = uuid(ExplorerErrors.caseNotFound);
 @ApiCookieAuth()
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('aiExplorer')
 @Controller('projects/:projectId/explorer')
 export class ExplorerController {
   constructor(private readonly explorer: ExplorerService) {}

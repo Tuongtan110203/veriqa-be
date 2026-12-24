@@ -6,6 +6,7 @@ import type { ConnectSlackDto } from '../dto/slack.dto';
 import { IntegrationErrors } from '../integrations.errors';
 import { IntegrationsRepository } from '../repositories/integrations.repository';
 import { SlackClient } from '../slack-client';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 export type FinishedRun = {
   id: string;
@@ -33,6 +34,7 @@ export class SlackService {
     private readonly tokens: TokenService,
     private readonly slack: SlackClient,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   /** Never returns the webhook URL: whoever has it can post to the channel. */
@@ -91,6 +93,9 @@ export class SlackService {
       if (!project) return;
       const row = await this.repo.findSlack(project.workspaceId);
       if (!row?.secret) return;
+      // Slack alerts are part of the integrations of paid plans
+      if (!(await this.plans.hasFeature(project.workspaceId, 'integrations')))
+        return;
       const url = `${this.cfg.appUrl.replace(/\/$/, '')}/executions/${run.id}?project=${projectId}`;
       const counts = [
         `${run.failed} failed`,

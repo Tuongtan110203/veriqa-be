@@ -87,7 +87,8 @@ export class ReportService {
     const steps = group(rows.steps);
     const comments = group(rows.comments);
     const files = group(rows.files);
-    const executed = run.total - run.untested;
+    // pass rate as everywhere: passed over executed (passed, failed, flaky, blocked)
+    const executed = run.passed + run.failed + run.flaky + run.blocked;
     return {
       project,
       run,

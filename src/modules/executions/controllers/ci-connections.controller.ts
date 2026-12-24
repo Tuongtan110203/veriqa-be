@@ -25,6 +25,7 @@ import {
 } from '../../workspaces/roles';
 import { TriggerCiDto, UpsertCiConnectionDto } from '../dto/ci-connection.dto';
 import { CiConnectionsService } from '../services/ci-connections.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('runs')
 @ApiCookieAuth()
@@ -47,6 +48,7 @@ export class CiConnectionsController {
   }
 
   @Put()
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
     summary: 'Connect or update GitHub Actions repository & workflow (admin+)',
@@ -71,6 +73,7 @@ export class CiConnectionsController {
   }
 
   @Get('workflows')
+  @RequireFeature('integrations')
   @ApiOperation({
     summary: 'List GitHub Actions workflows in the connected repository',
   })
@@ -79,6 +82,7 @@ export class CiConnectionsController {
   }
 
   @Get('runs')
+  @RequireFeature('integrations')
   @ApiOperation({
     summary:
       'List recent GitHub Actions workflow runs for the connected workflow',
@@ -88,6 +92,7 @@ export class CiConnectionsController {
   }
 
   @Post('trigger')
+  @RequireFeature('integrations')
   @HttpCode(HttpStatus.OK)
   @RequireRole('member')
   @ApiOperation({
@@ -104,6 +109,7 @@ export class CiConnectionsController {
   }
 
   @Post('setup-workflow')
+  @RequireFeature('integrations')
   @HttpCode(HttpStatus.OK)
   @RequireRole('admin')
   @ApiOperation({

@@ -12,6 +12,7 @@ import {
   McpToolsService,
   toolAllowed,
 } from './mcp-tools.service';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 /**
  * Authenticates an MCP request and answers it. Stateless Streamable HTTP: a fresh server per request,
@@ -24,6 +25,7 @@ export class McpService {
     private readonly access: WorkspaceAccessService,
     private readonly settings: McpSettingsService,
     private readonly tools: McpToolsService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   async handle(req: Request, res: Response) {
@@ -82,6 +84,8 @@ export class McpService {
 
     const settings = await this.settings.read(token.workspaceId);
     if (!settings.enabled) throw McpErrors.disabled();
+    // the MCP server is part of the integrations of paid plans
+    await this.plans.assertFeature(token.workspaceId, 'integrations');
 
     if (!token.createdBy) throw McpErrors.creatorNotMember();
     const membership = await this.access

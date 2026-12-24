@@ -49,6 +49,7 @@ import {
   type UploadedFile as Upload,
 } from '../services/requirements.service';
 import { TestGenerationService } from '../services/test-generation.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 /** Each AI call costs money: at most 10 per minute per IP on these routes. */
 const AiThrottle = () => Throttle({ default: { limit: 10, ttl: 60_000 } });
@@ -120,6 +121,7 @@ export class RequirementsController {
   }
 
   @Post('import-notion')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @AiThrottle()
   @ApiOperation({
@@ -141,6 +143,7 @@ export class RequirementsController {
   }
 
   @Post(':requirementId/sync-notion')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -166,6 +169,7 @@ export class RequirementsController {
   }
 
   @Post(':requirementId/sync-notion/preview')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @AiThrottle()
   @HttpCode(HttpStatus.OK)
@@ -183,6 +187,7 @@ export class RequirementsController {
   }
 
   @Post(':requirementId/sync-notion/apply')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

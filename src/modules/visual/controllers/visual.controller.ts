@@ -31,6 +31,7 @@ import { CreateMaskDto, ListSnapshotsQuery } from '../dto/visual.dto';
 import { VisualAnalysisService } from '../services/visual-analysis.service';
 import { type ImageKind, VisualService } from '../services/visual.service';
 import { VisualErrors } from '../visual.errors';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const snapshotId = new ParseUUIDPipe({
   exceptionFactory: () => VisualErrors.snapshotNotFound(),
@@ -45,6 +46,7 @@ const IMAGE = { current: 'current', baseline: 'baseline', diff: 'diff' };
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @ApiResponse({ status: 404, description: 'SNAPSHOT_NOT_FOUND' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('visualRegression')
 @Controller('projects/:projectId/visual')
 export class VisualController {
   constructor(

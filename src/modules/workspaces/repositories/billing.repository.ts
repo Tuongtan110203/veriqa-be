@@ -142,6 +142,16 @@ export class BillingRepository {
     return { usedBytes, fileCount };
   }
 
+  /** The workspace a project belongs to (plan checks for jobs that only know the project). */
+  async workspaceOfProject(projectId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ workspaceId: projects.workspaceId })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    return row?.workspaceId ?? null;
+  }
+
   async workspaceBillingState(workspaceId: string, db: Executor = this.db) {
     const [row] = await db
       .select({

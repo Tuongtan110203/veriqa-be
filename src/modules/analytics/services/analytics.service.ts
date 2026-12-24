@@ -34,7 +34,11 @@ function windowDays(sinceIso: string): string[] {
   const day = new Date(sinceIso);
   day.setUTCHours(0, 0, 0, 0);
   const today = new Date().toISOString().slice(0, 10);
-  for (let d = day; d.toISOString().slice(0, 10) <= today; d = new Date(d.getTime() + 86_400_000)) {
+  for (
+    let d = day;
+    d.toISOString().slice(0, 10) <= today;
+    d = new Date(d.getTime() + 86_400_000)
+  ) {
     out.push(d.toISOString().slice(0, 10));
   }
   return out;
@@ -98,8 +102,18 @@ export class AnalyticsService {
     ] = await Promise.all([
       this.repo.caseStats(workspaceId, q.projectId, visibleToUserId),
       this.repo.runSummary(workspaceId, since, q.projectId, visibleToUserId),
-      this.repo.runSummaryByKind(workspaceId, since, q.projectId, visibleToUserId),
-      this.repo.dailyTrendsByKind(workspaceId, since, q.projectId, visibleToUserId),
+      this.repo.runSummaryByKind(
+        workspaceId,
+        since,
+        q.projectId,
+        visibleToUserId,
+      ),
+      this.repo.dailyTrendsByKind(
+        workspaceId,
+        since,
+        q.projectId,
+        visibleToUserId,
+      ),
       this.repo.topFlaky(workspaceId, since, q.projectId, visibleToUserId, 10),
       this.repo.liveRuns(workspaceId, q.projectId, 5, visibleToUserId),
       this.repo.recentRuns(workspaceId, q.projectId, 10, visibleToUserId),
@@ -114,10 +128,26 @@ export class AnalyticsService {
 
     // Per day, manual and automated side by side; days without runs are zero, so the axis spans the window.
     const calendar = windowDays(since);
-    const emptyDay = () => ({ runs: 0, passed: 0, failed: 0, flaky: 0, blocked: 0, skipped: 0 });
-    const byDay = new Map<string, { manual: ReturnType<typeof emptyDay>; automated: ReturnType<typeof emptyDay> }>();
+    const emptyDay = () => ({
+      runs: 0,
+      passed: 0,
+      failed: 0,
+      flaky: 0,
+      blocked: 0,
+      skipped: 0,
+    });
+    const byDay = new Map<
+      string,
+      {
+        manual: ReturnType<typeof emptyDay>;
+        automated: ReturnType<typeof emptyDay>;
+      }
+    >();
     for (const r of rawKindDaily) {
-      const day = byDay.get(r.date) ?? { manual: emptyDay(), automated: emptyDay() };
+      const day = byDay.get(r.date) ?? {
+        manual: emptyDay(),
+        automated: emptyDay(),
+      };
       day[r.kind] = {
         runs: r.runs,
         passed: r.passed,
@@ -129,7 +159,10 @@ export class AnalyticsService {
       byDay.set(r.date, day);
     }
     const dailyByKind = calendar.map((date) => {
-      const v = byDay.get(date) ?? { manual: emptyDay(), automated: emptyDay() };
+      const v = byDay.get(date) ?? {
+        manual: emptyDay(),
+        automated: emptyDay(),
+      };
       return {
         date,
         manual: { ...v.manual, ...rates(v.manual) },
@@ -177,7 +210,10 @@ export class AnalyticsService {
         avgDurationMs: r?.avgDurationMs ?? 0,
       };
     };
-    const byKind = { manual: kindStats('manual'), automated: kindStats('automated') };
+    const byKind = {
+      manual: kindStats('manual'),
+      automated: kindStats('automated'),
+    };
 
     const trendByDay = new Map(rawTrends.map((d) => [d.date, d]));
     const trends = calendar.map((date) => {
@@ -261,6 +297,8 @@ export class AnalyticsService {
         totalCases: cases.totalCases,
         automatedCases: cases.automatedCases,
         manualCases: cases.totalCases - cases.automatedCases,
+        failingCases: cases.failingCases,
+        flakyCases: cases.flakyCases,
         automationRate,
         totalRuns: runSum?.totalRuns ?? 0,
         passedRuns: runSum?.passedRuns ?? 0,

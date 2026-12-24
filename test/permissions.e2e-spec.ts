@@ -1,5 +1,9 @@
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { ModulesContainer } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { sql } from 'drizzle-orm';
+import { REQUIRED_ROLE } from '../src/modules/workspaces/roles';
 import { createTestApp } from './test-app';
 
 jest.setTimeout(120_000);
@@ -13,6 +17,7 @@ const VIEWER_MAY = [
   'post /workspaces/{workspaceId}/inbox/read', // their own notifications
   'put /workspaces/{workspaceId}/inbox/preferences',
   'delete /workspaces/{workspaceId}/members/{userId}', // leaving (the service refuses other targets)
+  'post /projects/{projectId}/test-cases/export', // a read: the filters are sent as a body
 ];
 /** Not workspace-role routes: they need a signed-in user or their own credential. */
 const NOT_ROLE_BASED =
@@ -57,10 +62,17 @@ describe('Permissions of every route (e2e)', () => {
     await t.db.execute(
       sql`insert into workspace_members (workspace_id, user_id, role) values (${owner.workspaceId}, ${viewer.userId}, 'viewer')`,
     );
+    const member = await t.signUp('Mai', 'mai@veriqa.test');
+    const admin = await t.signUp('Anh', 'anh@veriqa.test');
+    await t.db.execute(
+      sql`insert into workspace_members (workspace_id, user_id, role) values (${owner.workspaceId}, ${member.userId}, 'member'), (${owner.workspaceId}, ${admin.userId}, 'admin')`,
+    );
     const stranger = await t.signUp('Sam', 'sam@veriqa.test');
     return {
       owner,
       viewer,
+      member,
+      admin,
       stranger,
       projectId: project.body.data.id as string,
     };
@@ -115,5 +127,63 @@ describe('Permissions of every route (e2e)', () => {
       if (anonymous !== 401) leaks.push(`anonymous ${r.name} → ${anonymous}`);
     }
     expect(leaks).toEqual([]);
+  });
+  /** The lowest role each route asks for (@RequireRole on the method or its controller). */
+  function requiredRoles() {
+    const out = new Map<string, string>();
+    for (const mod of t.app.get(ModulesContainer).values())
+      for (const wrapper of mod.controllers.values()) {
+        const cls = wrapper.metatype as
+          (new (...a: unknown[]) => object) | null;
+        if (!cls) continue;
+        const base = String(Reflect.getMetadata(PATH_METADATA, cls) ?? '');
+        const classRole = Reflect.getMetadata(REQUIRED_ROLE, cls) as
+          string | undefined;
+        const proto = cls.prototype as Record<string, unknown>;
+        for (const key of Object.getOwnPropertyNames(proto)) {
+          const fn = proto[key];
+          if (key === 'constructor' || typeof fn !== 'function') continue;
+          const sub = Reflect.getMetadata(PATH_METADATA, fn) as
+            string | undefined;
+          if (sub === undefined) continue;
+          const method =
+            RequestMethod[
+              Reflect.getMetadata(METHOD_METADATA, fn) as RequestMethod
+            ].toLowerCase();
+          const role =
+            (Reflect.getMetadata(REQUIRED_ROLE, fn) as string | undefined) ??
+            classRole;
+          const path = (
+            '/' + [base, sub].filter((x) => x && x !== '/').join('/')
+          )
+            .replace(/:(\w+)/g, '{$1}')
+            .replace(/\/+/g, '/');
+          if (role) out.set(`${method} ${path}`, role);
+        }
+      }
+    return out;
+  }
+
+  it('refuses every admin route to a member and every owner route to an admin', async () => {
+    const c = await setup();
+    const roles = requiredRoles();
+    const names = new Set(scoped().map((r) => r.name));
+    const adminRoutes = [...roles].filter(
+      ([name, role]) =>
+        names.has(name) && (role === 'admin' || role === 'owner'),
+    );
+    expect(adminRoutes.length).toBeGreaterThan(30);
+
+    const open: string[] = [];
+    for (const [name, role] of adminRoutes) {
+      const [method, path] = name.split(' ') as [Method, string];
+      const member = await call(c, { method, path }, c.member.cookie);
+      if (member !== 403) open.push(`member ${name} → ${member}`);
+      if (role === 'owner') {
+        const admin = await call(c, { method, path }, c.admin.cookie);
+        if (admin !== 403) open.push(`admin ${name} → ${admin}`);
+      }
+    }
+    expect(open).toEqual([]);
   });
 });

@@ -29,6 +29,7 @@ import { GenerateScriptDto, UpdateScriptDto } from '../dto/scripts.dto';
 import { ScriptGenerationService } from '../services/script-generation.service';
 import { ScriptPrService } from '../services/script-pr.service';
 import { ScriptsService } from '../services/scripts.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const scriptId = new ParseUUIDPipe({
   exceptionFactory: () => AutomationErrors.scriptNotFound(),
@@ -41,6 +42,7 @@ const jobId = new ParseUUIDPipe({
 @ApiCookieAuth()
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('automation')
 @Controller('projects/:projectId/scripts')
 export class ScriptsController {
   constructor(

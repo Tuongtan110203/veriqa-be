@@ -13,6 +13,7 @@ import {
 } from '../../workspaces/roles';
 import { ListMcpActivityQuery, UpdateMcpSettingsDto } from '../dto/mcp.dto';
 import { McpSettingsService } from '../services/mcp-settings.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('mcp')
 @ApiCookieAuth()
@@ -29,6 +30,7 @@ export class McpSettingsController {
   }
 
   @Patch()
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({ summary: 'Turn the MCP server on/off, limit it (admin+)' })
   update(

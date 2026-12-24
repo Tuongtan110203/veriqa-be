@@ -19,6 +19,8 @@ import {
   UUID_RE,
 } from '../mcp.tool-kit';
 import { McpLookupService } from './mcp-lookup.service';
+import type { PlanFeature } from '../../workspaces/plan-features';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 const idArg = (what: string) =>
   z.string().max(300).optional().describe(d('get', what));
@@ -39,7 +41,15 @@ export class McpInsightTools {
     private readonly prImpact: PrImpactService,
     private readonly explorer: ExplorerService,
     private readonly find: McpLookupService,
+    private readonly plans: PlanLimitsService,
   ) {}
+
+  /** The project, if the workspace's plan includes the feature (403 PLAN_FEATURE_REQUIRED otherwise). */
+  private async gated(ctx: McpContext, ref: string, feature: PlanFeature) {
+    const p = await this.find.project(ctx, ref);
+    await this.plans.assertFeature(ctx.token.workspaceId, feature);
+    return p;
+  }
 
   tools(ctx: McpContext): ToolDef[] {
     return [
@@ -88,7 +98,7 @@ export class McpInsightTools {
         },
         {
           list: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'selfHealing');
             const res = await this.healing.list(p.id, a.status);
             return {
               data: {
@@ -104,7 +114,7 @@ export class McpInsightTools {
             };
           },
           get: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'selfHealing');
             const id = uuid(
               need(a.heal_event, 'heal_event', 'get'),
               'heal event',
@@ -130,7 +140,7 @@ export class McpInsightTools {
         },
         {
           list: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'visualRegression');
             const res = await this.visual.list(p.id, {
               filter: a.filter,
               page: a.page,
@@ -142,7 +152,7 @@ export class McpInsightTools {
             };
           },
           get: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'visualRegression');
             const snap = await this.visual.get(
               p.id,
               uuid(need(a.snapshot, 'snapshot', 'get'), 'snapshot'),
@@ -197,7 +207,7 @@ export class McpInsightTools {
         { project: projectArg, exploration: idArg('Explorer run id') },
         {
           list: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'aiExplorer');
             const list = await this.explorer.list(p.id);
             return {
               data: list,
@@ -205,7 +215,7 @@ export class McpInsightTools {
             };
           },
           get: async (a) => {
-            const p = await this.find.project(ctx, a.project);
+            const p = await this.gated(ctx, a.project, 'aiExplorer');
             const id = uuid(
               need(a.exploration, 'exploration', 'get'),
               'exploration',

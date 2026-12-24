@@ -32,6 +32,7 @@ import {
   NotionOAuthStartQueryDto,
 } from '../dto/notion.dto';
 import { NotionConnectionService } from '../services/notion-connection.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('requirements')
 @ApiCookieAuth()
@@ -51,6 +52,7 @@ export class NotionConnectionController {
   }
 
   @Post('token')
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
     summary:
@@ -74,6 +76,7 @@ export class NotionConnectionController {
   }
 
   @Get('oauth/start')
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
     summary: 'Get Notion OAuth authorize URL for direct connect (admin+)',
@@ -87,6 +90,7 @@ export class NotionConnectionController {
   }
 
   @Get('pages')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary:
@@ -101,6 +105,7 @@ export class NotionConnectionController {
   }
 
   @Get('pages/:pageId')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary: 'Preview a Notion page rendered as Markdown excerpt (member+)',

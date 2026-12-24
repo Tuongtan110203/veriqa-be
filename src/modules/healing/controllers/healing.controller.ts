@@ -33,6 +33,7 @@ import {
 import { HealErrors } from '../healing.errors';
 import type { HealStatus } from '../repositories/healing.repository';
 import { HealingService } from '../services/healing.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const healId = new ParseUUIDPipe({
   exceptionFactory: () => HealErrors.notFound(),
@@ -43,6 +44,7 @@ const STATUSES = ['pending_review', 'auto_applied', 'approved', 'rejected'];
 @ApiCookieAuth()
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('selfHealing')
 @Controller('projects/:projectId/healing')
 export class HealingController {
   constructor(private readonly healing: HealingService) {}

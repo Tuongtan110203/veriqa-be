@@ -6,6 +6,11 @@ import {
   WORKSPACE_PLANS,
   withOverrides,
 } from '../plans';
+import {
+  FEATURE_NAME,
+  lowestPlanWith,
+  type PlanFeature,
+} from '../plan-features';
 import { BillingRepository } from '../repositories/billing.repository';
 import type { MemberRole } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
@@ -30,6 +35,33 @@ export class PlanLimitsService {
     return withOverrides(
       WORKSPACE_PLANS[expired ? 'free' : state.plan],
       state.limitOverrides as LimitOverrides,
+    );
+  }
+
+  /** Whether the workspace's plan includes a feature (always true while limits are off). */
+  async hasFeature(workspaceId: string, feature: PlanFeature) {
+    if (!this.enabled) return true;
+    const plan = await this.effectivePlan(workspaceId);
+    return plan.features[feature];
+  }
+
+  /** Same, for background work that only knows the project; false when the project is gone. */
+  async projectHasFeature(projectId: string, feature: PlanFeature) {
+    if (!this.enabled) return true;
+    const workspaceId = await this.billing.workspaceOfProject(projectId);
+    return workspaceId ? this.hasFeature(workspaceId, feature) : false;
+  }
+
+  /** 403 PLAN_FEATURE_REQUIRED when the plan does not include the feature. */
+  async assertFeature(workspaceId: string, feature: PlanFeature) {
+    if (!this.enabled) return;
+    const plan = await this.effectivePlan(workspaceId);
+    if (plan.features[feature]) return;
+    throw WorkspaceErrors.planFeatureRequired(
+      feature,
+      FEATURE_NAME[feature],
+      lowestPlanWith(feature),
+      plan.name,
     );
   }
 

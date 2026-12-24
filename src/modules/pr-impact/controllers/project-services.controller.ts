@@ -31,6 +31,7 @@ import {
 } from '../dto/project-service.dto';
 import { PrErrors } from '../pr-impact.errors';
 import { ProjectServicesService } from '../services/project-services.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const serviceId = new ParseUUIDPipe({
   exceptionFactory: () => PrErrors.serviceNotFound(),
@@ -43,6 +44,7 @@ const dependencyId = new ParseUUIDPipe({
 @ApiCookieAuth()
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('prImpact')
 @Controller('projects/:projectId/services')
 export class ProjectServicesController {
   constructor(private readonly services: ProjectServicesService) {}

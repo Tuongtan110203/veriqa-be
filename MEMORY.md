@@ -199,6 +199,24 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-23 — **Business features enforced** (user's call, option a): `@RequireFeature('selfHealing'|'visualRegression'|'aiExplorer')`
+  on the healing, visual, visual/site and explorer controllers; ProjectAccessGuard checks it after membership (outsiders 404,
+  members 403 `PLAN_FEATURE_REQUIRED`, details {feature, requiredPlan}). MCP `healing`/`visual`/`explorations` refuse the same way;
+  CI `*.visual.png` is kept as a plain attachment, auto scan on CI failure and scheduled visual checks skip (settings kept).
+  Expired plan = Free. Off under NODE_ENV=test unless `PlanLimitsService.enabled` (plan-limits e2e). FE: `PlanGate` in app-shell
+  shows "Requires … plan" for any nav `minPlan` route in both layouts (it was only in the hub layout before).
+  2026-12-24, user's call "API blocks every plan and role without access": Team features too — scripts → automation;
+  pull-requests + services → prImpact; integrations = CI connection (save, workflows, runs, trigger, setup), workspace GitHub
+  (token, oauth, repos), Slack (save, test, failed-run alerts), Notion (token, oauth, pages, import/sync), Testomat, Jira/Linear
+  (save, push), MCP settings PATCH + `POST /mcp`; `PUT /projects/:id/members/:userId` → projectRoles (Business). Status GETs and
+  disconnects stay open on every plan (clean-up after a downgrade); the PR webhook answers `ignored: plan`. API tokens + ingest
+  (CI reporter) stay on Free (FE plan texts say so). FE: `components/shared/plan-lock.tsx` (`usePlanAllows`,
+  `PlanLockedButton` = same button + plan pill, click opens Plan & billing) on Connect CI / Run on GitHub CI, Import + Sync
+  Notion, Testomat source, Push to Jira/Linear, Settings GitHub/Notion/Slack Connect (Disconnect stays). WorkspaceRoleGuard reads @RequireFeature too.
+  permissions e2e also checks member → 403 on every admin route and admin → 403 on owner routes (roles read from @RequireRole
+  metadata), and lets a viewer POST test-cases/export (a read). One pass rate everywhere = passed ÷ (passed+failed+flaky+blocked);
+  Projects card pass rate = last 30 days. Analytics summary has `failingCases`/`flakyCases` (last result).
+
 - 2026-12-23 — **Public contact email is veriqa1102@gmail.com** (user's call; FE lib/legal.ts, BE CONTACT_EMAIL default). The website contact form posts to `POST /contact` (public, 5/hour/IP, honeypot `website`): mail to CONTACT_EMAIL with Reply-To the sender + a copy to the sender (EN/VI), a line in admin "Recently sent" (kind contact); 503 CONTACT_UNAVAILABLE when the mail server is down. Terms/Privacy v3.0 (2026-12-23) describe the paid plans (VietQR, no auto-renew, codes, 14-day trial), AI processing without BYOK, expert support, activity log ≤ 12 months, error log 30 days; data export/deletion is by request (no self-service screen). Docs: AI turns Team 500 / Business 2,000.
 
 - 2026-12-23 — **Running Veriqa alone** (user's call: 1 daily digest, 2 alerts, 3 system errors, 5 own limits + discount codes,
@@ -383,7 +401,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   reopen, result status/assignee/actual result, step result, bulk) writes `audit_log` rows (`entity_type = test_run`) with old → new values;
   `GET /projects/:id/runs/:runId/activity`, FE "Activity" button on the run page. The test case History tab now shows old → new text for
   preconditions/description and a per-step diff. Roles, plan features and why cookie sessions (not JWT) are in `docs/RBAC.md`.
-  Plan feature flags are **not enforced** by any route yet (only quotas are).
+  Plan feature flags: see 2026-12-23 "Business features enforced" (Team features too since 2026-12-24).
 - 2026-12-18 — **Application code repo may differ from the tests repo** (user's call, "option a"). `project_ci_connections.source_*`
   (`0022`, applied to the **test DB only**; dev and prod still lack 0018–0022). `repoAccess(projectId, 'source')` is what PR Impact
   reads, comments on and sets statuses with; Automation, workflow runs and Self-Healing keep the tests repo (`'tests'`, default).
@@ -546,7 +564,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
-  depends on the random order of case numbers), `permissions` (viewer writes), `bugs-slack` (1).
+  depends on the random order of case numbers), `bugs-slack` (1).
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

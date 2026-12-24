@@ -5,6 +5,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { Roles } from '../../workspaces/roles';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { VisualSiteRepository } from '../repositories/visual-site.repository';
 import { VisualCheckService } from './visual-check.service';
 
@@ -24,6 +25,7 @@ export class VisualScheduleService
   constructor(
     private readonly repo: VisualSiteRepository,
     private readonly checks: VisualCheckService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -45,6 +47,14 @@ export class VisualScheduleService
     try {
       // claiming moves the time on, so two servers or two ticks never start the same one
       for (const due of await this.repo.claimDueSchedules()) {
+        // kept for when the workspace is back on a plan with visual checks
+        if (
+          !(await this.plans.projectHasFeature(
+            due.projectId,
+            'visualRegression',
+          ))
+        )
+          continue;
         const owner = await this.repo.scheduleOwner(due.projectId, due.userId);
         if (
           !owner ||

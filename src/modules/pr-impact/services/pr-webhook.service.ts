@@ -18,6 +18,7 @@ import { PrErrors } from '../pr-impact.errors';
 import { PrWebhooksRepository } from '../repositories/pr-webhooks.repository';
 import { PrActionsService } from './pr-actions.service';
 import { PrImpactService } from './pr-impact.service';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 /**
  * Events that change what a pull request contains: analyzed (after a quiet moment) — unless it is a draft,
@@ -65,6 +66,7 @@ export class PrWebhookService implements OnModuleDestroy {
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
     @Inject(prImpactConfig.KEY) private readonly pr: PrImpactConfig,
     private readonly actions: PrActionsService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   onModuleDestroy() {
@@ -115,6 +117,9 @@ export class PrWebhookService implements OnModuleDestroy {
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
       throw PrErrors.badSignature();
     await this.hooks.touch(projectId);
+    // a workspace below the Team plan keeps the hook but nothing is analyzed
+    if (!(await this.plans.projectHasFeature(projectId, 'prImpact')))
+      return { accepted: false, ignored: 'plan' };
 
     const pull = body.pull_request;
     const number = pull?.number;

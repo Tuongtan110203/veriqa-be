@@ -31,6 +31,7 @@ import {
   GithubOAuthStartQueryDto,
 } from '../dto/github-connection.dto';
 import { GithubConnectionService } from '../services/github-connection.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('runs')
 @ApiCookieAuth()
@@ -50,6 +51,7 @@ export class GithubConnectionController {
   }
 
   @Post('token')
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
     summary:
@@ -73,6 +75,7 @@ export class GithubConnectionController {
   }
 
   @Get('oauth/start')
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
     summary: 'Get GitHub OAuth authorize URL for direct connect (admin+)',
@@ -86,6 +89,7 @@ export class GithubConnectionController {
   }
 
   @Get('repos')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary: 'List GitHub repositories accessible by the connected account',
@@ -96,6 +100,7 @@ export class GithubConnectionController {
   }
 
   @Get('repos/:owner/:repo/workflows')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary: 'List GitHub Actions workflows in a repository',
@@ -109,6 +114,7 @@ export class GithubConnectionController {
   }
 
   @Get('repos/:owner/:repo/branches')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({
     summary: 'List branches in a repository',

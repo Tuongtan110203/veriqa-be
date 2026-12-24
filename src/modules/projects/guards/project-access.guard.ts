@@ -10,6 +10,11 @@ import {
   Roles,
 } from '../../workspaces/roles';
 import { WorkspaceErrors } from '../../workspaces/workspaces.errors';
+import {
+  type PlanFeature,
+  REQUIRED_FEATURE,
+} from '../../workspaces/plan-features';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { ProjectMembersService } from '../services/project-members.service';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service';
 import { ProjectErrors } from '../projects.errors';
@@ -20,7 +25,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Guards routes under /projects/:projectId — resolves the project's workspace and requires the
  * caller to be a member with at least @RequireRole(...) (default viewer). Non-members get
- * 404 PROJECT_NOT_FOUND, so project ids can't be probed.
+ * 404 PROJECT_NOT_FOUND, so project ids can't be probed. With @RequireFeature(...) the workspace's
+ * plan must include that feature (403 PLAN_FEATURE_REQUIRED).
  */
 @Injectable()
 export class ProjectAccessGuard implements CanActivate {
@@ -29,6 +35,7 @@ export class ProjectAccessGuard implements CanActivate {
     private readonly projects: ProjectsService,
     private readonly access: WorkspaceAccessService,
     private readonly members: ProjectMembersService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -62,6 +69,12 @@ export class ProjectAccessGuard implements CanActivate {
     );
     if (role === 'none') throw ProjectErrors.notFound();
     if (!Roles.atLeast(role, min)) throw WorkspaceErrors.insufficientRole(min);
+    // @RequireFeature: only members learn that the plan lacks it
+    const feature = this.reflector.getAllAndOverride<PlanFeature>(
+      REQUIRED_FEATURE,
+      [ctx.getHandler(), ctx.getClass()],
+    );
+    if (feature) await this.plans.assertFeature(project.workspaceId, feature);
     // services see the role that counts in this project
     req.membership = { ...membership, role, workspaceRole: membership.role };
     return true;

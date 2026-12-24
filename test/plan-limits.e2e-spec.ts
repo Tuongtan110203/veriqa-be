@@ -1,5 +1,6 @@
 import { sepayConfig, type SepayConfig } from '../src/config/sepay.config';
 import { PlanLimitsService } from '../src/modules/workspaces/services/plan-limits.service';
+import { sql } from 'drizzle-orm';
 import { createTestApp, TEST_PASSWORD } from './test-app';
 
 describe('Hard Plan Limit Enforcement (e2e)', () => {
@@ -236,5 +237,198 @@ describe('Hard Plan Limit Enforcement (e2e)', () => {
     });
 
     await ctx.http().get('/public/runs/bad.token').expect(404);
+  });
+  it('Business features answer 403 PLAN_FEATURE_REQUIRED below Business, 404 to outsiders, and open on Business', async () => {
+    const owner = await ctx.signUp('Owner', 'owner@veriqa.test');
+    const outsider = await ctx.signUp('Out', 'out@veriqa.test');
+    const project = await ctx
+      .http()
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'PAY', name: 'Payments' })
+      .expect(201);
+    const pid = (project.body.data as { id: string }).id;
+    const setPlan = (plan: string) =>
+      ctx.db.execute(
+        sql`update workspaces set plan = ${plan}, plan_expires_at = null where id = ${owner.workspaceId}`,
+      );
+    const routes = [
+      ['/healing', 'selfHealing'],
+      ['/healing/policy', 'selfHealing'],
+      ['/visual', 'visualRegression'],
+      ['/visual/site', 'visualRegression'],
+      ['/explorer', 'aiExplorer'],
+    ] as const;
+
+    for (const plan of ['free', 'team']) {
+      await setPlan(plan);
+      for (const [path, feature] of routes) {
+        const res = await ctx
+          .http()
+          .get(`/projects/${pid}${path}`)
+          .set('Cookie', owner.cookie)
+          .expect(403);
+        const err = (
+          res.body as {
+            error: { code: string; details: Record<string, string> };
+          }
+        ).error;
+        expect(err.code).toBe('PLAN_FEATURE_REQUIRED');
+        expect(err.details).toEqual({ feature, requiredPlan: 'business' });
+      }
+      // features of the plan itself still work
+      await ctx
+        .http()
+        .get(`/projects/${pid}/runs`)
+        .set('Cookie', owner.cookie)
+        .expect(200);
+    }
+
+    // an outsider still cannot tell that the project exists
+    await ctx
+      .http()
+      .get(`/projects/${pid}/healing`)
+      .set('Cookie', outsider.cookie)
+      .expect(404);
+
+    for (const plan of ['business', 'enterprise']) {
+      await setPlan(plan);
+      for (const [path] of routes)
+        await ctx
+          .http()
+          .get(`/projects/${pid}${path}`)
+          .set('Cookie', owner.cookie)
+          .expect(200);
+    }
+
+    // an expired Business plan is Free again
+    await ctx.db.execute(
+      sql`update workspaces set plan = 'business', plan_expires_at = now() - interval '1 day' where id = ${owner.workspaceId}`,
+    );
+    await ctx
+      .http()
+      .get(`/projects/${pid}/explorer`)
+      .set('Cookie', owner.cookie)
+      .expect(403);
+  });
+  it('Team features answer 403 PLAN_FEATURE_REQUIRED on Free (status reads and disconnects stay open), and open on Team', async () => {
+    const owner = await ctx.signUp('Owner', 'owner@veriqa.test');
+    const ws = owner.workspaceId;
+    const project = await ctx
+      .http()
+      .post(`/workspaces/${ws}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'PAY', name: 'Payments' })
+      .expect(201);
+    const pid = (project.body.data as { id: string }).id;
+    const setPlan = (plan: string) =>
+      ctx.db.execute(
+        sql`update workspaces set plan = ${plan}, plan_expires_at = null where id = ${ws}`,
+      );
+    type Call = [string, string, string, string];
+    const gated: Call[] = [
+      ['get', `/projects/${pid}/scripts`, 'automation', 'team'],
+      ['get', `/projects/${pid}/pull-requests`, 'prImpact', 'team'],
+      ['get', `/projects/${pid}/services`, 'prImpact', 'team'],
+      ['put', `/projects/${pid}/ci-connection`, 'integrations', 'team'],
+      [
+        'post',
+        `/projects/${pid}/ci-connection/trigger`,
+        'integrations',
+        'team',
+      ],
+      ['get', `/projects/${pid}/testomat/connection`, 'integrations', 'team'],
+      ['put', `/projects/${pid}/issue-integrations`, 'integrations', 'team'],
+      [
+        'post',
+        `/projects/${pid}/requirements/import-notion`,
+        'integrations',
+        'team',
+      ],
+      ['put', `/workspaces/${ws}/slack`, 'integrations', 'team'],
+      ['post', `/workspaces/${ws}/github/token`, 'integrations', 'team'],
+      ['get', `/workspaces/${ws}/github/repos`, 'integrations', 'team'],
+      ['get', `/workspaces/${ws}/notion/pages`, 'integrations', 'team'],
+      ['patch', `/workspaces/${ws}/mcp`, 'integrations', 'team'],
+      [
+        'put',
+        `/projects/${pid}/members/${owner.userId}`,
+        'projectRoles',
+        'business',
+      ],
+    ];
+    const send = (method: string, url: string) =>
+      (
+        ctx.http() as unknown as Record<
+          string,
+          (u: string) => import('supertest').Test
+        >
+      )
+        [method](url)
+        .set('Cookie', owner.cookie)
+        .send({});
+
+    // Team, while the plan has it: MCP on + a token (tokens and the CI reporter are on every plan)
+    await setPlan('team');
+    await ctx
+      .http()
+      .patch(`/workspaces/${ws}/mcp`)
+      .set('Cookie', owner.cookie)
+      .send({ enabled: true, permission: 'read' })
+      .expect(200);
+
+    await setPlan('free');
+    for (const [method, url, feature, requiredPlan] of gated) {
+      const res = await send(method, url);
+      expect([url, res.status]).toEqual([url, 403]);
+      const err = (
+        res.body as { error: { code: string; details: Record<string, string> } }
+      ).error;
+      expect(err.code).toBe('PLAN_FEATURE_REQUIRED');
+      expect(err.details).toEqual({ feature, requiredPlan });
+    }
+    // status reads and disconnects stay open, so a workspace that left a plan can clean up
+    for (const url of [
+      `/projects/${pid}/ci-connection`,
+      `/projects/${pid}/issue-integrations`,
+      `/workspaces/${ws}/slack`,
+      `/workspaces/${ws}/github`,
+      `/workspaces/${ws}/notion`,
+      `/workspaces/${ws}/mcp`,
+    ])
+      await ctx.http().get(url).set('Cookie', owner.cookie).expect(200);
+    await ctx
+      .http()
+      .delete(`/workspaces/${ws}/slack`)
+      .set('Cookie', owner.cookie)
+      .expect((r) => expect(r.status).not.toBe(403));
+    // the CI reporter's token can still be made on Free; the MCP server refuses it
+    const tok = await ctx
+      .http()
+      .post(`/workspaces/${ws}/api-tokens`)
+      .set('Cookie', owner.cookie)
+      .send({ name: 'Claude Code', scopes: ['mcp:read'] })
+      .expect(201);
+    const mcp = await ctx
+      .http()
+      .post('/mcp')
+      .set(
+        'Authorization',
+        `Bearer ${(tok.body.data as { token: string }).token}`,
+      )
+      .set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      .expect(403);
+    expect((mcp.body as { error: { code: string } }).error.code).toBe(
+      'PLAN_FEATURE_REQUIRED',
+    );
+
+    // on Team the same routes are let through (they may still refuse the empty body)
+    await setPlan('team');
+    for (const [method, url, feature] of gated) {
+      const res = await send(method, url);
+      if (feature === 'projectRoles') expect(res.status).toBe(403);
+      else expect([url, res.status]).not.toEqual([url, 403]);
+    }
   });
 });

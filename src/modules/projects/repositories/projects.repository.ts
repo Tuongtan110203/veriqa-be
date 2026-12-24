@@ -69,12 +69,13 @@ export class ProjectsRepository {
       starred: sql<boolean>`exists (select 1 from ${projectStars} s where s.project_id = ${p.id} and s.user_id = ${userId})`,
       testCaseCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null)`,
       automatedCount: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = ${p.id} and c.deleted_at is null and c.automated)`,
+      // last 30 days, like Reports & Analytics (the sparkline below shows the last 10 runs)
       passRate: sql<
         number | null
-      >`(select case when coalesce(sum(r.passed + r.failed + r.flaky), 0) = 0 then null else round(sum(r.passed)::numeric * 100 / sum(r.passed + r.failed + r.flaky))::int end from (select passed, failed, flaky from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky) > 0 order by r.created_at desc limit 10) r)`,
+      >`(select case when coalesce(sum(r.passed + r.failed + r.flaky + r.blocked), 0) = 0 then null else round(sum(r.passed)::numeric * 100 / sum(r.passed + r.failed + r.flaky + r.blocked))::int end from (select passed, failed, flaky, blocked from ${testRuns} r where r.project_id = "projects"."id" and r.created_at > now() - interval '30 days') r)`,
       passTrend: sql<
         number[]
-      >`coalesce((select array_agg(pct order by created_at asc) from (select r.created_at, round(r.passed::numeric * 100 / (r.passed + r.failed + r.flaky))::int as pct from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky) > 0 order by r.created_at desc limit 10) sub), '{}')`,
+      >`coalesce((select array_agg(pct order by created_at asc) from (select r.created_at, round(r.passed::numeric * 100 / (r.passed + r.failed + r.flaky + r.blocked))::int as pct from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky + r.blocked) > 0 order by r.created_at desc limit 10) sub), '{}')`,
       lastRun: sql<{
         id: string;
         number: number;

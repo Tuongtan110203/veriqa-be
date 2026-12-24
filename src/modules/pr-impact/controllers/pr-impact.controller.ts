@@ -35,6 +35,7 @@ import { PrWebhookService } from '../services/pr-webhook.service';
 import { PrImpactService } from '../services/pr-impact.service';
 import { PrProposalsService } from '../services/pr-proposals.service';
 import { PrSettingsService } from '../services/pr-settings.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const proposalId = new ParseUUIDPipe({
   exceptionFactory: () => PrErrors.proposalNotFound(),
@@ -46,6 +47,7 @@ const prId = new ParseUUIDPipe({ exceptionFactory: () => PrErrors.notFound() });
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @ApiResponse({ status: 404, description: 'PR_NOT_FOUND' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('prImpact')
 @Controller('projects/:projectId/pull-requests')
 export class PrImpactController {
   constructor(

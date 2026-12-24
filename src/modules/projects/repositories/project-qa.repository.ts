@@ -88,6 +88,8 @@ export class ProjectQaRepository {
         passed: testRuns.passed,
         failed: testRuns.failed,
         skipped: testRuns.skipped,
+        flaky: testRuns.flaky,
+        blocked: testRuns.blocked,
         environment: testRuns.environment,
         createdAt: testRuns.createdAt,
       })
@@ -117,8 +119,13 @@ export class ProjectQaRepository {
       const passed = linked.reduce((s, r) => s + r.passed, 0);
       const failed = linked.reduce((s, r) => s + r.failed, 0);
       const skipped = linked.reduce((s, r) => s + r.skipped, 0);
+      // passed over executed (passed, failed, flaky, blocked) — skipped and untested are not executed
+      const executed = linked.reduce(
+        (s, r) => s + r.passed + r.failed + r.flaky + r.blocked,
+        0,
+      );
       const passRate =
-        totalRuns > 0 ? Math.round((passed / totalRuns) * 100) : null;
+        executed > 0 ? Math.round((passed / executed) * 100) : null;
       const readiness =
         failed > 0 || blockerBugs > 0
           ? failed > 2 || blockerBugs > 0

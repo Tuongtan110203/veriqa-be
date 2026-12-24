@@ -37,6 +37,7 @@ import {
 } from '../dto/project-qa.dto';
 import { ProjectAccessGuard } from '../guards/project-access.guard';
 import { ProjectQaService } from '../services/project-qa.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('Project QA')
 @ApiCookieAuth('access_token')
@@ -225,6 +226,7 @@ export class ProjectQaController {
   }
 
   @Put('issue-integrations')
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({ summary: 'Configure Jira or Linear integration' })
   @ApiParam({ name: 'projectId', format: 'uuid' })
@@ -248,6 +250,7 @@ export class ProjectQaController {
   }
 
   @Post('bugs/:bugId/push-issue')
+  @RequireFeature('integrations')
   @RequireRole('member')
   @ApiOperation({ summary: 'Push a Veriqa bug to Jira or Linear' })
   @ApiParam({ name: 'projectId', format: 'uuid' })

@@ -24,6 +24,7 @@ import {
 } from '../../workspaces/roles';
 import { ConnectSlackDto } from '../dto/slack.dto';
 import { SlackService } from '../services/slack.service';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 @ApiTags('integrations')
 @ApiCookieAuth()
@@ -40,6 +41,7 @@ export class SlackController {
   }
 
   @Put()
+  @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({ summary: 'Connect an Incoming Webhook (admin+)' })
   @ApiResponse({ status: 502, description: 'SLACK_DELIVERY_FAILED' })
@@ -48,6 +50,7 @@ export class SlackController {
   }
 
   @Post('test')
+  @RequireFeature('integrations')
   @HttpCode(HttpStatus.OK)
   @RequireRole('admin')
   @ApiOperation({ summary: 'Send a test message (admin+)' })

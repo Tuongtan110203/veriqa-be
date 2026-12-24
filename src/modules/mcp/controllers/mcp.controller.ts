@@ -35,7 +35,8 @@ export class McpController {
   @ApiResponse({ status: 401, description: 'INVALID_API_TOKEN' })
   @ApiResponse({
     status: 403,
-    description: 'MCP_DISABLED, INSUFFICIENT_TOKEN_SCOPE',
+    description:
+      'MCP_DISABLED, INSUFFICIENT_TOKEN_SCOPE, PLAN_FEATURE_REQUIRED',
   })
   async handle(@Req() req: Request, @Res() res: Response) {
     try {

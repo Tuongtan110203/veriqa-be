@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { type FinishedRun, RunEvents } from '../../executions/run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { Roles } from '../../workspaces/roles';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { HealingRepository } from '../repositories/healing.repository';
 import { HealingService } from './healing.service';
 
@@ -18,6 +19,7 @@ export class HealingAutoScanService implements OnModuleInit {
     private readonly healing: HealingService,
     private readonly repo: HealingRepository,
     private readonly notifications: NotificationsService,
+    private readonly plans: PlanLimitsService,
   ) {}
 
   onModuleInit() {
@@ -26,6 +28,8 @@ export class HealingAutoScanService implements OnModuleInit {
 
   async afterRun({ projectId, failed }: FinishedRun) {
     if (!failed || this.scanning.has(projectId)) return;
+    // a workspace that left the Business plan keeps its setting but scans no more
+    if (!(await this.plans.projectHasFeature(projectId, 'selfHealing'))) return;
     const owner = await this.repo.autoScanOwner(projectId);
     if (!owner || owner.role === 'none' || !Roles.atLeast(owner.role, 'admin'))
       return;

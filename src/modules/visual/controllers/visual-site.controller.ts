@@ -35,6 +35,7 @@ import { VisualScheduleService } from '../services/visual-schedule.service';
 import { VisualCheckService } from '../services/visual-check.service';
 import { VisualSiteService } from '../services/visual-site.service';
 import { VisualErrors } from '../visual.errors';
+import { RequireFeature } from '../../workspaces/plan-features';
 
 const targetId = new ParseUUIDPipe({
   exceptionFactory: () => VisualErrors.targetNotFound(),
@@ -48,6 +49,7 @@ const checkId = new ParseUUIDPipe({
 @ApiCookieAuth()
 @ApiParam({ name: 'projectId', format: 'uuid' })
 @UseGuards(ProjectAccessGuard)
+@RequireFeature('visualRegression')
 @Controller('projects/:projectId/visual/site')
 export class VisualSiteController {
   constructor(
