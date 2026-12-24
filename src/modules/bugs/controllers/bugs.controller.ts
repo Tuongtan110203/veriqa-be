@@ -101,8 +101,12 @@ export class BugsController {
     summary: 'What a report from a failure starts with (member+)',
   })
   @ApiResponse({ status: 404, description: 'BUG_SOURCE_NOT_FOUND' })
-  draft(@Param('projectId') projectId: string, @Query() q: BugDraftQuery) {
-    return this.bugs.draft(projectId, q);
+  draft(
+    @Param('projectId') projectId: string,
+    @CurrentMembership() m: Membership,
+    @Query() q: BugDraftQuery,
+  ) {
+    return this.bugs.draft(m, projectId, q);
   }
 
   @Get(':bugId')

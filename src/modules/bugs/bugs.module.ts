@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProjectsModule } from '../projects/projects.module';
 import { SecurityModule } from '../security/security.module';
 import { StorageModule } from '../storage/storage.module';
+import { VisualModule } from '../visual/visual.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { BugsController } from './controllers/bugs.controller';
 import { JiraImportController } from './controllers/jira-import.controller';
@@ -14,7 +15,13 @@ import { BugsService } from './services/bugs.service';
 
 /** Phase 5 — built-in bug tracking under /projects/:projectId/bugs. */
 @Module({
-  imports: [ProjectsModule, WorkspacesModule, StorageModule, SecurityModule],
+  imports: [
+    ProjectsModule,
+    WorkspacesModule,
+    StorageModule,
+    SecurityModule,
+    VisualModule,
+  ],
   controllers: [BugsController, JiraImportController],
   providers: [
     BugsRepository,

@@ -1023,6 +1023,7 @@ export const bugs = pgTable("bugs", {
 	externalIssueKey: text("external_issue_key"),
 	externalIssueUrl: text("external_issue_url"),
 	externalStatus: text("external_status"),
+	visualSnapshotId: uuid("visual_snapshot_id"),
 }, (table) => [
 	index("bugs_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")),
 	index("bugs_cluster_idx").using("btree", table.failureClusterId.asc().nullsLast().op("uuid_ops")),
@@ -1032,6 +1033,7 @@ export const bugs = pgTable("bugs", {
 	index("bugs_result_idx").using("btree", table.resultId.asc().nullsLast().op("uuid_ops")),
 	index("bugs_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops")),
 	index("bugs_test_case_idx").using("btree", table.testCaseId.asc().nullsLast().op("uuid_ops")),
+	index("bugs_visual_snapshot_idx").using("btree", table.visualSnapshotId.asc().nullsLast().op("uuid_ops")),
 	foreignKey({
 			columns: [table.assigneeId],
 			foreignColumns: [users.id],
@@ -1071,6 +1073,11 @@ export const bugs = pgTable("bugs", {
 			columns: [table.testCaseId],
 			foreignColumns: [testCases.id],
 			name: "bugs_test_case_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.visualSnapshotId],
+			foreignColumns: [visualSnapshots.id],
+			name: "bugs_visual_snapshot_id_fkey"
 		}).onDelete("set null"),
 	unique("bugs_project_id_number_key").on(table.number, table.projectId),
 ]);
@@ -1642,6 +1649,9 @@ export const visualDiffRegions = pgTable("visual_diff_regions", {
 	reasoning: text(),
 	confidence: real(),
 	pixels: integer().default(0).notNull(),
+	change: text(),
+	moveX: integer("move_x"),
+	moveY: integer("move_y"),
 }, (table) => [
 	foreignKey({
 			columns: [table.snapshotId],
@@ -1649,6 +1659,7 @@ export const visualDiffRegions = pgTable("visual_diff_regions", {
 			name: "visual_diff_regions_snapshot_id_fkey"
 		}).onDelete("cascade"),
 	unique("visual_diff_regions_snapshot_id_code_key").on(table.code, table.snapshotId),
+	check("visual_diff_regions_change_check", sql`change = ANY (ARRAY['moved'::text, 'content'::text])`),
 	check("visual_diff_regions_confidence_check", sql`(confidence >= (0)::double precision) AND (confidence <= (1)::double precision)`),
 ]);
 

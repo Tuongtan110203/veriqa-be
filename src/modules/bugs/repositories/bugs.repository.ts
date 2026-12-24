@@ -50,6 +50,7 @@ export type BugFilters = {
   resultId?: string;
   clusterId?: string;
   testCaseId?: string;
+  snapshotId?: string;
 };
 
 export const BUG_GROUPS = [
@@ -176,6 +177,7 @@ export class BugsRepository {
     if (f.resultId) w.push(eq(b.resultId, f.resultId));
     if (f.clusterId) w.push(eq(b.failureClusterId, f.clusterId));
     if (f.testCaseId) w.push(eq(b.testCaseId, f.testCaseId));
+    if (f.snapshotId) w.push(eq(b.visualSnapshotId, f.snapshotId));
     if (f.q) {
       const like = `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
       w.push(

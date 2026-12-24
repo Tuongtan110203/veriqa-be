@@ -14,6 +14,7 @@ import {
   visualSnapshots,
 } from '../../../db/schema';
 import type { SnapshotFilter } from '../dto/visual.dto';
+import type { Region } from '../image';
 
 const s = visualSnapshots;
 const UNREVIEWED = ['new', 'changed'] as const;
@@ -215,18 +216,22 @@ export class VisualRepository {
 
   async replaceRegions(
     snapshotId: string,
-    regions: { x: number; y: number; w: number; h: number; pixels: number }[],
+    regions: Region[],
     db: Executor = this.db,
   ) {
     await db
       .delete(visualDiffRegions)
       .where(eq(visualDiffRegions.snapshotId, snapshotId));
     if (regions.length)
-      await db
-        .insert(visualDiffRegions)
-        .values(
-          regions.map((r, i) => ({ ...r, snapshotId, code: `R${i + 1}` })),
-        );
+      await db.insert(visualDiffRegions).values(
+        regions.map(({ move, ...r }, i) => ({
+          ...r,
+          moveX: move?.x ?? null,
+          moveY: move?.y ?? null,
+          snapshotId,
+          code: `R${i + 1}`,
+        })),
+      );
   }
 
   async classifyRegion(

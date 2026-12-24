@@ -85,6 +85,24 @@ export class BugAttachmentsService {
     }
   }
 
+  /** Pictures made for this bug. Skipped and logged on failure, like the files of a failed test. */
+  async addImages(
+    m: Membership,
+    projectId: string,
+    bugId: string,
+    images: { name: string; body: Buffer }[],
+  ) {
+    for (const { name, body } of images)
+      await this.store(keyFor(projectId, bugId, name), body, 'image/png', {
+        bugId,
+        name,
+        kind: FILE_TYPES['.png'].kind,
+        uploadedBy: m.userId,
+      }).catch((e: unknown) =>
+        this.log.warn(`${name} not added to the bug — ${String(e)}`),
+      );
+  }
+
   async download(projectId: string, bugId: string, attachmentId: string) {
     await this.requireBug(projectId, bugId);
     const row = await this.bugs.findAttachment(bugId, attachmentId);

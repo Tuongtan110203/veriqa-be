@@ -363,6 +363,40 @@ describe('Visual site checks (e2e)', () => {
     await req(c, 'get', '/checks/not-a-uuid').expect(404);
   });
 
+  it('reports a bug from a page Veriqa captured itself, where no test is involved', async () => {
+    const c = await setup();
+    await addPage(c, 'Pricing');
+    await runCheck(c);
+    const visual = c.url.replace(/\/site$/, '');
+    const get = (path: string) =>
+      t.http().get(path).set('Cookie', c.owner.cookie).expect(200);
+    const shot = (await get(visual)).body.data[0] as { id: string };
+    const bugs = visual.replace(/visual$/, 'bugs');
+    // reporting is a write: a viewer may not
+    const viewer = await member(c, 'viewer');
+    await t
+      .http()
+      .post(bugs)
+      .set('Cookie', viewer)
+      .send({ snapshotId: shot.id })
+      .expect(403);
+    const bug = await t
+      .http()
+      .post(bugs)
+      .set('Cookie', c.owner.cookie)
+      .send({ snapshotId: shot.id })
+      .expect(201);
+    expect(bug.body.data).toMatchObject({
+      title: 'Visual regression: Pricing',
+      runId: null,
+      resultId: null,
+    });
+    expect(bug.body.data.attachments).toHaveLength(1);
+    expect((await get(`${visual}/${shot.id}`)).body.data.status).toBe(
+      'rejected',
+    );
+  });
+
   it('knows which addresses are private', async () => {
     for (const ip of [
       '127.0.0.1',

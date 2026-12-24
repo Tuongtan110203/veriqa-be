@@ -19,6 +19,9 @@ import {
 import { BugAttachmentsService } from './bug-attachments.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
+import { UnitOfWork } from '../../../db/database.module';
+import { VisualService } from '../../visual/services/visual.service';
+import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 
 const DONE: BugStatus[] = ['resolved', 'closed', 'rejected'];
 
@@ -35,6 +38,8 @@ type Source = {
   actualResult: string;
   /** the failed test whose files become the bug's evidence */
   evidenceFrom?: string;
+  /** the screenshot it was raised from: its pictures are the evidence instead */
+  snapshotId?: string;
 };
 
 type Step = { action: string; data: string | null; expected: string };
@@ -60,6 +65,9 @@ export class BugsService {
     private readonly access: WorkspaceAccessService,
     private readonly files: BugAttachmentsService,
     private readonly realtime: RealtimeService,
+    private readonly visual: VisualService,
+    private readonly plans: PlanLimitsService,
+    private readonly uow: UnitOfWork,
   ) {}
 
   async list(m: Membership, projectId: string, q: ListBugsQuery) {
@@ -93,6 +101,7 @@ export class BugsService {
       resultId: q.resultId,
       clusterId: q.clusterId,
       testCaseId: q.testCaseId,
+      snapshotId: q.snapshotId,
     };
   }
 
@@ -106,9 +115,21 @@ export class BugsService {
   }
 
   /** The values a report from this source starts with, for the form to show. */
-  async draft(projectId: string, q: BugDraftQuery) {
-    const { evidenceFrom, ...source } = await this.source(projectId, q);
-    const files = evidenceFrom ? await this.bugs.resultFiles(evidenceFrom) : [];
+  async draft(m: Membership, projectId: string, q: BugDraftQuery) {
+    const { evidenceFrom, snapshotId, ...source } = await this.source(
+      m,
+      projectId,
+      q,
+    );
+    const files = snapshotId
+      ? (await this.visual.pictures(projectId, snapshotId)).map((f) => ({
+          name: f.name,
+          kind: 'image' as const,
+          size: f.body.length,
+        }))
+      : evidenceFrom
+        ? await this.bugs.resultFiles(evidenceFrom)
+        : [];
     return {
       title: source.title.slice(0, 300),
       description: source.description,
@@ -124,10 +145,10 @@ export class BugsService {
   async create(m: Membership, projectId: string, dto: CreateBugDto) {
     await this.assertAssignee(m, dto.assigneeId);
     await this.assertAssignee(m, dto.qaAssigneeId);
-    const source = await this.source(projectId, dto);
+    const source = await this.source(m, projectId, dto);
     const title = dto.title ?? source.title.slice(0, 300);
     if (!title) throw BugErrors.titleRequired();
-    const id = await this.bugs.create({
+    const values = {
       projectId,
       title,
       description: dto.description ?? source.description,
@@ -148,9 +169,25 @@ export class BugsService {
       runId: source.runId ?? null,
       resultId: source.resultId ?? null,
       failureClusterId: source.failureClusterId ?? null,
+      visualSnapshotId: source.snapshotId ?? null,
+    };
+    const id = await this.uow.run(async (tx) => {
+      const bugId = await this.bugs.create(values, tx);
+      if (source.snapshotId)
+        await this.visual.rejectReported(m, projectId, source.snapshotId, tx);
+      return bugId;
     });
-    if (source.evidenceFrom && dto.copyEvidence !== false)
-      await this.files.copyFromResult(m, projectId, id, source.evidenceFrom);
+    if (dto.copyEvidence !== false) {
+      if (source.snapshotId)
+        await this.files.addImages(
+          m,
+          projectId,
+          id,
+          await this.visual.pictures(projectId, source.snapshotId),
+        );
+      else if (source.evidenceFrom)
+        await this.files.copyFromResult(m, projectId, id, source.evidenceFrom);
+    }
     const bug = await this.get(projectId, id);
     await this.tell(m, projectId, bug, 'A bug was assigned to you', [
       dto.assigneeId,
@@ -306,7 +343,11 @@ export class BugsService {
     });
   }
 
-  private async source(projectId: string, dto: BugDraftQuery): Promise<Source> {
+  private async source(
+    m: Membership,
+    projectId: string,
+    dto: BugDraftQuery,
+  ): Promise<Source> {
     const out: Source = {
       title: '',
       description: '',
@@ -369,6 +410,28 @@ export class BugsService {
         section('Error', r.errorMessage),
         section('Stack trace', r.stackTrace),
       );
+    }
+    if (dto.snapshotId) {
+      await this.plans.assertFeature(m.workspaceId, 'visualRegression');
+      const shot = await this.visual.report(projectId, dto.snapshotId);
+      if (!shot) throw BugErrors.sourceNotFound();
+      // the CI test that took it; a website check has none
+      const test = shot.resultId
+        ? await this.bugs.findResult(projectId, shot.resultId)
+        : undefined;
+      return {
+        ...out,
+        title: shot.title,
+        description: shot.description,
+        stepsToReproduce: shot.steps,
+        expectedResult: shot.expected,
+        actualResult: shot.actual,
+        environment: test?.environment,
+        resultId: test?.id,
+        runId: test?.runId,
+        testCaseId: test?.testCaseId ?? out.testCaseId,
+        snapshotId: shot.id,
+      };
     }
     // no steps recorded on the run: take the test case's
     if (!out.stepsToReproduce && out.testCaseId) {

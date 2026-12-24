@@ -86,6 +86,15 @@ export class CreateBugDto {
   @IsUUID()
   clusterId?: string;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'A screenshot of Visual Regression: the bug keeps its pictures and the screenshot becomes rejected',
+  })
+  @IsOptional()
+  @IsUUID()
+  snapshotId?: string;
+
   @ApiPropertyOptional()
   @ValidateIf(provided)
   @Transform(trim)
@@ -160,6 +169,14 @@ export class BugDraftQuery {
   @IsOptional()
   @IsUUID()
   clusterId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'A screenshot of Visual Regression',
+  })
+  @IsOptional()
+  @IsUUID()
+  snapshotId?: string;
 }
 
 export class UpdateBugDto {
@@ -306,6 +323,14 @@ export class ListBugsQuery {
   @IsOptional()
   @IsUUID()
   testCaseId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Raised from this screenshot of Visual Regression',
+  })
+  @IsOptional()
+  @IsUUID()
+  snapshotId?: string;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

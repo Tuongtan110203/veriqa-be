@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sepayConfig, type SepayConfig } from '../src/config/sepay.config';
 import { PlanLimitsService } from '../src/modules/workspaces/services/plan-limits.service';
 import { sql } from 'drizzle-orm';
@@ -276,6 +277,13 @@ describe('Hard Plan Limit Enforcement (e2e)', () => {
         expect(err.code).toBe('PLAN_FEATURE_REQUIRED');
         expect(err.details).toEqual({ feature, requiredPlan: 'business' });
       }
+      // nor through a bug report
+      await ctx
+        .http()
+        .post(`/projects/${pid}/bugs`)
+        .set('Cookie', owner.cookie)
+        .send({ snapshotId: randomUUID() })
+        .expect(403);
       // features of the plan itself still work
       await ctx
         .http()

@@ -610,7 +610,6 @@ export const bugCommentsRelations = relations(bugComments, ({one}) => ({
 
 export const bugsRelations = relations(bugs, ({one, many}) => ({
 	bugComments: many(bugComments),
-	bugAttachments: many(bugAttachments),
 	user_assigneeId: one(users, {
 		fields: [bugs.assigneeId],
 		references: [users.id],
@@ -646,6 +645,11 @@ export const bugsRelations = relations(bugs, ({one, many}) => ({
 		fields: [bugs.testCaseId],
 		references: [testCases.id]
 	}),
+	visualSnapshot: one(visualSnapshots, {
+		fields: [bugs.visualSnapshotId],
+		references: [visualSnapshots.id]
+	}),
+	bugAttachments: many(bugAttachments),
 	explorerFindings: many(explorerFindings),
 }));
 
@@ -997,7 +1001,7 @@ export const visualDiffRegionsRelations = relations(visualDiffRegions, ({one}) =
 }));
 
 export const visualSnapshotsRelations = relations(visualSnapshots, ({one, many}) => ({
-	visualDiffRegions: many(visualDiffRegions),
+	bugs: many(bugs),
 	aiJob: one(aiJobs, {
 		fields: [visualSnapshots.aiJobId],
 		references: [aiJobs.id]
@@ -1026,6 +1030,7 @@ export const visualSnapshotsRelations = relations(visualSnapshots, ({one, many})
 		fields: [visualSnapshots.runId],
 		references: [testRuns.id]
 	}),
+	visualDiffRegions: many(visualDiffRegions),
 }));
 
 export const visualMasksRelations = relations(visualMasks, ({one}) => ({

@@ -246,7 +246,10 @@ export const MCP_TOOLS = [
       'Visual regression checks (screenshots compared with baselines).',
     commands: [
       r('list', 'Snapshots, filtered by review state.'),
-      r('get', 'One snapshot: changed regions and AI classification.'),
+      r(
+        'get',
+        'One snapshot: changed regions (content that changed, or moved by how many pixels) and AI classification.',
+      ),
     ],
   },
   {

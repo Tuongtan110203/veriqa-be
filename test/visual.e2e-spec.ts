@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { PNG } from 'pngjs';
 import {
   createTestApp,
@@ -125,7 +126,13 @@ describe('Visual regression (e2e)', () => {
   const detail = async (c: Ctx, id: string) =>
     (await t.http().get(`${c.url}/${id}`).set('Cookie', c.owner.cookie)).body
       .data as Item & {
-      regions: { code: string; x: number; kind: string | null }[];
+      regions: {
+        code: string;
+        x: number;
+        kind: string | null;
+        change: string | null;
+        move: { x: number; y: number } | null;
+      }[];
       masks: { id: string }[];
       verdict: string | null;
     };
@@ -277,6 +284,177 @@ describe('Visual regression (e2e)', () => {
     await post(c, shot.id, 'approve').expect(200);
     await ci(c, changed);
     expect((await list(c)).meta.pending).toBe(0);
+  });
+
+  /** Boxes of different widths, `by` pixels further down; the first one can get another size. */
+  const layout = (by: number, first = 90) =>
+    png(800, 600, [
+      [40, 40 + by, first, 14],
+      [40, 80 + by, 150, 14],
+      [40, 120 + by, 60, 14],
+      [40, 160 + by, 210, 14],
+    ]);
+  /** An approved baseline and a screenshot that differs from it. */
+  async function pending(c: Ctx, before: Buffer, after: Buffer) {
+    await ci(c, before);
+    await post(c, (await list(c)).items[0].id, 'approve').expect(200);
+    const from = await ci(c, after);
+    return { id: (await list(c)).items[0].id, ...from };
+  }
+  const answer = (verdict: string, kinds: Record<string, string>) =>
+    t.llm.queue.push({
+      json: {
+        verdict,
+        regions: Object.entries(kinds).map(([code, kind]) => ({
+          code,
+          kind,
+          title: `${code} title`,
+          reasoning: 'Because.',
+          confidence: 0.9,
+        })),
+      },
+      model: 'claude-opus-5-5',
+      inputTokens: 10,
+      outputTokens: 10,
+    });
+
+  it('measures what only moved, tells the AI, and never lets it call that noise', async () => {
+    const c = await setup();
+    const { id } = await pending(c, layout(0), layout(20));
+    const shot = await detail(c, id);
+    // still a change someone has to look at
+    expect(shot.status).toBe('changed');
+    expect(shot.regions).toHaveLength(1);
+    expect(shot.regions[0]).toMatchObject({
+      change: 'moved',
+      move: { x: 0, y: 20 },
+    });
+
+    answer('The layout moved 20 px down.', { R1: 'noise' });
+    const res = await post(c, id, 'analyze').expect(200);
+    expect(t.llm.calls[0].user).toContain('moved 20 px down');
+    expect(res.body.data.regions[0]).toMatchObject({
+      kind: null,
+      title: 'R1 title',
+    });
+    answer('The layout moved 20 px down.', { R1: 'regression' });
+    const again = await post(c, id, 'analyze').expect(200);
+    expect(again.body.data.regions[0].kind).toBe('regression');
+  });
+
+  it('measures a screenshot compared before moves were known when the AI is asked again', async () => {
+    const c = await setup();
+    const { id } = await pending(c, layout(0), layout(20));
+    await t.db.execute(
+      sql`update visual_diff_regions set change = null, move_x = null, move_y = null`,
+    );
+    expect((await detail(c, id)).regions[0]).toMatchObject({
+      change: null,
+      move: null,
+    });
+    answer('Moved.', { R1: 'intentional' });
+    const res = await post(c, id, 'analyze').expect(200);
+    expect(t.llm.calls[0].user).toContain('moved 20 px down');
+    expect(res.body.data.regions[0]).toMatchObject({
+      change: 'moved',
+      move: { x: 0, y: 20 },
+      kind: 'intentional',
+    });
+  });
+
+  it('a bug raised from a screenshot keeps its pictures and rejects it', async () => {
+    const c = await setup();
+    const { id, runId, resultId } = await pending(c, layout(0), layout(20));
+    const bugs = `/projects/${c.projectId}/bugs`;
+    const as = (cookie: string) => ({
+      get: (path: string) => t.http().get(path).set('Cookie', cookie),
+      report: (body: object, path = bugs) =>
+        t.http().post(path).set('Cookie', cookie).send(body),
+    });
+    const me = as(c.owner.cookie);
+
+    const draft = await me.get(`${bugs}/draft?snapshotId=${id}`).expect(200);
+    expect(draft.body.data).toMatchObject({
+      title: 'Visual regression: home',
+      environment: 'staging',
+      expectedResult: 'The page looks like the approved screenshot.',
+    });
+    expect(draft.body.data.description).toContain('R1: moved 20 px down');
+    const names = (draft.body.data.evidence as { name: string }[]).map(
+      (e) => e.name,
+    );
+    expect(names).toEqual([
+      'home-differences.png',
+      'home-current.png',
+      'home-approved.png',
+    ]);
+    // looking at the form decides nothing
+    expect((await detail(c, id)).status).toBe('changed');
+
+    const bug = await me.report({ snapshotId: id }).expect(201);
+    expect(bug.body.data).toMatchObject({ runId, resultId });
+    expect(
+      (bug.body.data.attachments as { name: string }[]).map((a) => a.name),
+    ).toEqual(names);
+    const now = await detail(c, id);
+    expect(now.status).toBe('rejected');
+    expect((await list(c)).meta.pending).toBe(0);
+    const found = await me.get(`${bugs}?snapshotId=${id}`).expect(200);
+    expect(found.body.data).toHaveLength(1);
+
+    // a second report from the rejected one is fine, and may leave the pictures out
+    const second = await me
+      .report({ snapshotId: id, copyEvidence: false, title: 'Another' })
+      .expect(201);
+    expect(second.body.data.attachments).toEqual([]);
+
+    // approved after all: nothing to report, and no bug is left behind
+    await post(c, id, 'approve').expect(200);
+    const refused = await me.report({ snapshotId: id }).expect(409);
+    expect((refused.body as ErrorBody).error.code).toBe(
+      'SNAPSHOT_ALREADY_PASSED',
+    );
+    expect((await me.get(bugs)).body.meta.total).toBe(2);
+    expect((await detail(c, id)).status).toBe('approved');
+
+    await me.report({ snapshotId: 'nope' }).expect(400);
+    // someone else's screenshot does not exist for this project
+    const eve = await t.signUp('Eve', 'eve@veriqa.test');
+    const other = await t
+      .http()
+      .post(`/workspaces/${eve.workspaceId}/projects`)
+      .set('Cookie', eve.cookie)
+      .send({ key: 'EVL', name: 'Evil' })
+      .expect(201);
+    const theirs = `/projects/${other.body.data.id as string}/bugs`;
+    const stolen = await as(eve.cookie)
+      .report({ snapshotId: id }, theirs)
+      .expect(404);
+    expect((stolen.body as ErrorBody).error.code).toBe('BUG_SOURCE_NOT_FOUND');
+    await as(eve.cookie).get(`${theirs}/draft?snapshotId=${id}`).expect(404);
+  });
+
+  it('a first screenshot can be reported too, and the bug outlives it', async () => {
+    const c = await setup();
+    await ci(c, layout(0));
+    const { id } = (await list(c)).items[0];
+    const bug = await t
+      .http()
+      .post(`/projects/${c.projectId}/bugs`)
+      .set('Cookie', c.owner.cookie)
+      .send({ snapshotId: id })
+      .expect(201);
+    expect(
+      (bug.body.data.attachments as { name: string }[]).map((a) => a.name),
+    ).toEqual(['home-current.png']);
+    expect((await detail(c, id)).status).toBe('rejected');
+    await t.db.execute(sql`delete from visual_snapshots where id = ${id}`);
+    const kept = await t
+      .http()
+      .get(`/projects/${c.projectId}/bugs/${bug.body.data.id as string}`)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    expect(kept.body.data.attachments).toHaveLength(1);
   });
 
   it('separates browsers and widths, survives run deletion and ignores bad files', async () => {

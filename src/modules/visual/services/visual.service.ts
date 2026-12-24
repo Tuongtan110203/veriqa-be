@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { buffer } from 'node:stream/consumers';
 import { WithMeta } from '../../../common/http/api-response';
-import { UnitOfWork } from '../../../db/database.module';
+import { type Executor, UnitOfWork } from '../../../db/database.module';
 import { FileStorage } from '../../storage/file-storage';
 import type { Membership } from '../../workspaces/roles';
 import type { CreateMaskDto, ListSnapshotsQuery } from '../dto/visual.dto';
-import { compareImages } from '../image';
+import { compareImages, overlayDiff } from '../image';
+import { describeMove } from '../moves';
 import { VisualRepository } from '../repositories/visual.repository';
 import { VisualErrors } from '../visual.errors';
 import { TOLERATED_PIXELS, visualKey } from './visual-capture.service';
@@ -51,6 +52,9 @@ export class VisualService {
         w: r.w,
         h: r.h,
         pixels: r.pixels,
+        // measured, not guessed; null when it was compared before moves were told apart
+        change: r.change as 'moved' | 'content' | null,
+        move: r.change === 'moved' ? { x: r.moveX!, y: r.moveY! } : null,
         kind: r.kind,
         title: r.title,
         reasoning: r.reasoning,
@@ -117,6 +121,89 @@ export class VisualService {
     return this.get(projectId, id);
   }
 
+  // ── bug reports (BugsService) ──
+
+  /** What a bug raised from this screenshot starts with; undefined when it is not in the project. */
+  async report(projectId: string, id: string) {
+    if (!(await this.repo.find(projectId, id))) return undefined;
+    const shot = await this.get(projectId, id);
+    const where = `${shot.browser}, ${shot.viewport} px wide`;
+    const changes = shot.regions.map((r) => {
+      const what = r.move
+        ? `moved ${describeMove(r.move)}`
+        : r.change
+          ? 'content changed'
+          : 'changed';
+      return `${r.code}: ${what}${r.title ? ` — ${r.title}` : ''}`;
+    });
+    return {
+      id: shot.id,
+      resultId: shot.resultId,
+      title: `Visual regression: ${shot.name}`,
+      description: [
+        `Found by Visual Regression on "${shot.name}" (${where})${shot.runNumber ? ` in run #${shot.runNumber}` : ''}.`,
+        changes.length ? `Changed areas\n${changes.join('\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      steps: `1. Open "${shot.name}" in ${where}`,
+      expected: shot.hasBaseline
+        ? 'The page looks like the approved screenshot.'
+        : '',
+      actual:
+        shot.verdict ??
+        (shot.hasBaseline
+          ? `${(shot.diffRatio * 100).toFixed(2)}% of the pixels differ from the approved screenshot.`
+          : ''),
+    };
+  }
+
+  /** The pictures a bug keeps: approved, current, and the differences over the faded page. */
+  async pictures(projectId: string, id: string) {
+    const row = await this.require(projectId, id);
+    const read = async (key: string | null) => {
+      const obj = key ? await this.storage.get(key) : null;
+      return obj ? buffer(obj.body) : null;
+    };
+    const [approved, current, mask] = await Promise.all([
+      read(row.baselineKey),
+      read(row.storageKey),
+      read(row.diffStorageKey),
+    ]);
+    const name = row.name.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(0, 80);
+    return [
+      {
+        name: `${name}-differences.png`,
+        body: current && mask && overlayDiff(current, mask),
+      },
+      { name: `${name}-current.png`, body: current },
+      { name: `${name}-approved.png`, body: approved },
+    ].filter((f): f is { name: string; body: Buffer } => !!f.body);
+  }
+
+  /** A bug was raised from it: that is a decision, so it leaves the review queue. */
+  async rejectReported(
+    m: Membership,
+    projectId: string,
+    id: string,
+    db: Executor,
+  ) {
+    const row = await this.repo.find(projectId, id, db);
+    if (!row) throw VisualErrors.snapshotNotFound();
+    if (row.status === 'passed' || row.status === 'approved')
+      throw VisualErrors.nothingToReview();
+    if (row.status === 'rejected') return;
+    await this.repo.update(
+      id,
+      {
+        status: 'rejected',
+        reviewedBy: m.userId,
+        reviewedAt: new Date().toISOString(),
+      },
+      db,
+    );
+  }
+
   /** Ignores an area of this page from now on, and compares this screenshot again. */
   async addMask(
     m: Membership,
@@ -154,7 +241,7 @@ export class VisualService {
   }
 
   /** Reviewed screenshots keep the decision a person made. */
-  private async recompare(projectId: string, id: string) {
+  async recompare(projectId: string, id: string) {
     const row = await this.require(projectId, id);
     if (!row.baselineKey || !['changed', 'passed'].includes(row.status)) return;
     const [before, after] = await Promise.all([
