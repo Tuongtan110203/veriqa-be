@@ -3,6 +3,11 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { AllExceptionsFilter } from './common/http/all-exceptions.filter';
+import {
+  corsOrigins,
+  crossSiteWriteGuard,
+  trustedOrigins,
+} from './common/http/origins';
 import { ResponseEnvelopeInterceptor } from './common/http/response.interceptor';
 import { appValidationPipe } from './common/http/validation';
 
@@ -20,11 +25,19 @@ export function setupApp(app: INestApplication) {
   if (Number.isInteger(proxies) && proxies > 0)
     (app as NestExpressApplication).set('trust proxy', proxies);
   app.use(cookieParser());
+  // the product and admin session cookies (auth.config.ts)
+  app.use(
+    crossSiteWriteGuard(trustedOrigins(), [
+      'veriqa_session',
+      'veriqa_admin_session',
+    ]),
+  );
   app.useGlobalPipes(appValidationPipe());
   app.useGlobalInterceptors(new ResponseEnvelopeInterceptor());
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableCors({
-    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    // one origin or several, separated by commas (e.g. the site and a Vercel preview domain)
+    origin: corsOrigins(),
     credentials: true,
     // lets the FE read the file name of downloads (run reports)
     exposedHeaders: ['Content-Disposition'],

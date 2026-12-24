@@ -152,4 +152,7 @@ Bảo mật:
 - Rate limit riêng cho route auth, OTP tối đa 5 lần, mật khẩu băm scrypt.
 
 Lưu ý: đổi `AUTH_SECRET` làm mọi JWT mất hiệu lực (mọi người phải đăng nhập lại). Các phiên cũ dạng chuỗi ngẫu nhiên (trước ngày đổi) cũng
-không còn hợp lệ. Nếu FE và API khác site và phải đặt `COOKIE_SAME_SITE=none` thì cần thêm CSRF token.
+không còn hợp lệ. Khi FE và API khác site (vd. `veriqa-fe.vercel.app`) thì đặt `COOKIE_SAME_SITE=none` và thêm domain đó vào `CORS_ORIGIN`
+(nhiều domain cách nhau dấu phẩy). Thay cho CSRF token: mọi request ghi (POST/PUT/PATCH/DELETE) có cookie Veriqa mà
+`Origin` không thuộc `CORS_ORIGIN`, `APP_URL`, `ADMIN_URL`, `API_URL` bị từ chối 403 `CROSS_SITE_REQUEST`
+(`src/common/http/origins.ts`). Request không có cookie hoặc không có `Origin` (CI, webhook, MCP) không bị ảnh hưởng.

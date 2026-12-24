@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **API opened to the Vercel domain** (user's call, so the CI demo can sign in on veriqa-fe.vercel.app;
+  veriqa.xyz is behind a Cloudflare challenge that CI browsers cannot pass). `CORS_ORIGIN` takes a comma list; on the VPS
+  it needs `https://veriqa.xyz,https://veriqa-fe.vercel.app` + `COOKIE_SAME_SITE=none`. Instead of a CSRF token,
+  `crossSiteWriteGuard` (`common/http/origins.ts`) refuses POST/PUT/PATCH/DELETE that carry a Veriqa cookie from an Origin
+  outside CORS_ORIGIN/APP_URL/ADMIN_URL/API_URL (403 `CROSS_SITE_REQUEST`) — so ADMIN_URL must be set where the admin site runs.
+
 - 2026-12-24 — **AI Failure Analysis made closer to ReportPortal-style tools** (user's call "làm hết"; `0044`, `0044a` dev + test).
   A finished CI run with failures is grouped by itself (`FailureAutoService.afterRun`, called by ingest, not awaited); the AI
   explanation is automatic only when an admin turns on `GET/PATCH /projects/:id/failures/settings` (`projects.failure_auto_ai`
