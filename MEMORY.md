@@ -199,6 +199,24 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Look of every project tab unified** (user's call; FE only, same features). Shared: `shared/stat-strip` (numbers in one
+  card), `shared/master-list` (`MasterList`/`MasterRow`/`FilterChips` beside a detail pane), `bugs/badges`. Rules: primary action in the
+  PageHeader; page tabs underlined; toolbar inside the card it filters; 16 px between cards, `quietDivider` between card panes; a section is
+  full width and splits inside; tables are `table-fixed` and fit their card at 1440 (check Vietnamese, its words are longer).
+  `ResizableSplit` without gap = one-pixel line. Test Cases opens the first test by itself from 1280 px; its Classic/BDD switch sits on
+  the Description tab, tags are a menu. AI Test Generator opens a case under its row (beside the list from 1536 px). Automation: Download and
+  Delete are in the "…" menu. The user said no to rewording the Automation dialog of Failure Analysis and to changing its regression rule.
+
+- 2026-12-24 — **Visual Regression tells "moved" from "changed"** (user's call; `0045`, dev + test). `visual/moves.ts` (pure) looks for each
+  changed 16 px cell elsewhere (≤ 600 px up/down, ≤ 200 sideways, ≤ 48 aside of a vertical push) in a place that changed too; in doubt a
+  pixel is "content", never "moved". Regions carry `change` (moved|content, null = compared before) + `move {x,y}`; the diff paints content red,
+  moved amber; at most 8 content + 4 moved areas. A moved screenshot still has to be reviewed. The AI gets the measurements; its "noise" on
+  a moved area is dropped (kind stays null). "Explain with AI" on an old screenshot measures it first. Known: rows below a table row
+  that also re-flowed its columns by half pixels stay partly red.
+  **Report bug** sits next to Approve for new/changed/rejected screenshots (also website checks): bug source `snapshotId`
+  (`bugs.visual_snapshot_id`), three pictures attached, bug + reject in one transaction; approved/passed → 409. Bugs raised before
+  this from the test result are not shown on the screenshot.
+
 - 2026-12-24 — **Sidebar numbers = what still waits for someone** (the user confirmed every rule). `GET /workspaces/:id/inbox` →
   `badges`, one query (`NotificationsRepository.sidebarCounts`) for the chosen project: requirements pending|failed; test cases
   draft|in_review (hand-made cases start as draft, on purpose); generated cases `new` of the **last** generation of an analyzed
@@ -215,8 +233,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   transparent), laid over a faded screenshot; diffs stored before that keep the old look.
 
 - 2026-12-24 — **AI Failure Analysis screen redesigned** (FE only, same data and actions). `components/failure-analysis/` is split into
-  `failure-analysis-view` (state), `cluster-list`, `cluster-detail`, `flaky-tests`, `labels`. Order: AI root cause → steps → evidence →
-  fixes → runs; two columns by the width of the detail pane (container queries), not the window. The legend strip became the
+  `failure-analysis-view` (state), `cluster-list`, `cluster-detail`, `flaky-tests`, `labels`. Order: AI root cause → evidence → steps →
+  fixes → runs. Every section spans the detail pane and splits **inside** (container queries on the pane, not the window): two columns of
+  cards left holes beside shorter cards and the user found it ugly — do not go back to it. The trace preview shows only the frames. The legend strip became the
   subtitles of the AI and Evidence panels; the lead hypothesis is shown once. Flag "Regression" is now `t("Regressed")` because the key
   `Regression` is already "Lỗi giao diện" in vi.ts. List loads ignore answers of older filters.
   Same day, more of the user's calls: Unassign in the assign menu (`assigneeId: null`), the assignee's avatar in each row, the branch in
@@ -638,7 +657,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0044a (2026-12-24).
+  that lacks migrations the code already has. Dev and test both have 0000–0045 (2026-12-24).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
