@@ -91,6 +91,20 @@ export class VisualRepository {
     return { items, total, pending };
   }
 
+  /** Screenshots of a CI run that no longer look like their approved baseline. */
+  async changedOfRun(runId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(visualSnapshots)
+      .where(
+        and(
+          eq(visualSnapshots.runId, runId),
+          eq(visualSnapshots.status, 'changed'),
+        ),
+      );
+    return row?.n ?? 0;
+  }
+
   async find(projectId: string, id: string, db: Executor = this.db) {
     const [row] = await db
       .select({

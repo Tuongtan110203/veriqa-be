@@ -355,6 +355,17 @@ export class IngestService {
         body: `#${finished.number} ${finished.name} · ${finished.failed} failed`,
         href: `/executions/${finished.id}?project=${projectId}`,
       });
+    const changed = finished ? await this.visual.changedInRun(runId) : 0;
+    if (changed)
+      await this.notifications.send({
+        projectId,
+        roles: ['owner', 'admin', 'member'],
+        kind: 'fail',
+        event: 'run_failed',
+        title: 'Visual changes need review',
+        body: `#${finished.number} ${finished.name} · ${changed} screenshots changed`,
+        href: `/visual-regression?project=${projectId}`,
+      });
     await this.realtime.emitForProject(projectId, 'executions');
     return finished;
   }

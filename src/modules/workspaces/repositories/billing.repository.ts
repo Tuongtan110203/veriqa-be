@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, ne, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -150,6 +150,26 @@ export class BillingRepository {
       .where(eq(projects.id, projectId))
       .limit(1);
     return row?.workspaceId ?? null;
+  }
+
+  /** Paid or trial plans whose end falls between the two moments (suspended workspaces left out). */
+  plansEndingBetween(from: string, to: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: workspaces.id,
+        plan: workspaces.plan,
+        planCycle: workspaces.planCycle,
+        planExpiresAt: workspaces.planExpiresAt,
+      })
+      .from(workspaces)
+      .where(
+        and(
+          ne(workspaces.plan, 'free'),
+          gte(workspaces.planExpiresAt, from),
+          lte(workspaces.planExpiresAt, to),
+          isNull(workspaces.suspendedAt),
+        ),
+      );
   }
 
   async workspaceBillingState(workspaceId: string, db: Executor = this.db) {

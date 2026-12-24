@@ -210,6 +210,20 @@ export class BugsService {
       await this.tell(m, projectId, next, 'A bug is ready to verify', [
         next.qaAssignee?.id,
       ]);
+    // the person who found it hears that it was fixed (unless they verify it anyway)
+    if (
+      dto.status === 'resolved' &&
+      bug.status !== 'resolved' &&
+      next.reporter?.id !== next.qaAssignee?.id
+    )
+      await this.tell(m, projectId, next, 'A bug you reported was resolved', [
+        next.reporter?.id,
+      ]);
+    const wasDone = ['resolved', 'closed', 'rejected'].includes(bug.status);
+    if (wasDone && (dto.status === 'open' || dto.status === 'in_progress'))
+      await this.tell(m, projectId, next, 'A bug was reopened', [
+        next.assignee?.id,
+      ]);
     this.realtime.emitToWorkspace(m.workspaceId, 'bugs', projectId);
     return next;
   }

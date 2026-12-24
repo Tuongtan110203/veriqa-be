@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { LlmError } from '../src/modules/ai/llm-client';
 import { AiJobsService } from '../src/modules/ai/services/ai-jobs.service';
+import { PlanLimitsService } from '../src/modules/workspaces/services/plan-limits.service';
+import { PlanRemindersService } from '../src/modules/workspaces/services/plan-reminders.service';
 import { createTestApp, type ErrorBody } from './test-app';
 
 jest.setTimeout(90_000);
@@ -120,8 +122,131 @@ describe('Notifications and sidebar counts (e2e)', () => {
       'A bug is ready to verify',
       'New comment on a bug',
     ]);
-    // the reporter hears about the comment
-    expect(await titles(c, c.owner)).toEqual(['New comment on a bug']);
+    // the reporter hears that it was fixed and about the comment
+    expect(await titles(c, c.owner)).toEqual([
+      'A bug you reported was resolved',
+      'New comment on a bug',
+    ]);
+
+    // QA sends it back: the developer hears, QA (who did it) does not
+    await t
+      .http()
+      .patch(`${bugs}/${bugId}`)
+      .set('Cookie', c.qa.cookie)
+      .send({ status: 'open' })
+      .expect(200);
+    expect(await titles(c, c.dev)).toEqual([
+      'A bug was assigned to you',
+      'A bug was reopened',
+    ]);
+    expect(
+      (await titles(c, c.qa)).filter((x) => x === 'A bug was reopened'),
+    ).toEqual([]);
+    // open → in progress is not a reopening
+    await t
+      .http()
+      .patch(`${bugs}/${bugId}`)
+      .set('Cookie', c.qa.cookie)
+      .send({ status: 'in_progress' })
+      .expect(200);
+    expect(await titles(c, c.dev)).toHaveLength(2);
+  });
+
+  it('tells the reporter nothing extra when they verify the fix themselves', async () => {
+    const c = await setup();
+    const bugs = `/projects/${c.projectId}/bugs`;
+    // no QA named: the reporter verifies
+    const created = await t
+      .http()
+      .post(bugs)
+      .set('Cookie', c.owner.cookie)
+      .send({ title: 'Typo', assigneeId: c.dev.userId })
+      .expect(201);
+    await t
+      .http()
+      .patch(`${bugs}/${created.body.data.id}`)
+      .set('Cookie', c.dev.cookie)
+      .send({ status: 'resolved' })
+      .expect(200);
+    expect(await titles(c, c.owner)).toEqual(['A bug is ready to verify']);
+  });
+
+  it('tells the tester and the run creator about a comment on a test, and a failure owner when it is handed over', async () => {
+    const c = await setup();
+    await t
+      .http()
+      .post(`/projects/${c.projectId}/test-cases`)
+      .set('Cookie', c.owner.cookie)
+      .send({ title: 'Pays a merchant' })
+      .expect(201);
+    const runs = `/projects/${c.projectId}/runs`;
+    const run = await t
+      .http()
+      .post(runs)
+      .set('Cookie', c.owner.cookie)
+      .send({
+        name: 'Smoke',
+        environment: 'staging',
+        all: true,
+        assigneeId: c.dev.userId,
+      })
+      .expect(201);
+    const runId = run.body.data.id as string;
+    const results = await t
+      .http()
+      .get(`${runs}/${runId}/results`)
+      .set('Cookie', c.owner.cookie)
+      .expect(200);
+    const resultId = (
+      (results.body.data.items ?? results.body.data) as { id: string }[]
+    )[0].id;
+
+    await t
+      .http()
+      .post(`${runs}/${runId}/results/${resultId}/comments`)
+      .set('Cookie', c.qa.cookie)
+      .send({ body: 'Button is greyed out on Safari' })
+      .expect(201);
+    expect(await titles(c, c.dev)).toEqual([
+      'Tests assigned to you',
+      'New comment on a test',
+    ]);
+    expect(await titles(c, c.owner)).toEqual(['New comment on a test']);
+    expect(await titles(c, c.qa)).toEqual([]);
+    expect((await inbox(c, c.owner)).items[0]).toMatchObject({
+      body: expect.stringContaining('Button is greyed out on Safari'),
+      href: `/executions/${runId}?project=${c.projectId}`,
+    });
+    // the tester comments on their own test: only the run creator hears
+    await t
+      .http()
+      .post(`${runs}/${runId}/results/${resultId}/comments`)
+      .set('Cookie', c.dev.cookie)
+      .send({ body: 'Checked again' })
+      .expect(201);
+    expect(await titles(c, c.dev)).toHaveLength(2);
+    expect(await titles(c, c.owner)).toHaveLength(2);
+
+    const inserted = await t.db.execute(
+      sql`insert into failure_clusters (project_id, number, fingerprint, title, error_message, status, first_seen_at, last_seen_at) values (${c.projectId}, 7, 'abc', 'Timeout', 'Timeout 30000ms', 'new', now(), now()) returning id`,
+    );
+    const clusterId = (inserted.rows[0] as { id: string }).id;
+    const assign = (who: Who, assigneeId: string) =>
+      t
+        .http()
+        .patch(`/projects/${c.projectId}/failures/${clusterId}`)
+        .set('Cookie', who.cookie)
+        .send({ assigneeId })
+        .expect(200);
+    await assign(c.owner, c.qa.userId);
+    await assign(c.owner, c.qa.userId); // the same person again is not news
+    expect(await titles(c, c.qa)).toEqual(['A failure was assigned to you']);
+    expect((await inbox(c, c.qa)).items[0]).toMatchObject({
+      body: 'Pay · FA-7 Timeout',
+      href: `/failure-analysis?project=${c.projectId}`,
+    });
+    await assign(c.qa, c.qa.userId); // taking it yourself tells nobody
+    expect(await titles(c, c.qa)).toHaveLength(1);
   });
 
   it('counts open runs, reports a failed one and the tests handed out', async () => {
@@ -327,6 +452,93 @@ describe('Notifications and sidebar counts (e2e)', () => {
       },
     ]);
     expect(await titles(c, c.owner)).toEqual([]);
+  });
+
+  it('tells owners and admins once that the plan ends soon, then that it ended', async () => {
+    const c = await setup();
+    await t.db.execute(
+      sql`update workspace_members set role = 'admin' where user_id = ${c.dev.userId}`,
+    );
+    const DAY = 24 * 60 * 60_000;
+    const ends = new Date(Date.now() + 2 * DAY);
+    await t.db.execute(
+      sql`update workspaces set plan = 'team', plan_cycle = 'monthly', plan_expires_at = ${ends.toISOString()} where id = ${c.ws}`,
+    );
+    const reminders = t.app.get(PlanRemindersService);
+    // not yet: more than 3 days before the end
+    await reminders.runChecks(new Date(ends.getTime() - 4 * DAY));
+    expect(await titles(c, c.owner)).toEqual([]);
+
+    await reminders.runChecks();
+    await reminders.runChecks(); // the next hourly check repeats nothing
+    expect(await titles(c, c.owner)).toEqual(['Your plan ends soon']);
+    expect(await titles(c, c.dev)).toEqual(['Your plan ends soon']);
+    expect(await titles(c, c.qa)).toEqual([]);
+    expect((await inbox(c, c.owner)).items[0]).toMatchObject({
+      kind: 'info',
+      body: `Team · ends ${ends.toISOString().slice(0, 10)}`,
+      href: '/settings?tab=billing',
+    });
+
+    const later = new Date(ends.getTime() + DAY);
+    await reminders.runChecks(later);
+    await reminders.runChecks(later);
+    expect(await titles(c, c.owner)).toEqual([
+      'Your plan ends soon',
+      'Your plan has ended',
+    ]);
+    // long gone: not announced
+    await t.db.execute(
+      sql`update workspaces set plan_expires_at = ${new Date(Date.now() - 30 * DAY).toISOString()} where id = ${c.ws}`,
+    );
+    await reminders.runChecks();
+    expect(await titles(c, c.owner)).toHaveLength(2);
+
+    // a renewed plan has a new end, so it gets its own reminder; a trial says so
+    await t.db.execute(
+      sql`update workspaces set plan = 'business', plan_cycle = 'trial', plan_expires_at = ${new Date(Date.now() + DAY).toISOString()} where id = ${c.ws}`,
+    );
+    await reminders.runChecks();
+    expect((await titles(c, c.owner)).at(-1)).toBe('Your trial ends soon');
+  });
+
+  it('warns owners and admins once a month when AI turns run low and run out', async () => {
+    const c = await setup();
+    const limits = t.app.get(PlanLimitsService);
+    await t.db.execute(
+      sql`update workspaces set limit_overrides = '{"aiTurnsPerMonth": 2}'::jsonb where id = ${c.ws}`,
+    );
+    const jobs = t.app.get(AiJobsService);
+    const start = () =>
+      jobs.begin({
+        workspaceId: c.ws,
+        projectId: c.projectId,
+        userId: c.dev.userId,
+        kind: 'test_generation',
+        tier: 'default',
+        input: {},
+      });
+    limits.enabled = true;
+    try {
+      await start(); // 1 of 2
+      expect(await titles(c, c.owner)).toEqual([]);
+      await start(); // 2 of 2: 80 % reached
+      await start().catch(() => undefined); // refused
+      await start().catch(() => undefined); // refused again: no repeat
+    } finally {
+      limits.enabled = false;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await titles(c, c.owner)).toEqual([
+      'AI turns for this month are almost used up',
+      'AI turns for this month are used up',
+    ]);
+    expect((await inbox(c, c.owner)).items[0]).toMatchObject({
+      kind: 'fail',
+      body: '2 of 2 turns used · Free plan',
+    });
+    // members do not handle the plan
+    expect(await titles(c, c.dev)).toEqual([]);
   });
 
   it('lets each person choose what reaches them, in the app and by email', async () => {

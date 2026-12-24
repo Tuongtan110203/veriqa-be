@@ -228,7 +228,11 @@ export class ProjectQaController {
   @Put('issue-integrations')
   @RequireFeature('integrations')
   @RequireRole('admin')
-  @ApiOperation({ summary: 'Configure Jira or Linear integration' })
+  @ApiOperation({
+    summary: 'Configure Jira or Linear integration',
+    description:
+      'For Jira, use the site origin as baseUrl (without /jira/...) and make sure the target Jira project has an issue type named exactly "Bug" enabled (Project settings → Work types / Issue types → Add → Bug), otherwise pushing bugs fails with "Specify a valid issue type".',
+  })
   @ApiParam({ name: 'projectId', format: 'uuid' })
   upsertIssueIntegration(
     @Param('projectId', ParseUUIDPipe) projectId: string,
@@ -252,7 +256,11 @@ export class ProjectQaController {
   @Post('bugs/:bugId/push-issue')
   @RequireFeature('integrations')
   @RequireRole('member')
-  @ApiOperation({ summary: 'Push a Veriqa bug to Jira or Linear' })
+  @ApiOperation({
+    summary: 'Push a Veriqa bug to Jira or Linear',
+    description:
+      'Creates a Jira issue with issuetype "Bug" (or a Linear issue). The target Jira project must have the "Bug" issue type enabled.',
+  })
   @ApiParam({ name: 'projectId', format: 'uuid' })
   @ApiParam({ name: 'bugId', format: 'uuid' })
   pushBugToIssue(

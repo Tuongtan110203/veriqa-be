@@ -199,6 +199,15 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-24 — **Notification gaps closed** (user asked to find and add missing ones): new events `test_activity`
+  (comment on a manual test → its tester + run creator) and `billing` (owners/admins only; FE hides the row for others):
+  plan/trial ends in ≤ 3 days, has ended (≤ 7 days ago), AI turns ≥ 80 % / used up (per month). Also: failure cluster
+  assigned (`assigned`), bug resolved → reporter when not the QA, bug reopened → developer (`bug_activity`), CI run with
+  changed `*.visual.png` → "Visual changes need review" (`run_failed`), manual background PR analysis → whoever clicked.
+  Once-only notices use `NotificationsService.sendOnce(key)` + table `notification_once` (`0042`, dev + test);
+  `PlanRemindersService` checks hourly (first 1 min after boot, off under Jest → tests call `runChecks(now)`).
+  Settings → API & integrations: GitLab CI "coming soon" card replaced by Jira and Linear cards (per-project state, button → tab issues).
+
 - 2026-12-24 — **Test plan blocker bugs are the plan's own** (user's call): open critical/high bugs whose `run_id` is one of
   the plan's runs, or whose `test_case_id` was tested in one of them (`ProjectQaRepository.listPlans`). Readiness rule
   unchanged (blocked: > 2 failed or a blocker; at risk: any failure or no runs). FE shows the reason under the badge
@@ -573,7 +582,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0041 (2026-12-23).
+  that lacks migrations the code already has. Dev and test both have 0000–0042 (2026-12-24).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
   `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP

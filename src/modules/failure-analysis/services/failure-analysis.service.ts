@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import type { Membership } from '../../workspaces/roles';
 import {
   FAILURE_CLASSES,
@@ -112,6 +113,7 @@ export class FailureAnalysisService {
     private readonly clusters: FailureClustersRepository,
     private readonly clustering: FailureClusteringService,
     private readonly aiJobs: AiJobsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(projectId: string, query: ListFailuresQuery) {
@@ -252,6 +254,24 @@ export class FailureAnalysisService {
       if (!ok) throw FailureAnalysisErrors.assigneeNotFound();
     }
 
-    return this.clusters.updateCluster(projectId, clusterId, m.userId, dto);
+    const updated = await this.clusters.updateCluster(
+      projectId,
+      clusterId,
+      m.userId,
+      dto,
+    );
+    // only a new assignee is told; saving the same person again tells nobody
+    if (dto.assigneeId && dto.assigneeId !== existing.assignee?.id)
+      await this.notifications.send({
+        projectId,
+        to: [dto.assigneeId],
+        except: m.userId,
+        kind: 'mention',
+        event: 'assigned',
+        title: 'A failure was assigned to you',
+        body: `${existing.code} ${existing.title}`,
+        href: `/failure-analysis?project=${projectId}`,
+      });
+    return updated;
   }
 }

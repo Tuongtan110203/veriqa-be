@@ -25,6 +25,7 @@ import { WorkspacesRepository } from './repositories/workspaces.repository';
 import { InvitationsService } from './services/invitations.service';
 import { MembersService } from './services/members.service';
 import { PlanLimitsService } from './services/plan-limits.service';
+import { PlanRemindersService } from './services/plan-reminders.service';
 import { WorkspaceAccessService } from './services/workspace-access.service';
 import { WorkspaceLogoService } from './services/workspace-logo.service';
 import { WorkspacesService } from './services/workspaces.service';
@@ -52,6 +53,7 @@ import { WorkspacesService } from './services/workspaces.service';
     BillingService,
     CouponsService,
     PlanLimitsService,
+    PlanRemindersService,
     { provide: SepayClient, useClass: FetchSepayClient },
     WorkspaceLogoService,
     MembersService,
@@ -66,6 +68,7 @@ import { WorkspacesService } from './services/workspaces.service';
     WorkspaceAccessService,
     InvitationsService,
     PlanLimitsService,
+    PlanRemindersService,
     BillingService,
     CouponsService,
   ],

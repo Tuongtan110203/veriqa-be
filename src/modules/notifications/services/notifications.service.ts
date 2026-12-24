@@ -17,9 +17,11 @@ const LIMIT = 30;
 export const EVENTS = [
   'run_failed',
   'assigned',
+  'test_activity',
   'bug_activity',
   'ai_finished',
   'workspace',
+  'billing',
 ] as const;
 export type NotificationEvent = (typeof EVENTS)[number];
 export type Preference = {
@@ -119,6 +121,19 @@ export class NotificationsService {
           .catch((e: unknown) =>
             this.log.warn(`"${notice.title}" was not emailed — ${String(e)}`),
           );
+    } catch (e) {
+      this.log.warn(`"${notice.title}" was not sent — ${String(e)}`);
+    }
+  }
+
+  /**
+   * Sends a notice a workspace must get only once, whatever the number of checks or restarts:
+   * `key` names the event and its moment (e.g. "ai-turns-100:2026-12"). Never throws.
+   */
+  async sendOnce(key: string, notice: Notice & { workspaceId: string }) {
+    try {
+      if (await this.repo.claimOnce(notice.workspaceId, key))
+        await this.send(notice);
     } catch (e) {
       this.log.warn(`"${notice.title}" was not sent — ${String(e)}`);
     }

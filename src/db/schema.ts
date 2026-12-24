@@ -2465,6 +2465,19 @@ export const workspaceMembers = pgTable("workspace_members", {
 	primaryKey({ columns: [table.userId, table.workspaceId], name: "workspace_members_pkey"}),
 ]);
 
+export const notificationOnce = pgTable("notification_once", {
+	workspaceId: uuid("workspace_id").notNull(),
+	key: text().notNull(),
+	sentAt: timestamp("sent_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	foreignKey({
+			columns: [table.workspaceId],
+			foreignColumns: [workspaces.id],
+			name: "notification_once_workspace_id_fkey"
+		}).onDelete("cascade"),
+	primaryKey({ columns: [table.key, table.workspaceId], name: "notification_once_pkey"}),
+]);
+
 export const notificationPreferences = pgTable("notification_preferences", {
 	userId: uuid("user_id").notNull(),
 	workspaceId: uuid("workspace_id").notNull(),

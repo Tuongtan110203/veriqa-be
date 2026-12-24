@@ -16,6 +16,7 @@ import { CommentsRepository } from '../repositories/comments.repository';
 import { ResultsRepository } from '../repositories/results.repository';
 import { RunActivityRepository } from '../repositories/run-activity.repository';
 import { RunsService } from './runs.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 
 export { MAX_ATTACHMENT_BYTES };
 export const MAX_ATTACHMENTS_PER_RESULT = 20;
@@ -45,6 +46,7 @@ export class EvidenceService {
     private readonly attachments: AttachmentsRepository,
     private readonly comments: CommentsRepository,
     private readonly storage: FileStorage,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ---- attachments ----
@@ -201,12 +203,23 @@ export class EvidenceService {
     resultId: string,
     body: string,
   ) {
-    await this.runService.get(projectId, runId);
+    const run = await this.runService.get(projectId, runId);
     const test = await this.requireResult(runId, resultId);
     const id = await this.comments.insert(resultId, m.userId, body);
     await this.activity.record(m, runId, 'comment.added', {
       target: testName(test),
       changes: [{ field: 'Comment', from: null, to: clip(body) }],
+    });
+    // whoever runs this test and whoever started the run hear about it
+    await this.notifications.send({
+      projectId,
+      to: [test.assigneeId, run.createdBy?.id],
+      except: m.userId,
+      kind: 'mention',
+      event: 'test_activity',
+      title: 'New comment on a test',
+      body: `${testName(test)} · ${clip(body)}`,
+      href: `/executions/${runId}?project=${projectId}`,
     });
     return this.comments.get(id);
   }

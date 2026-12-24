@@ -6,6 +6,7 @@ import {
   type PullFile,
 } from '../../automation/github-repo-client';
 import { RealtimeService } from '../../realtime/realtime.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { CaseCoverageService } from '../../executions/services/case-coverage.service';
 import type { Membership } from '../../workspaces/roles';
 import {
@@ -49,6 +50,7 @@ export class PrImpactService {
     private readonly github: GithubRepoClient,
     private readonly changes: PrChangeAnalysisService,
     private readonly coverage: CaseCoverageService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Every repository read for pull requests; refused when there is none. */
@@ -302,11 +304,36 @@ export class PrImpactService {
         analyzingSince: new Date().toISOString(),
         analyzeError: null,
       });
-      void this.tracked(projectId, id, () =>
-        this.analyze(m, projectId, id),
-      ).catch((e: unknown) =>
-        this.log.warn(`Analysis of pull request ${id} failed: ${String(e)}`),
-      );
+      // it may take minutes: whoever asked is told when it ends, wherever they are in the app
+      const label = `#${pr.number} ${pr.title}`;
+      const href = `/pull-requests?project=${projectId}&pr=${id}`;
+      void this.tracked(projectId, id, () => this.analyze(m, projectId, id))
+        .then(() =>
+          this.notifications.send({
+            projectId,
+            to: [m.userId],
+            kind: 'ai',
+            event: 'ai_finished',
+            title: 'A pull request was analyzed',
+            body: label,
+            href,
+          }),
+        )
+        .catch(async (e: unknown) => {
+          this.log.warn(`Analysis of pull request ${id} failed: ${String(e)}`);
+          await this.notifications.send({
+            projectId,
+            to: [m.userId],
+            kind: 'ai',
+            event: 'ai_finished',
+            title: 'A pull request could not be analyzed',
+            body: `${label} · ${e instanceof Error ? e.message : String(e)}`.slice(
+              0,
+              400,
+            ),
+            href,
+          });
+        });
     }
     return this.get(projectId, id);
   }

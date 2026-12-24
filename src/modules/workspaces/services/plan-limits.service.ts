@@ -11,6 +11,7 @@ import {
   lowestPlanWith,
   type PlanFeature,
 } from '../plan-features';
+import { NotificationsService } from '../../notifications/services/notifications.service';
 import { BillingRepository } from '../repositories/billing.repository';
 import type { MemberRole } from '../roles';
 import { WorkspaceErrors } from '../workspaces.errors';
@@ -23,7 +24,10 @@ export class PlanLimitsService {
     process.env.NODE_ENV !== 'test' ||
     process.env.ENFORCE_PLAN_LIMITS === 'true';
 
-  constructor(private readonly billing: BillingRepository) {}
+  constructor(
+    private readonly billing: BillingRepository,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   private async effectivePlan(workspaceId: string): Promise<PlanDefinition> {
     const state = await this.billing.workspaceBillingState(workspaceId);
@@ -121,8 +125,49 @@ export class PlanLimitsService {
       : plan.limits.aiTurnsPerMonth;
     const nextWeight = aiTurnWeight(jobKind);
     if (usage.turnsUsed + nextWeight > limit) {
+      void this.warnAiTurns(
+        workspaceId,
+        'used',
+        usage.turnsUsed,
+        limit,
+        plan.name,
+      );
       throw WorkspaceErrors.planLimitReached('aiTurns', limit, plan.name);
     }
+    if (usage.turnsUsed + nextWeight >= limit * 0.8)
+      void this.warnAiTurns(
+        workspaceId,
+        'low',
+        usage.turnsUsed + nextWeight,
+        limit,
+        plan.name,
+      );
+  }
+
+  /** Owners and admins hear once a month that AI turns are running out (80 %) or used up. */
+  private warnAiTurns(
+    workspaceId: string,
+    level: 'low' | 'used',
+    used: number,
+    limit: number,
+    planName: string,
+  ) {
+    const month = new Date().toISOString().slice(0, 7);
+    return this.notifications.sendOnce(
+      `ai-turns-${level === 'used' ? 100 : 80}:${month}`,
+      {
+        workspaceId,
+        roles: ['owner', 'admin'],
+        kind: level === 'used' ? 'fail' : 'info',
+        event: 'billing',
+        title:
+          level === 'used'
+            ? 'AI turns for this month are used up'
+            : 'AI turns for this month are almost used up',
+        body: `${Math.min(used, limit)} of ${limit} turns used · ${planName} plan`,
+        href: '/settings?tab=billing',
+      },
+    );
   }
 
   async assertStorageSlot(workspaceId: string, incomingBytes: number) {

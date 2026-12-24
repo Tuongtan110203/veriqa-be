@@ -33,6 +33,11 @@ export class VisualCaptureService {
   ) {}
 
   /** Never fails the CI upload: the file stays as evidence of the test either way. */
+  /** How many screenshots of a CI run no longer match their approved baseline. */
+  changedInRun(runId: string) {
+    return this.repo.changedOfRun(runId);
+  }
+
   async capture(
     projectId: string,
     runId: string,

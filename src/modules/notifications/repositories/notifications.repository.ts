@@ -17,6 +17,7 @@ import {
 } from '../../../db/database.module';
 import {
   failureClusters,
+  notificationOnce,
   notificationPreferences,
   notifications,
   projectMembers,
@@ -62,6 +63,16 @@ export class NotificationsRepository {
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(and(...where));
+  }
+
+  /** Records that `key` was sent to the workspace; false when it already was. */
+  async claimOnce(workspaceId: string, key: string, db: Executor = this.db) {
+    const rows = await db
+      .insert(notificationOnce)
+      .values({ workspaceId, key })
+      .onConflictDoNothing()
+      .returning({ key: notificationOnce.key });
+    return rows.length > 0;
   }
 
   async insert(rows: (typeof n.$inferInsert)[], db: Executor = this.db) {
