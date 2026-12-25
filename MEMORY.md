@@ -199,6 +199,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Monitored website: up to 200 pages, captured 20 at a time** (user's call; was 20 pages in one 5-minute job; no migration). `visual-check.service.ts`: each
+  batch has its own browser and sign-in; `Places` hands out 2 browsers for the whole server, first come first served, so projects take turns and a check waits
+  instead of 429 (`VISUAL_BUSY` is only for two sign-in tests at once). Time per batch = 2 min + 20 s a page + its extra wait. A batch that times out or
+  crashes loses only its pages; a refused sign-in is tried once, two batches in a row without a screenshot end the check. Hourly schedule ≤ 50 pages (409
+  `VISUAL_HOURLY_TOO_MANY_PAGES`). `GET …/visual/site` returns `limits` and the FE needs it: deploy BE before FE. The Add page dialog has Full page / Screen only under Screen width.
 - 2026-12-25 — **Quarantine and flaky tests are real** (user's call; `0047`, dev + test). A CI result remembers `quarantined`; such results are in none of
   passed/failed/flaky/blocked (runs have their own `quarantined` counter), never fail the run, make no failure group, no alert. The GitHub job still
   turns red: Playwright decides that on the CI machine (docs show a `@quarantine` step with `continue-on-error`; the reporter was not changed).

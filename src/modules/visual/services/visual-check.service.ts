@@ -4,7 +4,10 @@ import { TokenService } from '../../security/token.service';
 import type { Membership } from '../../workspaces/roles';
 import {
   CaptureError,
+  type CaptureLogin,
   type CaptureOutcome,
+  type CaptureTarget,
+  CaptureTimeout,
   PageCapturer,
 } from '../page-capturer';
 import { VisualSiteRepository } from '../repositories/visual-site.repository';
@@ -13,16 +16,54 @@ import { VisualCaptureService } from './visual-capture.service';
 import { VisualSiteService } from './visual-site.service';
 import { VisualService } from './visual.service';
 
-/** Checks running at once on this server; a browser is heavy. */
-const MAX_PARALLEL = 2;
+/** Browsers capturing at once on this server, for all projects together; a browser is heavy. */
+const MAX_BROWSERS = 2;
+/** Pages captured by one browser before it is closed and the next check gets its turn. */
+export const BATCH_SIZE = 20;
+/** A running check this server does not know is taken as dead after this time (its server is gone). */
+const UNKNOWN_CHECK_MS = 10 * 60_000;
 
 type PageError = { page: string; message: string };
+type Target = Awaited<ReturnType<VisualSiteRepository['targets']>>[number];
+type SiteLogin = NonNullable<
+  Awaited<ReturnType<VisualSiteRepository['login']>>
+>;
+
+const toCaptureTarget = (t: Target): CaptureTarget => ({
+  id: t.id,
+  name: t.name,
+  url: t.url,
+  width: t.width,
+  fullPage: t.fullPage,
+  signedIn: t.signedIn,
+  waitMs: t.waitMs,
+});
+
+/** Hands out a fixed number of places, first come first served. */
+class Places {
+  private readonly waiting: (() => void)[] = [];
+  constructor(private free: number) {}
+
+  /** Waits for a place; call the result once to give it back. */
+  async take() {
+    if (this.free > 0) this.free--;
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    return () => {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.free++;
+    };
+  }
+}
 
 /** "Check now": open the website, capture every watched page, compare each with its baseline. */
 @Injectable()
 export class VisualCheckService implements OnApplicationBootstrap {
   private readonly log = new Logger(VisualCheckService.name);
-  private running = 0;
+  private readonly browsers = new Places(MAX_BROWSERS);
+  /** checks this server is working on */
+  private readonly active = new Set<string>();
+  private tryingSignIn = false;
 
   constructor(
     private readonly repo: VisualSiteRepository,
@@ -45,20 +86,28 @@ export class VisualCheckService implements OnApplicationBootstrap {
       this.repo.login(projectId),
     ]);
     if (!targets.length) throw VisualErrors.noTargets();
-    if (await this.repo.runningCheck(projectId))
+    const running = await this.repo.runningCheck(projectId);
+    if (
+      running &&
+      (this.active.has(running.id) ||
+        Date.now() - Date.parse(running.startedAt) < UNKNOWN_CHECK_MS)
+    )
       throw VisualErrors.checkRunning();
-    if (this.running >= MAX_PARALLEL) throw VisualErrors.busy();
     // an address that became invalid since it was saved (DNS changed) is refused before a browser starts
     if (login) await this.site.assertUrl(login.loginUrl);
-    for (const t of targets) await this.site.assertUrl(t.url);
+    // once per site: 200 pages usually share one host
+    const sites = new Map(targets.map((t) => [new URL(t.url).origin, t.url]));
+    for (const url of sites.values()) await this.site.assertUrl(url);
 
     const id = await this.repo.createCheck({
       projectId,
       total: targets.length,
       triggeredBy: m.userId,
     });
-    this.running++;
-    void this.run(id, projectId).finally(() => this.running--);
+    this.active.add(id);
+    void this.run(id, projectId, targets, login)
+      .catch((e: unknown) => this.log.error(`Visual check ${id} was lost`, e))
+      .finally(() => this.active.delete(id));
     return this.get(projectId, id);
   }
 
@@ -67,21 +116,12 @@ export class VisualCheckService implements OnApplicationBootstrap {
     const login = await this.repo.login(projectId);
     if (!login) throw VisualErrors.noLogin();
     await this.site.assertUrl(login.loginUrl);
-    if (this.running >= MAX_PARALLEL) throw VisualErrors.busy();
-    this.running++;
+    // has a browser of its own: it must answer in seconds, also while long checks run
+    if (this.tryingSignIn) throw VisualErrors.busy();
+    this.tryingSignIn = true;
     try {
       await this.capturer.capture(
-        {
-          login: {
-            url: login.loginUrl,
-            username: login.username,
-            password: this.tokens.decrypt(login.passwordEncrypted),
-            usernameSelector: login.usernameSelector,
-            passwordSelector: login.passwordSelector,
-            submitSelector: login.submitSelector,
-          },
-          targets: [],
-        },
+        { login: this.captureLogin(login), targets: [] },
         () => Promise.resolve(),
       );
       return { ok: true };
@@ -89,7 +129,7 @@ export class VisualCheckService implements OnApplicationBootstrap {
       if (e instanceof CaptureError) throw VisualErrors.loginFailed(e.message);
       throw e;
     } finally {
-      this.running--;
+      this.tryingSignIn = false;
     }
   }
 
@@ -122,41 +162,79 @@ export class VisualCheckService implements OnApplicationBootstrap {
     return this.get(projectId, id);
   }
 
-  private async run(id: string, projectId: string) {
+  /**
+   * Pages are captured in batches, each in a browser of its own: one slow page or a crash costs its batch,
+   * not the check, and checks of other projects get their turn in between.
+   */
+  private async run(
+    id: string,
+    projectId: string,
+    targets: Target[],
+    saved: SiteLogin | undefined,
+  ) {
     const errors: PageError[] = [];
     let done = 0;
+    // only what the screen shows meanwhile: the outcome is written at the end
+    const progress = () =>
+      this.repo
+        .updateCheck(id, { done, errors })
+        .catch((e: unknown) =>
+          this.log.warn(`Progress not saved — ${String(e)}`),
+        );
     try {
-      const [targets, login] = await Promise.all([
-        this.repo.targets(projectId),
-        this.repo.login(projectId),
-      ]);
-      await this.capturer.capture(
-        {
-          login: login && {
-            url: login.loginUrl,
-            username: login.username,
-            password: this.tokens.decrypt(login.passwordEncrypted),
-            usernameSelector: login.usernameSelector,
-            passwordSelector: login.passwordSelector,
-            submitSelector: login.submitSelector,
-          },
-          targets: targets.map((t) => ({
-            id: t.id,
-            name: t.name,
-            url: t.url,
-            width: t.width,
-            fullPage: t.fullPage,
-            signedIn: t.signedIn,
-            waitMs: t.waitMs,
-          })),
-        },
-        async (o) => {
-          done++;
-          const message = await this.keep(projectId, id, o);
-          if (message) errors.push({ page: o.target.name, message });
-          await this.repo.updateCheck(id, { done, errors });
-        },
-      );
+      const login = this.captureLogin(saved);
+      // the sign-in (or the site, when it needs none) worked at least once in this check
+      let reached = false;
+      let emptyInARow = 0;
+      for (let from = 0; from < targets.length; from += BATCH_SIZE) {
+        const batch = targets.slice(from, from + BATCH_SIZE);
+        const seen = new Set<string>();
+        let shots = 0;
+        const release = await this.browsers.take();
+        try {
+          // deleted together with its project while it waited
+          if (!(await this.repo.check(projectId, id))) return;
+          await this.capturer.capture(
+            { login, targets: batch.map(toCaptureTarget) },
+            async (o) => {
+              seen.add(o.target.id);
+              if (o.png) {
+                shots++;
+                if (!login || o.target.signedIn) reached = true;
+              }
+              const message = await this.keep(projectId, id, o);
+              if (message) errors.push({ page: o.target.name, message });
+              done++;
+              await progress();
+            },
+          );
+          emptyInARow = 0;
+        } catch (e) {
+          if (!(e instanceof CaptureError)) throw e;
+          emptyInARow = shots ? 0 : emptyInARow + 1;
+          // A refused sign-in is not tried again and again (accounts get locked), and a site that
+          // gives nothing twice is down: the check ends here. Otherwise only this batch is short.
+          if (
+            emptyInARow > 1 ||
+            (!reached && !(e instanceof CaptureTimeout)) ||
+            (!done && targets.length <= BATCH_SIZE)
+          )
+            throw e;
+          for (const t of batch.filter((x) => !seen.has(x.id))) {
+            errors.push({
+              page: t.name,
+              message:
+                e instanceof CaptureTimeout
+                  ? 'Not captured: the pages before it took too long.'
+                  : e.message,
+            });
+            done++;
+          }
+          await progress();
+        } finally {
+          release();
+        }
+      }
       await this.repo.updateCheck(id, {
         status: 'done',
         done,
@@ -189,6 +267,19 @@ export class VisualCheckService implements OnApplicationBootstrap {
       });
       await this.tell(projectId, 'The website check failed', message);
     }
+  }
+
+  private captureLogin(login: SiteLogin | undefined): CaptureLogin | null {
+    return login
+      ? {
+          url: login.loginUrl,
+          username: login.username,
+          password: this.tokens.decrypt(login.passwordEncrypted),
+          usernameSelector: login.usernameSelector,
+          passwordSelector: login.passwordSelector,
+          submitSelector: login.submitSelector,
+        }
+      : null;
   }
 
   private tell(projectId: string, title: string, body: string) {

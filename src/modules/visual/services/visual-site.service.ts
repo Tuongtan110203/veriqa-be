@@ -12,7 +12,9 @@ import { VisualSiteRepository } from '../repositories/visual-site.repository';
 import { assertAllowedUrl, UrlNotAllowed } from '../url-guard';
 import { VisualErrors } from '../visual.errors';
 
-export const MAX_TARGETS = 20;
+export const MAX_TARGETS = 200;
+/** Every page is captured 24 times a day on an hourly schedule: only for a small site. */
+export const MAX_HOURLY_TARGETS = 50;
 
 /** The pages of a project's website that Veriqa watches, and how it signs in to them. */
 @Injectable()
@@ -65,6 +67,7 @@ export class VisualSiteService {
           }
         : null,
       allowsPrivateHosts: this.config.allowPrivateHosts,
+      limits: { targets: MAX_TARGETS, hourlyTargets: MAX_HOURLY_TARGETS },
     };
   }
 
@@ -94,11 +97,16 @@ export class VisualSiteService {
 
   async addTarget(projectId: string, dto: CreateTargetDto) {
     await this.assertUrl(dto.url);
-    if ((await this.repo.countTargets(projectId)) >= MAX_TARGETS)
+    const [targets, schedule] = await Promise.all([
+      this.repo.targets(projectId),
+      this.repo.schedule(projectId),
+    ]);
+    if (targets.length >= MAX_TARGETS)
       throw VisualErrors.tooManyTargets(MAX_TARGETS);
-    if (await this.repo.nameTaken(projectId, dto.name))
+    if (schedule?.everyHours === 1 && targets.length >= MAX_HOURLY_TARGETS)
+      throw VisualErrors.hourlyTooMany(MAX_HOURLY_TARGETS);
+    if (targets.some((t) => t.name === dto.name))
       throw VisualErrors.nameTaken();
-    const targets = await this.repo.targets(projectId);
     await this.repo.addTarget({
       projectId,
       name: dto.name,
@@ -107,7 +115,8 @@ export class VisualSiteService {
       fullPage: dto.fullPage ?? true,
       signedIn: dto.signedIn ?? true,
       waitMs: dto.waitMs ?? 1000,
-      position: targets.length,
+      // after the last one, also when pages in between were removed
+      position: (targets.at(-1)?.position ?? -1) + 1,
     });
     return this.get(projectId);
   }

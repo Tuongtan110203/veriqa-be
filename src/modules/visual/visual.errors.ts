@@ -56,6 +56,13 @@ export const VisualErrors = {
       'VISUAL_TOO_MANY_TARGETS',
       `A project can watch up to ${max} pages.`,
     ),
+  hourlyTooMany: (max: number) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'VISUAL_HOURLY_TOO_MANY_PAGES',
+      `Checking every hour works with up to ${max} pages. Check every day or every week to watch more.`,
+      { max },
+    ),
   passwordRequired: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,
@@ -80,7 +87,7 @@ export const VisualErrors = {
     new AppException(
       HttpStatus.TOO_MANY_REQUESTS,
       'VISUAL_BUSY',
-      'Too many checks are running right now. Try again in a minute.',
+      'Another sign-in is being tried right now. Try again in a minute.',
     ),
   noLogin: () =>
     new AppException(

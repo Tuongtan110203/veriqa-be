@@ -6,6 +6,7 @@ import {
   type CaptureJob,
   CaptureError,
   type CaptureOutcome,
+  CaptureTimeout,
   type CaptureTarget,
   PageCapturer,
 } from './page-capturer';
@@ -18,7 +19,12 @@ import {
   signIn,
 } from './browser';
 
-const JOB_TIMEOUT = 5 * 60_000;
+/** Time for the browser to start and sign in, then for each page on average (plus the wait it asks for). */
+const BASE_TIMEOUT = 2 * 60_000;
+const PAGE_TIMEOUT = 20_000;
+export const jobTimeout = (targets: Pick<CaptureTarget, 'waitMs'>[]) =>
+  targets.reduce((sum, t) => sum + PAGE_TIMEOUT + t.waitMs, BASE_TIMEOUT);
+
 const VIEWPORT_HEIGHT = 900;
 /** Same site and path; the query and fragment do not make it another page. */
 function sameAddress(a: string, b: string) {
@@ -45,7 +51,11 @@ export class PlaywrightPageCapturer extends PageCapturer {
     onShot: (outcome: CaptureOutcome) => Promise<void>,
   ) {
     const browser = await launchBrowser(this.config);
-    const timer = setTimeout(() => void browser.close(), JOB_TIMEOUT);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void browser.close();
+    }, jobTimeout(job.targets));
     try {
       const context = await browser.newContext({
         viewport: { width: 1366, height: VIEWPORT_HEIGHT },
@@ -60,13 +70,21 @@ export class PlaywrightPageCapturer extends PageCapturer {
       const passwordField =
         job.login?.passwordSelector ?? 'input[type=password]';
       const visit = async (target: CaptureTarget, guard: string | null) => {
+        // closing takes a moment: pages after this one were not even tried
+        if (timedOut) throw new CaptureTimeout();
         if (!browser.isConnected())
-          throw new CaptureError('The check took too long and was stopped.');
+          throw new CaptureError('The browser stopped.');
+        let png: Buffer;
         try {
-          await onShot({ target, png: await this.shoot(page, target, guard) });
+          png = await this.shoot(page, target, guard);
         } catch (e) {
-          await onShot({ target, error: shortError(e) });
+          await onShot({
+            target,
+            error: timedOut ? 'The page took too long to load.' : shortError(e),
+          });
+          return;
         }
+        await onShot({ target, png });
       };
 
       // pages a visitor sees before signing in (the login page) are captured first, as that visitor
@@ -79,6 +97,7 @@ export class PlaywrightPageCapturer extends PageCapturer {
       for (const target of signedIn)
         await visit(target, job.login ? passwordField : null);
     } catch (e) {
+      if (timedOut) throw new CaptureTimeout();
       if (e instanceof CaptureError) throw e;
       throw new CaptureError(`The browser stopped: ${shortError(e)}`);
     } finally {

@@ -7,7 +7,9 @@ import {
 import { Roles } from '../../workspaces/roles';
 import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
 import { VisualSiteRepository } from '../repositories/visual-site.repository';
+import { VisualErrors } from '../visual.errors';
 import { VisualCheckService } from './visual-check.service';
+import { MAX_HOURLY_TARGETS } from './visual-site.service';
 
 const TICK_MS = 60_000;
 
@@ -38,8 +40,13 @@ export class VisualScheduleService
   }
 
   async set(projectId: string, userId: string, every: ScheduleEvery) {
-    if (every === 'off') await this.repo.deleteSchedule(projectId);
-    else await this.repo.saveSchedule(projectId, EVERY_HOURS[every], userId);
+    if (every === 'off') return this.repo.deleteSchedule(projectId);
+    if (
+      every === 'hourly' &&
+      (await this.repo.countTargets(projectId)) > MAX_HOURLY_TARGETS
+    )
+      throw VisualErrors.hourlyTooMany(MAX_HOURLY_TARGETS);
+    await this.repo.saveSchedule(projectId, EVERY_HOURS[every], userId);
   }
 
   /** Starts the checks that are due. One that cannot start is tried again at its next time. */

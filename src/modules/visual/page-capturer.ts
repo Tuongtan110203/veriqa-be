@@ -35,6 +35,13 @@ export type CaptureJob = {
 /** The whole job cannot go on (the site refused the sign-in, the browser is missing). Shown to the user as is. */
 export class CaptureError extends Error {}
 
+/** The time for this job ran out; the pages reported so far are good. */
+export class CaptureTimeout extends CaptureError {
+  constructor() {
+    super('The check took too long and was stopped.');
+  }
+}
+
 export abstract class PageCapturer {
   /** Reports each page as soon as it has been captured, so progress can be shown. */
   abstract capture(

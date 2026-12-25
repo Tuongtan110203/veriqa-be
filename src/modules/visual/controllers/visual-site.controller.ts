@@ -71,6 +71,7 @@ export class VisualSiteController {
   @ApiOperation({
     summary: 'Check the website on a timer, or stop doing so (member+)',
   })
+  @ApiResponse({ status: 409, description: 'VISUAL_HOURLY_TOO_MANY_PAGES' })
   async schedule(
     @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
@@ -106,6 +107,7 @@ export class VisualSiteController {
     description: 'VISUAL_NO_LOGIN',
   })
   @ApiResponse({ status: 422, description: 'VISUAL_LOGIN_FAILED' })
+  @ApiResponse({ status: 429, description: 'VISUAL_BUSY' })
   testLogin(@Param('projectId') projectId: string) {
     return this.checks.testLogin(projectId);
   }
@@ -125,7 +127,10 @@ export class VisualSiteController {
     status: 400,
     description: 'VISUAL_URL_NOT_ALLOWED · VISUAL_TOO_MANY_TARGETS',
   })
-  @ApiResponse({ status: 409, description: 'VISUAL_TARGET_NAME_TAKEN' })
+  @ApiResponse({
+    status: 409,
+    description: 'VISUAL_TARGET_NAME_TAKEN · VISUAL_HOURLY_TOO_MANY_PAGES',
+  })
   addTarget(
     @Param('projectId') projectId: string,
     @Body() dto: CreateTargetDto,
@@ -171,7 +176,6 @@ export class VisualSiteController {
     status: 409,
     description: 'VISUAL_NO_TARGETS · VISUAL_CHECK_RUNNING',
   })
-  @ApiResponse({ status: 429, description: 'VISUAL_BUSY' })
   start(
     @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,

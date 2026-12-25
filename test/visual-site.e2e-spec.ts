@@ -4,6 +4,7 @@ import {
   CaptureError,
   type CaptureJob,
   type CaptureOutcome,
+  CaptureTimeout,
   PageCapturer,
 } from '../src/modules/visual/page-capturer';
 import { VisualScheduleService } from '../src/modules/visual/services/visual-schedule.service';
@@ -35,6 +36,8 @@ function png(
   return PNG.sync.write(img, { filterType: 0 });
 }
 
+const BLANK = png(400, 300);
+
 /** A browser that is not there: pages come from `pages`, and a job can be held back or made to fail. */
 class FakeBrowser extends PageCapturer {
   readonly jobs: CaptureJob[] = [];
@@ -42,17 +45,40 @@ class FakeBrowser extends PageCapturer {
   failPages = new Set<string>();
   loginError: string | null = null;
   gate: Promise<void> | null = null;
+  /** Runs before the pages of the n-th job are captured; may report pages itself and throw. */
+  before: ((n: number, job: CaptureJob) => Promise<void> | void) | null = null;
+  /** jobs (by number) that run out of time after this many pages */
+  timeoutAfter = new Map<number, number>();
+  open = 0;
+  mostOpen = 0;
 
   async capture(job: CaptureJob, onShot: (o: CaptureOutcome) => Promise<void>) {
-    this.jobs.push(job);
-    await this.gate;
-    if (this.loginError && job.login) throw new CaptureError(this.loginError);
-    for (const target of job.targets)
+    const n = this.jobs.push(job);
+    this.mostOpen = Math.max(this.mostOpen, ++this.open);
+    try {
+      await this.gate;
+      await this.before?.(n, job);
+      if (this.loginError && job.login) throw new CaptureError(this.loginError);
+      const limit = this.timeoutAfter.get(n) ?? Infinity;
+      await this.shoot(job, limit, onShot);
+    } finally {
+      this.open--;
+    }
+  }
+
+  private async shoot(
+    job: CaptureJob,
+    limit: number,
+    onShot: (o: CaptureOutcome) => Promise<void>,
+  ) {
+    for (const [i, target] of job.targets.entries()) {
+      if (i >= limit) throw new CaptureTimeout();
       await onShot(
         this.failPages.has(target.name)
           ? { target, error: 'The page did not load.' }
-          : { target, png: this.pages.get(target.name) ?? png(400, 300) },
+          : { target, png: this.pages.get(target.name) ?? BLANK },
       );
+    }
   }
 }
 
@@ -75,6 +101,10 @@ describe('Visual site checks (e2e)', () => {
     browser.failPages.clear();
     browser.loginError = null;
     browser.gate = null;
+    browser.before = null;
+    browser.timeoutAfter.clear();
+    browser.open = 0;
+    browser.mostOpen = 0;
   });
 
   async function setup() {
@@ -127,6 +157,14 @@ describe('Visual site checks (e2e)', () => {
         ...extra,
       })
       .expect(201);
+  }
+
+  /** Watches `n` more pages at once: "Page 001"… */
+  async function fill(c: Ctx, n: number) {
+    await t.db.execute(sql`
+      insert into visual_targets (project_id, name, url, width, position)
+      select ${c.projectId}, 'Page ' || lpad(i::text, 3, '0'), ${PUBLIC} || '/p/' || i, 400, i
+      from generate_series(1, ${n}::int) i`);
   }
 
   type Check = {
@@ -275,11 +313,17 @@ describe('Visual site checks (e2e)', () => {
       .expect(400);
     await req(c, 'patch', `/targets/not-a-uuid`).send({}).expect(404);
 
-    for (let i = 2; i <= 20; i++) await addPage(c, `Page ${i}`);
+    expect(list.body.data.limits).toEqual({ targets: 200, hourlyTargets: 50 });
+    await fill(c, 198);
+    await add({ name: 'Number 200', url: PUBLIC }).expect(201);
     const full = await add({ name: 'One more', url: PUBLIC }).expect(400);
     expect((full.body as ErrorBody).error.code).toBe('VISUAL_TOO_MANY_TARGETS');
     await req(c, 'delete', `/targets/${id}`).expect(200);
-    await add({ name: 'One more', url: PUBLIC }).expect(201);
+    const second = (await req(c, 'get', '')).body.data.targets[1].id as string;
+    await req(c, 'delete', `/targets/${second}`).expect(200);
+    // a new page goes to the end of the list
+    const added = await add({ name: 'One more', url: PUBLIC }).expect(201);
+    expect(added.body.data.targets.at(-1).name).toBe('One more');
   });
 
   it('checks the pages, keeps what each one looked like and reports problems', async () => {
@@ -361,6 +405,176 @@ describe('Visual site checks (e2e)', () => {
       404,
     );
     await req(c, 'get', '/checks/not-a-uuid').expect(404);
+  });
+
+  it('captures many pages in batches of 20, each in a browser of its own', async () => {
+    const c = await setup();
+    await fill(c, 45);
+    await req(c, 'put', '/login')
+      .send({ loginUrl: `${PUBLIC}/login`, username: 'qa', password: 'x' })
+      .expect(200);
+    const check = await runCheck(c);
+    expect(check).toMatchObject({
+      status: 'done',
+      total: 45,
+      done: 45,
+      errors: [],
+    });
+    expect(check.outcomes.new).toBe(45);
+    expect(browser.jobs.map((j) => j.targets.length)).toEqual([20, 20, 5]);
+    expect(browser.jobs.every((j) => j.login?.password === 'x')).toBe(true);
+    expect(
+      new Set(browser.jobs.flatMap((j) => j.targets.map((x) => x.name))).size,
+    ).toBe(45);
+  });
+
+  it('loses only the pages of a batch that ran out of time or crashed', async () => {
+    const c = await setup();
+    await fill(c, 45);
+    browser.timeoutAfter.set(1, 18);
+    browser.before = (n) => {
+      if (n === 2) throw new CaptureError('The browser stopped: crashed');
+    };
+    const check = await runCheck(c);
+    expect(browser.jobs).toHaveLength(3);
+    expect(check).toMatchObject({ status: 'done', total: 45, done: 45 });
+    expect(check.outcomes.new).toBe(23);
+    expect(check.errors).toHaveLength(22);
+    expect(check.errors.slice(0, 3)).toEqual([
+      {
+        page: 'Page 019',
+        message: 'Not captured: the pages before it took too long.',
+      },
+      {
+        page: 'Page 020',
+        message: 'Not captured: the pages before it took too long.',
+      },
+      { page: 'Page 021', message: 'The browser stopped: crashed' },
+    ]);
+  });
+
+  it('stops early when the sign-in is refused or the site gives nothing', async () => {
+    const c = await setup();
+    await fill(c, 60);
+    await req(c, 'put', '/login')
+      .send({ loginUrl: `${PUBLIC}/login`, username: 'qa', password: 'x' })
+      .expect(200);
+    // tried once: more wrong attempts could lock the customer's account
+    browser.loginError = 'Sign-in failed.';
+    expect(await runCheck(c)).toMatchObject({
+      status: 'failed',
+      error: 'Sign-in failed.',
+      done: 0,
+    });
+    expect(browser.jobs).toHaveLength(1);
+
+    // two batches in a row without one screenshot
+    browser.jobs.length = 0;
+    browser.loginError = null;
+    for (const n of [1, 2, 3]) browser.timeoutAfter.set(n, 0);
+    expect(await runCheck(c)).toMatchObject({
+      status: 'failed',
+      error: 'The check took too long and was stopped.',
+      done: 20,
+    });
+    expect(browser.jobs).toHaveLength(2);
+    // the next check starts normally: no browser place was lost
+    browser.timeoutAfter.clear();
+    expect(await runCheck(c)).toMatchObject({ status: 'done', done: 60 });
+  });
+
+  it('shares two browsers between projects, batch by batch', async () => {
+    const c = await setup();
+    await fill(c, 45);
+    const others: Ctx[] = [];
+    for (const key of ['TWO', 'SIX']) {
+      const res = await t
+        .http()
+        .post(`/workspaces/${c.owner.workspaceId}/projects`)
+        .set('Cookie', c.owner.cookie)
+        .send({ key, name: key })
+        .expect(201);
+      const projectId = res.body.data.id as string;
+      const o = { ...c, projectId, url: `/projects/${projectId}/visual/site` };
+      await fill(o, 45);
+      others.push(o);
+    }
+    let release!: () => void;
+    browser.gate = new Promise((r) => (release = r));
+    const all = [c, ...others];
+    const ids: string[] = [];
+    // the third one is not refused: it waits for its turn
+    for (const x of all)
+      ids.push(
+        (await req(x, 'post', '/checks').expect(202)).body.data.id as string,
+      );
+    for (let i = 0; i < 100 && browser.jobs.length < 2; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    expect(browser.jobs).toHaveLength(2);
+
+    // still running after ten minutes: a second one is refused all the same
+    await t.db.execute(
+      sql`update visual_checks set started_at = now() - interval '1 hour'`,
+    );
+    const again = await req(c, 'post', '/checks').expect(409);
+    expect((again.body as ErrorBody).error.code).toBe('VISUAL_CHECK_RUNNING');
+
+    // trying a sign-in does not wait for the checks, one at a time
+    await req(c, 'put', '/login')
+      .send({ loginUrl: `${PUBLIC}/login`, username: 'qa', password: 'x' })
+      .expect(200);
+    const checksGate = browser.gate;
+    let letSignIn!: () => void;
+    browser.gate = new Promise((r) => (letSignIn = r));
+    const trying = req(c, 'post', '/login/test').then((r) => r);
+    for (let i = 0; i < 100 && browser.jobs.length < 3; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    const busy = await req(c, 'post', '/login/test').expect(429);
+    expect((busy.body as ErrorBody).error.code).toBe('VISUAL_BUSY');
+    letSignIn();
+    expect((await trying).status).toBe(200);
+    browser.gate = checksGate;
+    browser.mostOpen = 0;
+    browser.jobs.length = 2;
+
+    release();
+    for (const [i, x] of all.entries())
+      for (let n = 0; n < 600; n++) {
+        const r = await req(x, 'get', `/checks/${ids[i]}`).expect(200);
+        if (r.body.data.status === 'running') {
+          await new Promise((y) => setTimeout(y, 30));
+          continue;
+        }
+        expect(r.body.data).toMatchObject({ status: 'done', done: 45 });
+        break;
+      }
+    expect(browser.jobs).toHaveLength(9);
+    expect(browser.mostOpen).toBe(2);
+    // the waiting project got a browser before the first ones went on
+    expect(browser.jobs[2].targets).toHaveLength(20);
+    expect(browser.jobs[2].login).toBeNull();
+    const waiting = await req(others[1], 'get', '').expect(200);
+    expect(browser.jobs[2].targets[0].id).toBe(waiting.body.data.targets[0].id);
+  });
+
+  it('checks every hour only up to 50 pages', async () => {
+    const c = await setup();
+    const every = (v: string) => req(c, 'put', '/schedule').send({ every: v });
+    const code = (r: { body: unknown }) => (r.body as ErrorBody).error.code;
+    await fill(c, 50);
+    await every('hourly').expect(200);
+    const more = { name: 'Page 51', url: PUBLIC };
+    const full = await req(c, 'post', '/targets').send(more).expect(409);
+    expect(code(full)).toBe('VISUAL_HOURLY_TOO_MANY_PAGES');
+    await every('daily').expect(200);
+    await req(c, 'post', '/targets').send(more).expect(201);
+    expect(code(await every('hourly').expect(409))).toBe(
+      'VISUAL_HOURLY_TOO_MANY_PAGES',
+    );
+    // refused: the schedule stays as it was
+    expect((await req(c, 'get', '')).body.data.schedule.every).toBe('daily');
+    await every('weekly').expect(200);
+    await every('off').expect(200);
   });
 
   it('reports a bug from a page Veriqa captured itself, where no test is involved', async () => {

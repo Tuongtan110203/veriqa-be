@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -149,18 +149,13 @@ export class VisualSiteRepository {
       .limit(limit);
   }
 
-  /** A check still running (older ones are taken as dead: the server may have restarted). */
+  /** The newest check of the project that has not ended. */
   async runningCheck(projectId: string, db: Executor = this.db) {
     const [row] = await db
-      .select({ id: c.id })
+      .select({ id: c.id, startedAt: c.startedAt })
       .from(c)
-      .where(
-        and(
-          eq(c.projectId, projectId),
-          eq(c.status, 'running'),
-          gte(c.startedAt, new Date(Date.now() - 10 * 60_000).toISOString()),
-        ),
-      )
+      .where(and(eq(c.projectId, projectId), eq(c.status, 'running')))
+      .orderBy(desc(c.startedAt))
       .limit(1);
     return row;
   }
