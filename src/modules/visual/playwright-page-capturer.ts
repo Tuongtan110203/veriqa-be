@@ -18,6 +18,7 @@ import {
   shortError,
   signIn,
 } from './browser';
+import { maxHeight, showWholePage } from './whole-page';
 
 /** Time for the browser to start and sign in, then for each page on average (plus the wait it asks for). */
 const BASE_TIMEOUT = 2 * 60_000;
@@ -35,6 +36,15 @@ function sameAddress(a: string, b: string) {
   } catch {
     return false;
   }
+}
+
+/** A page longer than the comparison takes is cut there instead of being refused. */
+async function tooTall(page: Page, width: number) {
+  const height = await page.evaluate(
+    () => document.documentElement.scrollHeight,
+  );
+  const limit = maxHeight(width);
+  return height > limit ? { x: 0, y: 0, width, height: limit } : undefined;
 }
 
 @Injectable()
@@ -131,9 +141,14 @@ export class PlaywrightPageCapturer extends PageCapturer {
       (await page.locator(passwordField).first().isVisible())
     )
       throw new Error('The site sent us back to its sign-in page.');
+    if (target.fullPage) await showWholePage(page, target.width);
+    const clip = target.fullPage
+      ? await tooTall(page, target.width)
+      : undefined;
     return page.screenshot({
       type: 'png',
       fullPage: target.fullPage,
+      clip,
       animations: 'disabled',
       caret: 'hide',
     });

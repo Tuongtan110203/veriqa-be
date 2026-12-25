@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Full page = everything on one sheet** (user's call). `visual/whole-page.ts` gives tall scrolling panels (≥ 40 % of the screen; not dialogs, small
+  boxes, textareas) the height of their content before the screenshot; panels out of the flow get a taller window, undone when it does not help. Images are cut at
+  16,000 px (Chromium fails above 16,384). Pages of this kind approved before show as changed once. Real-browser test: `test/page-capturer.e2e-spec.ts`.
 - 2026-12-25 — **Monitored website: up to 200 pages, captured 20 at a time** (user's call; was 20 pages in one 5-minute job; no migration). `visual-check.service.ts`: each
   batch has its own browser and sign-in; `Places` hands out 2 browsers for the whole server, first come first served, so projects take turns and a check waits
   instead of 429 (`VISUAL_BUSY` is only for two sign-in tests at once). Time per batch = 2 min + 20 s a page + its extra wait. A batch that times out or
