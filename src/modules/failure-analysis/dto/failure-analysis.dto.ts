@@ -207,7 +207,19 @@ export class AnalyzeRunDto {
   reanalyze?: boolean;
 }
 
+export const FLAKY_STATES = ['active', 'quarantined', 'ready', 'mine'] as const;
+export type FlakyState = (typeof FLAKY_STATES)[number];
+
 export class ListFlakyTestsQuery {
+  @ApiPropertyOptional({
+    enum: FLAKY_STATES,
+    description:
+      'active = not quarantined, ready = quarantined and stable again, mine = assigned to me',
+  })
+  @IsOptional()
+  @IsIn(FLAKY_STATES)
+  state?: FlakyState;
+
   @ApiPropertyOptional({ example: 0.1 })
   @IsOptional()
   @Type(() => Number)
@@ -235,6 +247,17 @@ export class ListFlakyTestsQuery {
   @Min(1)
   @Max(100)
   pageSize = 20;
+}
+
+export class UpdateFlakyTestDto {
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description: 'Who takes care of the test; null = nobody',
+  })
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  assigneeId!: string | null;
 }
 
 export class QuarantineCaseDto {
@@ -265,10 +288,25 @@ export class AssistantChatDto {
 }
 
 export class UpdateFailureSettingsDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
       'When a CI run finishes with failures, also explain the new groups with AI (spends AI turns, in the name of the admin who switched it on)',
   })
+  @ValidateIf(
+    (o: UpdateFailureSettingsDto) => o.autoAnalyzeWithAi !== undefined,
+  )
   @IsBoolean()
-  autoAnalyzeWithAi!: boolean;
+  autoAnalyzeWithAi?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'New groups the AI explains by itself per CI run',
+    minimum: 1,
+    maximum: 50,
+    default: 10,
+  })
+  @ValidateIf((o: UpdateFailureSettingsDto) => o.maxGroupsPerRun !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxGroupsPerRun?: number;
 }

@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
@@ -26,7 +27,11 @@ import {
   type Membership,
   RequireRole,
 } from '../../workspaces/roles';
-import { CreateExplorationDto } from '../dto/explorer.dto';
+import {
+  CreateExplorationDto,
+  ListExplorationsQuery,
+} from '../dto/explorer.dto';
+import { WithMeta } from '../../../common/http/api-response';
 import { ExplorerErrors } from '../explorer.errors';
 import { ExplorerService } from '../services/explorer.service';
 import { RequireFeature } from '../../workspaces/plan-features';
@@ -49,8 +54,20 @@ export class ExplorerController {
 
   @Get()
   @ApiOperation({ summary: 'Explorations, newest first (any member)' })
-  list(@Param('projectId') projectId: string) {
-    return this.explorer.list(projectId);
+  async list(
+    @Param('projectId') projectId: string,
+    @Query() q: ListExplorationsQuery,
+  ) {
+    const { items, total } = await this.explorer.list(
+      projectId,
+      q.page,
+      q.pageSize,
+    );
+    return new WithMeta(items, {
+      page: q.page ?? 1,
+      pageSize: q.pageSize ?? 50,
+      total,
+    });
   }
 
   @Post()

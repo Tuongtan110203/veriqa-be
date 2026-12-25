@@ -142,6 +142,7 @@ export class ProjectAttentionRepository {
           isNotNull(testResults.testCaseId),
           isNull(testCases.deletedAt),
           inArray(testResults.status, [...EXECUTED]),
+          eq(testResults.quarantined, false),
           gte(testResults.createdAt, since),
         ),
       )

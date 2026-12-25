@@ -85,9 +85,15 @@ export class HealingService {
   }
 
   // ── reading ──
-  async list(projectId: string, status?: HealStatus[]) {
+  /** The number of pages follows from `counts` (of the chosen status, or all together). */
+  async list(
+    projectId: string,
+    status?: HealStatus[],
+    page = 1,
+    pageSize = PAGE_SIZE,
+  ) {
     const [items, counts] = await Promise.all([
-      this.repo.list(projectId, status, PAGE_SIZE),
+      this.repo.list(projectId, status, { page, pageSize }),
       this.repo.counts(projectId),
     ]);
     return {

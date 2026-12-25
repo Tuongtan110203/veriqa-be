@@ -56,8 +56,8 @@ export class ExplorerService implements OnApplicationBootstrap {
     );
   }
 
-  list(projectId: string) {
-    return this.repo.list(projectId, LIST_LIMIT);
+  list(projectId: string, page = 1, pageSize = LIST_LIMIT) {
+    return this.repo.list(projectId, { page, pageSize });
   }
 
   async get(projectId: string, id: string) {

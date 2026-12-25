@@ -208,6 +208,7 @@ export const testRuns = pgTable("test_runs", {
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	testPlanId: uuid("test_plan_id"),
 	runGroupId: uuid("run_group_id"),
+	quarantined: integer().default(0).notNull(),
 }, (table) => [
 	index("test_runs_active_idx").using("btree", table.status.asc().nullsLast().op("enum_ops")).where(sql`(status = ANY (ARRAY['queued'::run_status, 'running'::run_status]))`),
 	index("test_runs_group_idx").using("btree", table.runGroupId.asc().nullsLast().op("uuid_ops")).where(sql`(run_group_id IS NOT NULL)`),
@@ -505,6 +506,7 @@ export const projects = pgTable("projects", {
 	customStatuses: jsonb("custom_statuses").default({"failed":["Expected error","Known issue","Dependent defect"],"passed":["Expected behaviour","Management decision","Minor issue"],"skipped":["Blocked","Obsolete","Missing implementation","Unexecuted","Not ready","No time"]}).notNull(),
 	failureAutoAi: boolean("failure_auto_ai").default(false).notNull(),
 	failureAutoAiBy: uuid("failure_auto_ai_by"),
+	failureAutoLimit: smallint("failure_auto_limit").default(10).notNull(),
 }, (table) => [
 	foreignKey({
 			columns: [table.failureAutoAiBy],
@@ -522,6 +524,7 @@ export const projects = pgTable("projects", {
 			name: "projects_workspace_id_fkey"
 		}).onDelete("cascade"),
 	unique("projects_workspace_id_key_key").on(table.key, table.workspaceId),
+	check("projects_failure_auto_limit_check", sql`(failure_auto_limit >= 1) AND (failure_auto_limit <= 50)`),
 	check("projects_key_check", sql`key ~ '^[A-Za-z][A-Za-z0-9]{1,9}$'::citext`),
 ]);
 
@@ -583,9 +586,14 @@ export const testCases = pgTable("test_cases", {
 	quarantinedBy: uuid("quarantined_by"),
 	externalSource: text("external_source"),
 	externalKey: text("external_key"),
+	flakyAssigneeId: uuid("flaky_assignee_id"),
+	flakyAnalysis: jsonb("flaky_analysis"),
+	flakyAnalyzedAt: timestamp("flaky_analyzed_at", { withTimezone: true, mode: 'string' }),
 }, (table) => [
 	uniqueIndex("test_cases_external_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.externalSource.asc().nullsLast().op("text_ops"), table.externalKey.asc().nullsLast().op("text_ops")).where(sql`(external_source IS NOT NULL)`),
 	index("test_cases_filter_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.status.asc().nullsLast().op("uuid_ops"), table.priority.asc().nullsLast().op("uuid_ops"), table.type.asc().nullsLast().op("uuid_ops")).where(sql`(deleted_at IS NULL)`),
+	index("test_cases_flaky_assignee_idx").using("btree", table.flakyAssigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(flaky_assignee_id IS NOT NULL)`),
+	index("test_cases_quarantined_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops")).where(sql`(quarantined_at IS NOT NULL)`),
 	index("test_cases_suite_idx").using("btree", table.suiteId.asc().nullsLast().op("uuid_ops")).where(sql`(deleted_at IS NULL)`),
 	foreignKey({
 			columns: [table.createdBy],
@@ -606,6 +614,11 @@ export const testCases = pgTable("test_cases", {
 			columns: [table.quarantinedBy],
 			foreignColumns: [users.id],
 			name: "test_cases_quarantined_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.flakyAssigneeId],
+			foreignColumns: [users.id],
+			name: "test_cases_flaky_assignee_id_fkey"
 		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.suiteId],
@@ -1535,6 +1548,7 @@ export const testResults = pgTable("test_results", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	customStatus: text("custom_status"),
+	quarantined: boolean().default(false).notNull(),
 }, (table) => [
 	index("test_results_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(assignee_id IS NOT NULL)`),
 	index("test_results_case_history_idx").using("btree", table.testCaseId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),

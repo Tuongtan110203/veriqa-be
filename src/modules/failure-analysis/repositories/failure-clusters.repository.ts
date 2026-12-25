@@ -128,6 +128,8 @@ export class FailureClustersRepository {
           eq(testResults.projectId, projectId),
           eq(testResults.runId, runId),
           inArray(testResults.status, ['failed', 'blocked']),
+          // a quarantined test makes no failure group
+          eq(testResults.quarantined, false),
           // CI sends every attempt of a retried test: only its last attempt counts, so a test that
           // passed on retry (flaky) is not a failure here and one that kept failing counts once
           sql`not exists (select 1 from test_results later where later.run_id = "test_results"."run_id" and later.title = "test_results"."title" and coalesce(later.file_path, '') = coalesce("test_results"."file_path", '') and coalesce(later.browser, '') = coalesce("test_results"."browser", '') and later.retries > "test_results"."retries")`,
@@ -174,34 +176,49 @@ export class FailureClustersRepository {
   // ── automatic analysis setting ──
   async autoSettings(projectId: string, db: Executor = this.db) {
     const [row] = await db
-      .select({ autoAi: projects.failureAutoAi, by: projects.failureAutoAiBy })
+      .select({
+        autoAi: projects.failureAutoAi,
+        by: projects.failureAutoAiBy,
+        limit: projects.failureAutoLimit,
+      })
       .from(projects)
       .where(eq(projects.id, projectId));
     return {
       autoAnalyzeWithAi: row?.autoAi ?? false,
       enabledBy: row?.by ?? null,
+      maxGroupsPerRun: row?.limit ?? 10,
     };
   }
 
+  /** Only what is given changes; the limit alone does not change whose AI turns are spent. */
   async setAuto(
     projectId: string,
-    on: boolean,
+    change: { on?: boolean; limit?: number },
     userId: string,
     db: Executor = this.db,
   ) {
+    const { on, limit } = change;
+    if (on === undefined && limit === undefined) return;
     await db
       .update(projects)
-      .set({ failureAutoAi: on, failureAutoAiBy: on ? userId : null })
+      .set({
+        ...(on !== undefined && {
+          failureAutoAi: on,
+          failureAutoAiBy: on ? userId : null,
+        }),
+        ...(limit !== undefined && { failureAutoLimit: limit }),
+      })
       .where(eq(projects.id, projectId));
   }
 
-  /** Who the automatic AI analysis acts for: the person who switched it on, with their role today. */
+  /** Who the automatic AI analysis acts for (the person who switched it on, with their role today), and its limit. */
   async autoOwner(projectId: string, db: Executor = this.db) {
     const [row] = await db
       .select({
         workspaceId: workspaceMembers.workspaceId,
         userId: workspaceMembers.userId,
         role: effectiveRole,
+        limit: projects.failureAutoLimit,
       })
       .from(projects)
       .innerJoin(

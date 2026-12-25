@@ -12,6 +12,7 @@ const STATUS_LABEL: Record<string, string> = {
   retest: 'Retest',
   flaky: 'Flaky',
   not_run: 'Untested',
+  quarantined: 'Quarantined (not counted)',
 };
 /** Cell fills (ARGB) per status — soft tints that print well. */
 const STATUS_FILL: Record<string, string> = {
@@ -22,6 +23,7 @@ const STATUS_FILL: Record<string, string> = {
   skipped: 'FFF1F5F9',
   flaky: 'FFFEF3C7',
   not_run: 'FFFFFFFF',
+  quarantined: 'FFF1F5F9',
 };
 const ENV_LABEL: Record<string, string> = {
   production: 'Production',
@@ -151,6 +153,7 @@ export class ReportService {
       ['skipped', run.skipped],
       ['not_run', run.untested],
     ];
+    if (run.quarantined) counts.push(['quarantined', run.quarantined]);
     for (const [k, n] of counts) {
       const row = s.addRow([STATUS_LABEL[k], n]);
       row.getCell(1).fill = {
@@ -228,7 +231,7 @@ export class ReportService {
         priority: x.priority
           ? x.priority[0].toUpperCase() + x.priority.slice(1)
           : '',
-        status: STATUS_LABEL[x.status] ?? x.status,
+        status: `${STATUS_LABEL[x.status] ?? x.status}${x.quarantined ? ' (quarantined)' : ''}`,
         preconditions: x.preconditions ?? '',
         steps: stepsText,
         expected: expectedText,

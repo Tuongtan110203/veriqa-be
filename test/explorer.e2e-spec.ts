@@ -549,6 +549,35 @@ describe('AI Explorer (e2e)', () => {
     );
   });
 
+  it('pages the list, newest first, and refuses a bad page', async () => {
+    const c = await setup();
+    await t.db.execute(sql`
+      insert into explorer_sessions (project_id, target_url, max_steps, time_budget_s, status, started_by, created_at)
+      select ${c.projectId}, 'https://93.184.216.34/' || g, 10, 60, 'succeeded', ${c.owner.userId}, now() - make_interval(mins => g)
+      from generate_series(1, 12) g`);
+    const list = (query: string) =>
+      t.http().get(`${c.url}${query}`).set('Cookie', c.owner.cookie);
+    type Row = { id: string; targetUrl: string };
+
+    const first = await list('?page=1&pageSize=10').expect(200);
+    const last = await list('?page=2&pageSize=10').expect(200);
+    const beyond = await list('?page=3&pageSize=10').expect(200);
+    expect(first.body.meta).toMatchObject({ page: 1, pageSize: 10, total: 12 });
+    expect((first.body.data as Row[])[0].targetUrl).toMatch(/\/1$/);
+    const ids = [first, last].flatMap((r) =>
+      (r.body.data as Row[]).map((x) => x.id),
+    );
+    expect([first, last].map((r) => (r.body.data as Row[]).length)).toEqual([
+      10, 2,
+    ]);
+    expect(new Set(ids).size).toBe(12);
+    expect(beyond.body.data).toEqual([]);
+    expect(beyond.body.meta.total).toBe(12);
+
+    for (const bad of ['?page=0', '?page=x', '?pageSize=0', '?pageSize=1000'])
+      await list(bad).expect(400);
+  });
+
   it('guards: blocked words are whole words, secrets leave addresses', () => {
     expect(blockedWord('Delete account')).toBe('delete');
     expect(blockedWord('Xóa sản phẩm')).toBe('xóa');

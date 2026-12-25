@@ -220,8 +220,14 @@ export const MCP_TOOLS = [
         "Group a run's failures into clusters and analyse the new ones (spends AI budget).",
       ),
       w('update', "Set a cluster's status, classification or assignee."),
-      r('flaky', 'Flaky test cases by flakiness score.'),
-      w('quarantine', 'Quarantine a flaky test case, or release it.'),
+      r(
+        'flaky',
+        'Flaky and quarantined test cases by flakiness score, or the history of one test.',
+      ),
+      w(
+        'quarantine',
+        'Quarantine a flaky test case, or release it. A quarantined test still runs in CI, but its result does not count.',
+      ),
     ],
   },
   {

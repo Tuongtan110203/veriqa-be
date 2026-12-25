@@ -1,14 +1,18 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
+  IsString,
   IsUUID,
   Matches,
   Max,
   Min,
 } from 'class-validator';
+import { healStatus } from '../../../db/schema';
 
 export class UpdateHealingPolicyDto {
   @ApiPropertyOptional({ enum: ['off', 'suggest', 'auto_apply'] })
@@ -61,4 +65,27 @@ export class ApproveHealDto {
   @IsOptional()
   @IsUUID()
   candidateId?: string;
+}
+
+export class ListHealsQuery {
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @ApiPropertyOptional({ enum: healStatus.enumValues })
+  @IsOptional()
+  @IsString()
+  status?: string;
 }

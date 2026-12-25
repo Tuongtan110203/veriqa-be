@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -36,6 +37,17 @@ export class ListResultsQuery {
     { message: 'assignee must be a member id, "me" or "none"' },
   )
   assignee?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'true = results of quarantined tests, false = only results that count; left out = both',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  quarantined?: boolean;
 
   @ApiPropertyOptional({
     description: 'Matches title, case code, suite, file path, browser',

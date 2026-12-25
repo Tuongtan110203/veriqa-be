@@ -479,6 +479,41 @@ describe('Self-healing locators (e2e)', () => {
     expect(swapLocator(src, "getByTestId('z')", 'q', 1)).toBeNull();
   });
 
+  it('pages the list and counts every status, whatever the page or filter', async () => {
+    const c = await setup();
+    const { resultIds } = await ciRun(
+      c,
+      Array.from({ length: 12 }, (_, i) => ({
+        title: `case ${i}`,
+        errorMessage: ERROR("getByTestId('pay-button')"),
+      })),
+    );
+    for (const [i, id] of resultIds.entries())
+      await t.db.execute(sql`
+        insert into heal_events (project_id, result_id, file_path, broken_locator, status, created_at)
+        values (${c.projectId}, ${id}, 'tests/pay.spec.ts', ${`page.locator('#b${i}')`}, ${i < 11 ? 'pending_review' : 'rejected'}, now() - make_interval(mins => ${i}::int))`);
+    type Body = {
+      items: { id: string }[];
+      counts: Record<string, number>;
+    };
+    const list = async (query: string) =>
+      (await get(c, query).expect(200)).body.data as Body;
+
+    const first = await list('?status=pending_review&page=1&pageSize=10');
+    const last = await list('?status=pending_review&page=2&pageSize=10');
+    expect([first.items.length, last.items.length]).toEqual([10, 1]);
+    expect(new Set([...first.items, ...last.items].map((x) => x.id)).size).toBe(
+      11,
+    );
+    expect(last.counts).toMatchObject({ pending_review: 11, rejected: 1 });
+    expect((await list('?page=2&pageSize=10')).items).toHaveLength(2);
+    expect((await list('?status=rejected&page=2&pageSize=10')).items).toEqual(
+      [],
+    );
+    for (const bad of ['?page=0', '?pageSize=1000'])
+      await get(c, bad).expect(400);
+  });
+
   it('scans by itself after a failed CI run, only when an admin asked for it', async () => {
     const c = await setup();
     const fail = {

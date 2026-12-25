@@ -127,6 +127,8 @@ export class ProjectQualityRepository {
     return and(
       eq(testResults.projectId, projectId),
       inArray(testResults.status, [...EXECUTED]),
+      // quarantined tests are not in the run counters either
+      eq(testResults.quarantined, false),
       gte(testRuns.createdAt, sinceIso),
     );
   }

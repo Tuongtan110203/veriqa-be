@@ -179,6 +179,7 @@ export class IngestService {
           executedAt:
             item.executedAt ?? (item.status !== 'not_run' ? now : null),
           assigneeId: null,
+          quarantined: matched?.quarantined ?? false,
         };
       });
 
@@ -317,7 +318,15 @@ export class IngestService {
       const current = await this.runs.find(projectId, runId, tx);
 
       const finishedAt = dto.finishedAt ?? new Date().toISOString();
-      const status = dto.status ?? (current.failed > 0 ? 'failed' : 'passed');
+      let status = dto.status ?? (current.failed > 0 ? 'failed' : 'passed');
+      // Playwright knows nothing about quarantine and reports the run as failed: when only
+      // quarantined tests failed, the run passed as far as Veriqa is concerned
+      if (
+        status === 'failed' &&
+        current.failed + current.blocked === 0 &&
+        (await this.results.hasQuarantinedFailure(runId, tx))
+      )
+        status = 'passed';
 
       let durationMs = dto.durationMs;
       if (durationMs === undefined && current.startedAt) {

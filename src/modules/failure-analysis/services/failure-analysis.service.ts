@@ -14,7 +14,10 @@ import { FailureClusteringService } from './failure-clustering.service';
 import { buffer } from 'node:stream/consumers';
 import { FileStorage } from '../../storage/file-storage';
 
-/** AI explanations per "Analyze failures" (each is one AI turn); the rest wait for the next call. */
+/**
+ * AI explanations per "Analyze failures" (each is one AI turn), kept small because the caller waits for them; the
+ * rest wait for the next call. The automatic analysis has the project's own limit.
+ */
 export const AI_PER_CALL = 5;
 
 /** Bigger files are not sent to the AI (cost and context size). */
@@ -197,9 +200,13 @@ export class FailureAnalysisService {
   async setSettings(
     m: Membership,
     projectId: string,
-    dto: { autoAnalyzeWithAi: boolean },
+    dto: { autoAnalyzeWithAi?: boolean; maxGroupsPerRun?: number },
   ) {
-    await this.clusters.setAuto(projectId, dto.autoAnalyzeWithAi, m.userId);
+    await this.clusters.setAuto(
+      projectId,
+      { on: dto.autoAnalyzeWithAi, limit: dto.maxGroupsPerRun },
+      m.userId,
+    );
     return this.settings(projectId);
   }
 
@@ -254,37 +261,46 @@ export class FailureAnalysisService {
       pageSnapshot: facts.snapshot,
     });
 
-    await this.aiJobs.execute(
-      job.id,
-      target,
-      async (call) =>
-        call(
-          {
-            system,
-            user: userPrompt,
-            images: facts.screenshot
-              ? [{ label: 'Screenshot at the failure', data: facts.screenshot }]
-              : undefined,
-            schema: ANALYSIS_JSON_SCHEMA,
-            effort: 'medium',
-            maxTokens: 2500,
-          },
-          AnalysisReplySchema,
-        ),
-      async (reply) => {
-        await this.clusters.updateAnalysis(projectId, clusterId, {
-          title: reply.title,
-          classification: reply.classification,
-          confidence: reply.confidence,
-          evidence: reply.evidence,
-          hypotheses: reply.hypotheses,
-          investigationSteps: reply.investigationSteps,
-          fixes: reply.fixes,
-          aiJobId: job.id,
-          keepClassification: cluster.classifiedBy === 'user',
-        });
-      },
-    );
+    await this.aiJobs
+      .execute(
+        job.id,
+        target,
+        async (call) =>
+          call(
+            {
+              system,
+              user: userPrompt,
+              images: facts.screenshot
+                ? [
+                    {
+                      label: 'Screenshot at the failure',
+                      data: facts.screenshot,
+                    },
+                  ]
+                : undefined,
+              schema: ANALYSIS_JSON_SCHEMA,
+              effort: 'medium',
+              maxTokens: 2500,
+            },
+            AnalysisReplySchema,
+          ),
+        async (reply) => {
+          await this.clusters.updateAnalysis(projectId, clusterId, {
+            title: reply.title,
+            classification: reply.classification,
+            confidence: reply.confidence,
+            evidence: reply.evidence,
+            hypotheses: reply.hypotheses,
+            investigationSteps: reply.investigationSteps,
+            fixes: reply.fixes,
+            aiJobId: job.id,
+            keepClassification: cluster.classifiedBy === 'user',
+          });
+        },
+      )
+      .catch((e: unknown) => {
+        throw FailureAnalysisErrors.aiFailed(e);
+      });
 
     return this.get(projectId, clusterId);
   }
@@ -321,9 +337,14 @@ export class FailureAnalysisService {
     );
     if (!newest)
       return { history, steps: [], snapshot: null, screenshot: null };
+    return { history, ...(await this.resultFacts(newest.resultId)) };
+  }
+
+  /** The steps of one result, and the page snapshot and screenshot taken when it failed (null when missing). */
+  async resultFacts(resultId: string) {
     const [steps, files] = await Promise.all([
-      this.clusters.stepsOf(newest.resultId),
-      this.clusters.evidenceFiles(newest.resultId),
+      this.clusters.stepsOf(resultId),
+      this.clusters.evidenceFiles(resultId),
     ]);
     const snapshot =
       files.snapshot && files.snapshot.size <= MAX_SNAPSHOT_BYTES
@@ -337,7 +358,6 @@ export class FailureAnalysisService {
           null)
         : null;
     return {
-      history,
       steps: steps.map((st) => ({
         step: st.action.slice(0, 200),
         status: st.status,

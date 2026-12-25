@@ -101,7 +101,7 @@ export class HealingRepository {
   async list(
     projectId: string,
     status: HealStatus[] | undefined,
-    limit: number,
+    page: { page: number; pageSize: number },
     db: Executor = this.db,
   ) {
     return db
@@ -138,7 +138,8 @@ export class HealingRepository {
         ),
       )
       .orderBy(desc(e.createdAt), desc(e.id))
-      .limit(limit);
+      .limit(page.pageSize)
+      .offset((page.page - 1) * page.pageSize);
   }
 
   async counts(projectId: string, db: Executor = this.db) {

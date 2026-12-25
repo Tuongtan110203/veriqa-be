@@ -302,6 +302,7 @@ describe('AI Failure Analysis — grouping by itself, regressions, retries, rich
     expect(view.body.data).toEqual({
       autoAnalyzeWithAi: false,
       enabledBy: null,
+      maxGroupsPerRun: 10,
     });
     const refused = await t
       .http()
@@ -379,7 +380,78 @@ describe('AI Failure Analysis — grouping by itself, regressions, retries, rich
     expect(off.body.data).toEqual({
       autoAnalyzeWithAi: false,
       enabledBy: null,
+      maxGroupsPerRun: 10,
     });
+  });
+
+  it('explains as many groups per CI run as the project allows, the rest on the next run', async () => {
+    const c = await setup();
+    const url = `/projects/${c.projectId}/failures/settings`;
+    const patch = (cookie: string, body: object) =>
+      t.http().patch(url).set('Cookie', cookie).send(body);
+    for (const maxGroupsPerRun of [0, 51, 2.5, '7', null]) {
+      const res = await patch(c.owner.cookie, { maxGroupsPerRun }).expect(400);
+      expect((res.body as ErrorBody).error.code).toBe('VALIDATION_FAILED');
+    }
+    await patch(c.member.cookie, { maxGroupsPerRun: 3 }).expect(403);
+    for (const maxGroupsPerRun of [1, 50])
+      await patch(c.owner.cookie, { maxGroupsPerRun }).expect(200);
+    await patch(c.owner.cookie, { autoAnalyzeWithAi: null }).expect(400);
+    await patch(c.owner.cookie, { autoAnalyzeWithAi: true }).expect(200);
+    // the limit alone neither switches it off nor changes who pays
+    const saved = await patch(c.owner.cookie, { maxGroupsPerRun: 6 }).expect(
+      200,
+    );
+    expect(saved.body.data).toEqual({
+      autoAnalyzeWithAi: true,
+      enabledBy: c.owner.userId,
+      maxGroupsPerRun: 6,
+    });
+    const nothing = await patch(c.owner.cookie, {}).expect(200);
+    expect(nothing.body.data).toEqual(saved.body.data);
+
+    t.llm.fallback = () => ({
+      json: REPLY,
+      model: 'm',
+      inputTokens: 1,
+      outputTokens: 1,
+    });
+    const failures = [
+      'alpha',
+      'bravo',
+      'charlie',
+      'delta',
+      'echo',
+      'foxtrot',
+      'golf',
+      'hotel',
+    ].map((w, i) => ({
+      title: `Case ${i}`,
+      status: 'failed' as const,
+      errorMessage: `Error ${w} broke`,
+      stackTrace: `at step${i} (tests/f${i}.spec.ts:1:1)`,
+    }));
+    const explained = async () =>
+      (await clusters(c)).filter((x) => x.aiJobId).length;
+    const finished = async (runId: string) => {
+      const inbox = await t
+        .http()
+        .get(`/workspaces/${c.owner.workspaceId}/inbox`)
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      return (inbox.body.data.items as { title: string; href: string }[]).some(
+        (i) =>
+          i.title === 'Failures of a CI run were analyzed' &&
+          i.href.includes(runId),
+      );
+    };
+    const first = await ciRun(c, failures);
+    await settle(() => finished(first));
+    expect(await clusters(c)).toHaveLength(8);
+    expect(await explained()).toBe(6);
+    const second = await ciRun(c, failures);
+    await settle(() => finished(second));
+    expect(await explained()).toBe(8);
   });
 
   it('says how many clusters still wait for the AI, shows known issues and likely fixes', async () => {

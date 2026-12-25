@@ -92,6 +92,7 @@ export class ResultsService {
             : q.assignee === 'none'
               ? null
               : q.assignee,
+        quarantined: q.quarantined,
         q: q.q,
       },
       { page, pageSize },

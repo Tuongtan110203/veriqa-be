@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { computeFailureFingerprint } from '../src/modules/failure-analysis/services/failure-clustering.service';
-import { computeFlakyScore } from '../src/modules/failure-analysis/repositories/flaky.repository';
+import { computeFlakyScore } from '../src/modules/failure-analysis/flaky';
 import { createTestApp } from './test-app';
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>;
@@ -76,6 +76,9 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .expect(201);
     const case1Id = c1.body.data.id as string;
     const case2Id = c2.body.data.id as string;
+    // numbers are random, so the codes are read back
+    const code1 = c1.body.data.code as string;
+    const code2 = c2.body.data.code as string;
 
     // Create an API token and ingest a CI run with two failures sharing the same root cause
     const tokRes = await ctx
@@ -106,7 +109,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
         results: [
           {
             title: 'High-value transfer step-up',
-            caseCode: 'CHK-1',
+            caseCode: code1,
             status: 'failed',
             errorMessage:
               'Error: HTTP 500 RISK_RULE_NOT_FOUND for request 12345678-1234-1234-1234-1234567890ab',
@@ -115,7 +118,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
           },
           {
             title: 'Card checkout step-up',
-            caseCode: 'CHK-2',
+            caseCode: code2,
             status: 'failed',
             errorMessage:
               'Error: HTTP 500 RISK_RULE_NOT_FOUND for request aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
@@ -133,7 +136,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .send({ durationMs: 4200 })
       .expect(200);
 
-    return { owner, projectId, case1Id, case2Id, token, run1Id };
+    return { owner, projectId, case1Id, case2Id, code1, code2, token, run1Id };
   }
 
   it('fingerprint normalizes volatile IDs/timestamps and flaky score computes transitions', () => {
@@ -344,7 +347,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
   });
 
   it('recomputes flaky scores from history and toggles quarantine', async () => {
-    const { owner, projectId, case1Id, token } =
+    const { owner, projectId, case1Id, code1, token } =
       await seedProjectWithIngestedRun();
 
     // Second run where CHK-1 passes (creates failed -> passed transition = flaky)
@@ -364,7 +367,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
         results: [
           {
             title: 'High-value transfer step-up',
-            caseCode: 'CHK-1',
+            caseCode: code1,
             status: 'passed',
             retries: 1,
           },
@@ -391,7 +394,7 @@ describe('Phase 4 — Failure analysis, flaky detection & AI assistant', () => {
       .set('Cookie', owner.cookie)
       .expect(200);
     expect(flakyList.body.data.length).toBeGreaterThanOrEqual(1);
-    expect(flakyList.body.data[0].code).toBe('CHK-1');
+    expect(flakyList.body.data[0].code).toBe(code1);
     expect(flakyList.body.data[0].flakyScore).toBeGreaterThan(0);
 
     // Quarantine and unquarantine

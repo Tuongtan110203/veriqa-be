@@ -13,6 +13,8 @@ import { AssistantActionsService } from './services/assistant-actions.service';
 import { AssistantRagService } from './services/assistant-rag.service';
 import { AssistantService } from './services/assistant.service';
 import { AssistantToolsService } from './services/assistant-tools.service';
+import { FlakyAnalysisService } from './services/flaky-analysis.service';
+import { QuarantineRemindersService } from './services/quarantine-reminders.service';
 import { FailureAnalysisService } from './services/failure-analysis.service';
 import { FailureClusteringService } from './services/failure-clustering.service';
 import { FlakyService } from './services/flaky.service';
@@ -42,6 +44,8 @@ import { AssistantSupportService } from './services/assistant-support.service';
     FailureAnalysisService,
     FailureAutoService,
     FlakyService,
+    FlakyAnalysisService,
+    QuarantineRemindersService,
     AssistantRagService,
     AssistantToolsService,
     AssistantActionsService,
@@ -51,6 +55,7 @@ import { AssistantSupportService } from './services/assistant-support.service';
   ],
   exports: [
     FlakyService,
+    FlakyAnalysisService,
     FailureAnalysisService,
     FailureAutoService,
     AssistantSupportService,

@@ -208,7 +208,7 @@ export class McpInsightTools {
         {
           list: async (a) => {
             const p = await this.gated(ctx, a.project, 'aiExplorer');
-            const list = await this.explorer.list(p.id);
+            const { items: list } = await this.explorer.list(p.id);
             return {
               data: list,
               detail: `${p.key}: ${list.length} explorations`,

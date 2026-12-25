@@ -198,7 +198,7 @@ const EN_ARTICLES: DocArticle[] = [
         p: "Press Yes to confirm a classification, or Reclassify to correct it. Both are recorded as decided by a person. Analyzing again replaces the AI's answer and clears the ticked investigation steps.",
       },
       {
-        p: 'Flaky scores are computed from recent pass and fail changes, without AI. A flaky test can be quarantined.',
+        p: 'Flaky scores are computed from the last 20 runs of a test (pass and fail taking turns, retries), without AI. A test that passes 10 runs in a row leaves the list by itself. Open a flaky test to see its history, ask the AI why it is unstable (one AI turn), assign it to a teammate or report a bug. A quarantined test still runs in CI and its result is kept, but it does not make the run failed, is left out of the pass rate, creates no failure group and no alert. The CI job on GitHub itself still turns red, because Playwright decides that. Veriqa reminds the person in charge when a quarantined test is stable again (10 passes in a row) or has been out for 14 days.',
       },
     ],
   },

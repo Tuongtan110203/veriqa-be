@@ -1,5 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/app.exception';
+import { LlmError } from '../ai/llm-client';
 
 export const FailureAnalysisErrors = {
   clusterNotFound: () =>
@@ -20,6 +21,12 @@ export const FailureAnalysisErrors = {
       'TEST_CASE_NOT_FOUND',
       'Test case not found.',
     ),
+  noHistory: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'FLAKY_NO_HISTORY',
+      'This test has not run yet, so there is nothing to analyze.',
+    ),
   assigneeNotFound: () =>
     new AppException(
       HttpStatus.NOT_FOUND,
@@ -34,6 +41,11 @@ export const FailureAnalysisErrors = {
     ),
   assistantFailed: (message: string) =>
     new AppException(HttpStatus.BAD_GATEWAY, 'AI_FAILED', message),
+  /** An answer the AI could not give is no fault of this server; anything else is passed on. */
+  aiFailed: (e: unknown) =>
+    e instanceof LlmError
+      ? new AppException(HttpStatus.BAD_GATEWAY, 'AI_FAILED', e.message)
+      : e,
   conversationNotFound: () =>
     new AppException(
       HttpStatus.NOT_FOUND,

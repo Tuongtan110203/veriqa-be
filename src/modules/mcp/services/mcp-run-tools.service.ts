@@ -61,6 +61,7 @@ const runSummary = (r: Run) => ({
   flaky: r.flaky,
   skipped: r.skipped,
   untested: r.untested,
+  quarantined: r.quarantined,
   progress: r.progress,
   started_at: r.startedAt,
   finished_at: r.finishedAt,
@@ -636,7 +637,12 @@ export class McpRunTools {
           .string()
           .max(64)
           .optional()
-          .describe(d('quarantine', 'Test case code')),
+          .describe(
+            d(
+              'flaky|quarantine',
+              'Test case code; with flaky: its history and the AI explanation',
+            ),
+          ),
         quarantined: z
           .boolean()
           .optional()
@@ -744,6 +750,14 @@ export class McpRunTools {
         },
         flaky: async (a) => {
           const p = await this.find.project(ctx, a.project);
+          if (a.test)
+            return {
+              data: await this.flaky.get(
+                p.id,
+                await this.find.caseId(p.id, a.test),
+              ),
+              detail: `${p.key}: ${a.test} history`,
+            };
           const page = a.page ?? 1;
           const pageSize = a.per_page ?? 20;
           const res = await this.flaky.list(p.id, {

@@ -199,6 +199,23 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Quarantine and flaky tests are real** (user's call; `0047`, dev + test). A CI result remembers `quarantined`; such results are in none of
+  passed/failed/flaky/blocked (runs have their own `quarantined` counter), never fail the run, make no failure group, no alert. The GitHub job still
+  turns red: Playwright decides that on the CI machine (docs show a `@quarantine` step with `continue-on-error`; the reporter was not changed).
+  Score = last 20 runs, one outcome per run (`failure-analysis/flaky.ts`); 10 clean passes in a row → 0 and off the list, or "Ready to release" when
+  quarantined. `POST …/flaky-tests/:caseId/analyze` (1 AI turn) names one cause of a fixed list + fixes; `PATCH` sets the owner; `QuarantineRemindersService`
+  tells the owner (else who quarantined it, else owners/admins) when it is stable again or out for 14 days, once each. Real AI tried, 8 s.
+- 2026-12-25 — **Lists of the four AI agents show 10 per page** (user's call): `compact` PaginationBar in `MasterList`'s footer. `/explorer` is an array + meta,
+  `/healing` `{items, counts}`. Visual Regression steps across pages and stays at the same place after a decision.
+- 2026-12-25 — **Docs and landing list every feature** (user's call). FE `lib/docs/blocks.ts` (block types incl. `table`, `features`), guides in
+  `portal-articles.ts` + `portal-articles-more.ts`; article `all-features` is the full list → **add new features there** and to the landing. The landing shows
+  the four agents as looping scenes (`components/landing/agent-scenes.tsx`, CSS only, still under prefers-reduced-motion). The old docs were wrong on:
+  who manages projects (admin), deleting a suite (archives its cases), shared steps (copied into a case, not linked).
+
+- 2026-12-25 — **Automation popup of AI Failure Analysis: groups per run is the project's choice** (user's call), 1–50, default 10
+  (`projects.failure_auto_limit`, `0046`, dev + test; `maxGroupsPerRun` on `…/failures/settings`, PATCH is partial). The buttons a person
+  presses still explain 5 per press (the request waits for the AI).
+
 - 2026-12-25 — **Reports & Analytics is about the project chosen in the sidebar** (user's call): no project picker, no "Coverage by project" /
   "Project comparison". Instead `GET /projects/:projectId/quality?days=1..90` (`analytics/…/project-quality.*`, any member): quality per
   suite (`kind` suite|no_suite|no_test_case, so the rows add up to the page's results) and the 5 most failing tests (CI tests without a
@@ -666,10 +683,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0045 (2026-12-24).
+  that lacks migrations the code already has. Dev and test both have 0000–0047 (2026-12-25).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
-  2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. The flaky-score test in
-  `failure-analysis` also fails (empty flaky list), cause not found. 2026-12-20 full run: also failing before the MCP
+  2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
   depends on the random order of case numbers), `bugs-slack` (1).
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`

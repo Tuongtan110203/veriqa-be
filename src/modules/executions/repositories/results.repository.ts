@@ -56,6 +56,7 @@ export type ResultInsert = Pick<
   | 'startedAt'
   | 'executedAt'
   | 'assigneeId'
+  | 'quarantined'
 >;
 export type ResultPatch = Partial<
   Pick<
@@ -82,6 +83,8 @@ export type ResultFilters = {
   status?: ResultStatus[];
   /** user id; null = unassigned */
   assigneeId?: string | null;
+  /** true = only results of quarantined tests, false = only the ones that count */
+  quarantined?: boolean;
   q?: string;
 };
 
@@ -118,6 +121,8 @@ export class ResultsRepository {
       },
       executedAt: t.executedAt,
       durationMs: t.durationMs,
+      /** the test was quarantined when this CI result arrived: it does not count */
+      quarantined: t.quarantined,
       stepCount: sql<number>`(select count(*)::int from ${resultSteps} s where s.result_id = "test_results"."id")`,
       commentCount: sql<number>`(select count(*)::int from ${resultComments} c where c.result_id = "test_results"."id")`,
       attachmentCount: sql<number>`(select count(*)::int from ${resultAttachments} a where a.result_id = "test_results"."id")`,
@@ -143,6 +148,7 @@ export class ResultsRepository {
     if (f.status?.length) w.push(inArray(t.status, f.status));
     if (f.assigneeId === null) w.push(isNull(t.assigneeId));
     else if (f.assigneeId) w.push(eq(t.assigneeId, f.assigneeId));
+    if (f.quarantined !== undefined) w.push(eq(t.quarantined, f.quarantined));
     if (f.q) {
       const like = escapeLike(f.q);
       w.push(
@@ -400,14 +406,14 @@ export class ResultsRepository {
     ids: string[],
     db: Executor = this.db,
   ) {
-    const byCode = new Map<
-      string,
-      { id: string; code: string; priority: ResultRow['priority'] }
-    >();
-    const byId = new Map<
-      string,
-      { id: string; code: string; priority: ResultRow['priority'] }
-    >();
+    type Case = {
+      id: string;
+      code: string;
+      priority: ResultRow['priority'];
+      quarantined: boolean;
+    };
+    const byCode = new Map<string, Case>();
+    const byId = new Map<string, Case>();
     if (!codes.length && !ids.length) return { byCode, byId };
 
     const upperCodes = [...new Set(codes.map((c) => c.toUpperCase()))];
@@ -429,6 +435,7 @@ export class ResultsRepository {
         id: testCases.id,
         code: sql<string>`${projects.key} || ${testCases.number}`,
         priority: testCases.priority,
+        quarantined: sql<boolean>`(${testCases.quarantinedAt} is not null)`,
       })
       .from(testCases)
       .innerJoin(projects, eq(projects.id, testCases.projectId))
@@ -512,6 +519,22 @@ export class ResultsRepository {
   }
 
   /** Everything a run report shows, in four queries: tests, their steps, comments and file names. */
+  /** A quarantined test of this run failed (which the run's status leaves out). */
+  async hasQuarantinedFailure(runId: string, db: Executor = this.db) {
+    const [row] = await db
+      .select({ id: t.id })
+      .from(t)
+      .where(
+        and(
+          eq(t.runId, runId),
+          eq(t.quarantined, true),
+          inArray(t.status, ['failed', 'blocked']),
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
   async forReport(runId: string, db: Executor = this.db) {
     const [results, steps, comments, files] = await Promise.all([
       db
@@ -523,6 +546,7 @@ export class ResultsRepository {
           suiteName: t.suiteName,
           priority: t.priority,
           status: t.status,
+          quarantined: t.quarantined,
           preconditions: t.preconditions,
           format: t.format,
           body: t.body,

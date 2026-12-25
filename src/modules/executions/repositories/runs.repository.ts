@@ -120,6 +120,8 @@ export class RunsRepository {
       blocked: r.blocked,
       retest: r.retest,
       untested: r.untested,
+      /** executed results of quarantined tests (CI runs): in none of passed, failed, flaky and blocked */
+      quarantined: r.quarantined,
       progress: r.progress,
       durationMs: r.durationMs,
       /** failure clusters (AI Failure Analysis) with a failure in this run; 0 = not analyzed */
@@ -288,16 +290,20 @@ export class RunsRepository {
   async recount(runId: string, db: Executor = this.db) {
     const n = (s: string) =>
       sql`(select count(*) from ${testResults} x where x.run_id = ${runId} and x.status = ${s})::int`;
+    // a quarantined test ran, but its result counts for nothing: it goes to its own number instead
+    const counted = (s: string) =>
+      sql`(select count(*) from ${testResults} x where x.run_id = ${runId} and x.status = ${s} and not x.quarantined)::int`;
     const total = sql`(select count(*) from ${testResults} x where x.run_id = ${runId})::int`;
     await db
       .update(r)
       .set({
         total: sql`${total}`,
-        passed: sql`${n('passed')}`,
-        failed: sql`${n('failed')}`,
+        passed: sql`${counted('passed')}`,
+        failed: sql`${counted('failed')}`,
         skipped: sql`${n('skipped')}`,
-        flaky: sql`${n('flaky')}`,
-        blocked: sql`${n('blocked')}`,
+        flaky: sql`${counted('flaky')}`,
+        blocked: sql`${counted('blocked')}`,
+        quarantined: sql`(select count(*) from ${testResults} x where x.run_id = ${runId} and x.quarantined and x.status in ('passed', 'failed', 'flaky', 'blocked'))::int`,
         retest: sql`${n('retest')}`,
         untested: sql`${n('not_run')}`,
         progress: sql`case when ${total} = 0 then 0 else (100 * (${total} - ${n('not_run')}) / ${total}) end`,

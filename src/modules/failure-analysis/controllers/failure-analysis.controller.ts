@@ -31,10 +31,12 @@ import {
   UpdateFailureSettingsDto,
   ListFlakyTestsQuery,
   QuarantineCaseDto,
+  UpdateFlakyTestDto,
   UpdateFailureClusterDto,
 } from '../dto/failure-analysis.dto';
 import { FailureAnalysisErrors } from '../failure-analysis.errors';
 import { FailureAnalysisService } from '../services/failure-analysis.service';
+import { FlakyAnalysisService } from '../services/flaky-analysis.service';
 import { FlakyService } from '../services/flaky.service';
 
 const clusterIdPipe = new ParseUUIDPipe({
@@ -62,6 +64,7 @@ export class FailureAnalysisController {
   constructor(
     private readonly analysis: FailureAnalysisService,
     private readonly flaky: FlakyService,
+    private readonly flakyAnalysis: FlakyAnalysisService,
   ) {}
 
   @Get('failures')
@@ -95,7 +98,7 @@ export class FailureAnalysisController {
   @RequireRole('admin')
   @ApiOperation({
     summary:
-      'Switch the automatic AI analysis of CI failures on or off (admin+; it spends AI turns in your name)',
+      'Switch the automatic AI analysis of CI failures on or off, and how many groups per run (admin+; it spends AI turns in the name of who switches it on)',
   })
   updateFailureSettings(
     @CurrentMembership() m: Membership,
@@ -192,15 +195,71 @@ export class FailureAnalysisController {
   @RequireRole('viewer')
   @ApiOperation({ summary: 'List flaky and quarantined test cases (viewer+)' })
   async listFlaky(
+    @CurrentMembership() m: Membership,
     @Param('projectId') projectId: string,
     @Query() query: ListFlakyTestsQuery,
   ) {
-    const { items, total } = await this.flaky.list(projectId, query);
+    const { items, total, counts } = await this.flaky.list(projectId, {
+      ...query,
+      userId: m.userId,
+    });
     return new WithMeta(items, {
       page: query.page,
       pageSize: query.pageSize,
       total,
+      counts,
     });
+  }
+
+  @Get('flaky-tests/:caseId')
+  @ApiParam({ name: 'caseId', format: 'uuid' })
+  @ApiOperation({
+    summary:
+      'One test: its last results, its bugs and why the AI thinks it is flaky (any member)',
+  })
+  @ApiResponse({ status: 404, description: 'TEST_CASE_NOT_FOUND' })
+  getFlaky(
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+  ) {
+    return this.flaky.get(projectId, caseId);
+  }
+
+  @Patch('flaky-tests/:caseId')
+  @RequireRole('member')
+  @ApiParam({ name: 'caseId', format: 'uuid' })
+  @ApiOperation({ summary: 'Assign a flaky test to a teammate (member+)' })
+  @ApiResponse({
+    status: 404,
+    description: 'TEST_CASE_NOT_FOUND · ASSIGNEE_NOT_FOUND',
+  })
+  assignFlaky(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+    @Body() dto: UpdateFlakyTestDto,
+  ) {
+    return this.flaky.assign(m, projectId, caseId, dto.assigneeId);
+  }
+
+  @Post('flaky-tests/:caseId/analyze')
+  @HttpCode(HttpStatus.OK)
+  @RequireRole('member')
+  @ApiParam({ name: 'caseId', format: 'uuid' })
+  @ApiOperation({
+    summary: 'Ask the AI why the test is flaky; one AI turn (member+)',
+  })
+  @ApiResponse({ status: 404, description: 'TEST_CASE_NOT_FOUND' })
+  @ApiResponse({
+    status: 409,
+    description: 'FLAKY_NO_HISTORY · AI_NOT_CONFIGURED · AI_BUDGET_EXCEEDED',
+  })
+  analyzeFlaky(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @Param('caseId', caseIdPipe) caseId: string,
+  ) {
+    return this.flakyAnalysis.analyze(m, projectId, caseId);
   }
 
   @Post('flaky-tests/recompute')

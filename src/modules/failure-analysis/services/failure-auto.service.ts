@@ -2,16 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { Roles } from '../../workspaces/roles';
 import { FailureClustersRepository } from '../repositories/failure-clusters.repository';
-import {
-  AI_PER_CALL,
-  FailureAnalysisService,
-} from './failure-analysis.service';
+import { FailureAnalysisService } from './failure-analysis.service';
 import { FailureClusteringService } from './failure-clustering.service';
 
 /**
  * When a CI run finishes with failures (called by ingest, not awaited by it): they are grouped into clusters right away (free, no AI), so the page and
  * the run show them without anyone pressing "Analyze failures". If the project switched it on, the AI then explains
- * the new groups too, in the name of the admin who switched it on (their AI turns), while they are still an admin.
+ * the new groups too, as many as the project allows per run, in the name of the admin who switched it on (their AI turns), while they are still an admin.
  */
 @Injectable()
 export class FailureAutoService {
@@ -50,7 +47,7 @@ export class FailureAutoService {
         !Roles.atLeast(owner.role, 'admin')
       )
         return;
-      const waiting = clusters.filter((c) => !c.aiJobId).slice(0, AI_PER_CALL);
+      const waiting = clusters.filter((c) => !c.aiJobId).slice(0, owner.limit);
       let explained = 0;
       for (const c of waiting) {
         try {

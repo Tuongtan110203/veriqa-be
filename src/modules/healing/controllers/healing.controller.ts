@@ -15,7 +15,6 @@ import {
   ApiCookieAuth,
   ApiOperation,
   ApiParam,
-  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -27,6 +26,7 @@ import {
 } from '../../workspaces/roles';
 import {
   ApproveHealDto,
+  ListHealsQuery,
   UpdateHealingPolicyDto,
   VerifyHealDto,
 } from '../dto/healing.dto';
@@ -72,15 +72,11 @@ export class HealingController {
   @ApiOperation({
     summary: 'Locator suggestions, newest first, with counts (any member)',
   })
-  @ApiQuery({ name: 'status', enum: STATUSES, required: false })
-  list(
-    @Param('projectId') projectId: string,
-    @Query('status') status?: string,
-  ) {
-    const only = STATUSES.includes(status ?? '')
-      ? [status as HealStatus]
+  list(@Param('projectId') projectId: string, @Query() q: ListHealsQuery) {
+    const only = STATUSES.includes(q.status ?? '')
+      ? [q.status as HealStatus]
       : undefined;
-    return this.healing.list(projectId, only);
+    return this.healing.list(projectId, only, q.page, q.pageSize);
   }
 
   @Post('scan')

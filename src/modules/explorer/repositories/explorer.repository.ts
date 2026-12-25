@@ -48,11 +48,20 @@ export class ExplorerRepository {
       .leftJoin(users, eq(users.id, s.startedBy));
   }
 
-  list(projectId: string, limit: number, db: Executor = this.db) {
-    return this.select(db)
-      .where(eq(s.projectId, projectId))
-      .orderBy(desc(s.createdAt), desc(s.id))
-      .limit(limit);
+  async list(
+    projectId: string,
+    page: { page: number; pageSize: number },
+    db: Executor = this.db,
+  ) {
+    const [items, total] = await Promise.all([
+      this.select(db)
+        .where(eq(s.projectId, projectId))
+        .orderBy(desc(s.createdAt), desc(s.id))
+        .limit(page.pageSize)
+        .offset((page.page - 1) * page.pageSize),
+      db.$count(s, eq(s.projectId, projectId)),
+    ]);
+    return { items, total };
   }
 
   async find(projectId: string, id: string, db: Executor = this.db) {
