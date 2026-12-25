@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Reports & Analytics is about the project chosen in the sidebar** (user's call): no project picker, no "Coverage by project" /
+  "Project comparison". Instead `GET /projects/:projectId/quality?days=1..90` (`analytics/…/project-quality.*`, any member): quality per
+  suite (`kind` suite|no_suite|no_test_case, so the rows add up to the page's results) and the 5 most failing tests (CI tests without a
+  test case told apart by title + file). Windows go by the run's start. CSV = one line per suite. The page needs this route: deploy BE before FE.
+  PR Impact: the Run / "…" buttons sit beside the title and drop below it only when both do not fit.
+
 - 2026-12-24 — **Look of every project tab unified** (user's call; FE only, same features). Shared: `shared/stat-strip` (numbers in one
   card), `shared/master-list` (`MasterList`/`MasterRow`/`FilterChips` beside a detail pane), `bugs/badges`. Rules: primary action in the
   PageHeader; page tabs underlined; toolbar inside the card it filters; 16 px between cards, `quietDivider` between card panes; a section is
