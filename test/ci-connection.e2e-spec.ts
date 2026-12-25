@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -22,6 +21,7 @@ import {
   ScriptedLlm,
   sessionCookie,
   TEST_PASSWORD,
+  emptyTables,
 } from './test-app';
 
 class FakeGithubCiClient extends GithubCiClient {
@@ -163,9 +163,7 @@ describe('GitHub CI Connection (e2e)', () => {
   beforeEach(async () => {
     mailer.sent.length = 0;
     gh.dispatches.length = 0;
-    await db.execute(
-      sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
-    );
+    await emptyTables(db);
   });
 
   afterAll(async () => {

@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -23,6 +22,7 @@ import {
   ScriptedLlm,
   sessionCookie,
   TEST_PASSWORD,
+  emptyTables,
 } from './test-app';
 
 class FakeNotionClient extends NotionClient {
@@ -164,9 +164,7 @@ describe('Notion Import & Sync (e2e)', () => {
     notion.pages[0].markdown =
       '# VietQR Refund Flow\n\nMerchants can refund a VietQR payment within 7 days up to the original transaction amount.';
     notion.pages[0].lastEditedTime = '2026-12-10T10:00:00.000Z';
-    await db.execute(
-      sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
-    );
+    await emptyTables(db);
   });
 
   afterAll(async () => {

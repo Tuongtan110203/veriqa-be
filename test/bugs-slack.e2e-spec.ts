@@ -13,6 +13,7 @@ import {
   type ErrorBody,
   sessionCookie,
   TEST_PASSWORD,
+  emptyTables,
 } from './test-app';
 
 class FakeSlack extends SlackClient {
@@ -54,9 +55,7 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
   beforeEach(async () => {
     slack.sent.length = 0;
     slack.fail = null;
-    await db.execute(
-      sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags RESTART IDENTITY CASCADE`,
-    );
+    await emptyTables(db);
   });
 
   async function signUp(email: string, workspace: string) {

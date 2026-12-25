@@ -74,6 +74,22 @@ export function sessionCookie(res: request.Response): string {
 
 export const TEST_PASSWORD = 'Sup3r-secret';
 
+/** Empties the test database, so every test starts from nothing. */
+export async function emptyTables(db: Database) {
+  // background work of the previous test (an AI job, the activity log) may still be writing
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.execute(
+        sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags, oauth_clients, system_events, admin_alerts, platform_settings, coupons, announcements RESTART IDENTITY CASCADE`,
+      );
+      return;
+    } catch (e) {
+      const code = (e as { cause?: { code?: string } }).cause?.code;
+      if (code !== '40P01' || attempt === 3) throw e;
+    }
+  }
+}
+
 export async function createTestApp(
   override: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
 ) {
@@ -107,20 +123,7 @@ export async function createTestApp(
     llm.calls.length = 0;
     llm.queue.length = 0;
     llm.fallback = null;
-    const empty = () =>
-      db.execute(
-        sql`TRUNCATE users, workspaces, verification_tokens, project_counters, tags, oauth_clients, system_events, admin_alerts, platform_settings, coupons, announcements RESTART IDENTITY CASCADE`,
-      );
-    // background work of the previous test (an AI job telling its owner) may still be writing
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await empty();
-        return;
-      } catch (e) {
-        const code = (e as { cause?: { code?: string } }).cause?.code;
-        if (code !== '40P01' || attempt === 3) throw e;
-      }
-    }
+    await emptyTables(db);
   };
 
   /** Register + verify through the API. Returns the session cookie, user id and their first workspace id. */
