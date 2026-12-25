@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Production had no Chromium**: the VPS (2 GB RAM) runs the API with pm2, not Docker, and the deploy only did `npm ci`. `deploy.yml` now runs
+  `scripts/check-browser.mjs` after the restart and installs the headless shell + system libraries when it fails (warnings only). Under 3 GB RAM one browser
+  captures at a time, else two.
 - 2026-12-25 — **Full page = everything on one sheet** (user's call). `visual/whole-page.ts` gives tall scrolling panels (≥ 40 % of the screen; not dialogs, small
   boxes, textareas) the height of their content before the screenshot; panels out of the flow get a taller window, undone when it does not help. Images are cut at
   16,000 px (Chromium fails above 16,384). Pages of this kind approved before show as changed once. Real-browser test: `test/page-capturer.e2e-spec.ts`.

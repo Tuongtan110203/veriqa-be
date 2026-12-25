@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { totalmem } from 'node:os';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { TokenService } from '../../security/token.service';
 import type { Membership } from '../../workspaces/roles';
@@ -16,8 +17,11 @@ import { VisualCaptureService } from './visual-capture.service';
 import { VisualSiteService } from './visual-site.service';
 import { VisualService } from './visual.service';
 
-/** Browsers capturing at once on this server, for all projects together; a browser is heavy. */
-const MAX_BROWSERS = 2;
+/**
+ * Browsers capturing at once on this server, for all projects together. One needs several hundred MB:
+ * a small server (2 GB) gets only one, so the API itself does not run out of memory.
+ */
+const MAX_BROWSERS = totalmem() < 3 * 1024 ** 3 ? 1 : 2;
 /** Pages captured by one browser before it is closed and the next check gets its turn. */
 export const BATCH_SIZE = 20;
 /** A running check this server does not know is taken as dead after this time (its server is gone). */

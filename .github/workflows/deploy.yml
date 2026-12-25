@@ -47,6 +47,8 @@ jobs:
           username: ${{ secrets.VPS_USERNAME }}
           password: ${{ secrets.VPS_PASSWORD }}
           port: 22
+          # the first deploy after a Playwright update downloads the browser
+          command_timeout: 20m
           script: |
             set -e
             cd /var/www/veriqa-be
@@ -56,3 +58,8 @@ jobs:
             npm run db:migrate -- --phase 99
             npm run assistant:index || echo "WARNING: assistant:index failed; continuing deploy"
             pm2 restart veriqa-be
+            # Chromium for visual checks and the AI explorer. Last and never fatal: the API is already up.
+            if ! node scripts/check-browser.mjs; then
+              timeout 600 npx playwright-core install --with-deps --only-shell chromium </dev/null || echo "WARNING: installing Chromium failed"
+              node scripts/check-browser.mjs || echo "WARNING: visual checks and the AI explorer will not work"
+            fi
