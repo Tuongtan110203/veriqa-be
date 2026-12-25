@@ -1,15 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  notExists,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -117,6 +107,7 @@ export class HealingRepository {
         brokenLocator: e.brokenLocator,
         cause: e.cause,
         createdAt: e.createdAt,
+        failedAt: testResults.createdAt,
         testTitle: testResults.title,
         caseCode: sql<
           string | null
@@ -141,7 +132,7 @@ export class HealingRepository {
           status?.length ? inArray(e.status, status) : undefined,
         ),
       )
-      .orderBy(desc(e.createdAt), desc(e.id))
+      .orderBy(desc(testResults.createdAt), desc(e.id))
       .limit(page.pageSize)
       .offset((page.page - 1) * page.pageSize);
   }
@@ -220,44 +211,112 @@ export class HealingRepository {
         .values(rows.map((r) => ({ ...r, healEventId: eventId })));
   }
 
-  // ── what a failure is made of ──
-  /** Failed CI results of the last days that have no suggestion yet. */
-  async unhealedFailures(
+  // ── failures ──
+  /**
+   * The tests that fail now, of those that lost a locator lately: the newest CI result per browser and branch, if it
+   * failed and the test has not passed on the default branch since.
+   */
+  async failingTests(
     projectId: string,
     since: string,
+    defaultBranch: string | null,
     limit: number,
     db: Executor = this.db,
   ) {
-    return db
-      .select({
-        id: testResults.id,
-        title: testResults.title,
-        testCaseId: testResults.testCaseId,
-        filePath: testResults.filePath,
-        errorMessage: testResults.errorMessage,
-        failedSteps,
-        stackTrace: testResults.stackTrace,
-      })
-      .from(testResults)
-      .innerJoin(testRuns, eq(testRuns.id, testResults.runId))
-      .where(
-        and(
-          eq(testRuns.projectId, projectId),
-          eq(testRuns.kind, 'automated'),
-          eq(testResults.status, 'failed'),
-          isNotNull(testResults.filePath),
-          isNotNull(testResults.errorMessage),
-          gte(testResults.createdAt, since),
-          notExists(
-            db
-              .select({ one: sql`1` })
-              .from(e)
-              .where(eq(e.resultId, testResults.id)),
-          ),
-        ),
+    const res = await db.execute<{
+      id: string;
+      title: string;
+      suiteName: string | null;
+      testCaseId: string | null;
+      filePath: string;
+      errorMessage: string;
+      failedSteps: string | null;
+      stackTrace: string | null;
+    }>(sql`
+      with lost as (
+        select distinct r.file_path, r.title
+        from test_results r
+        join test_runs run on run.id = r.run_id
+        where run.project_id = ${projectId} and run.kind = 'automated' and r.status = 'failed'
+          and r.created_at >= ${since} and r.file_path is not null
+          and r.error_message like any (array['%waiting for%', '%Locator:%', '%Test timeout of%'])
+      ), latest as (
+        select distinct on (r.file_path, r.suite_name, r.title, r.browser, run.branch)
+          r.id, r.file_path, r.suite_name, r.title, r.browser, run.branch, r.status, r.created_at
+        from lost
+        join test_results r on r.file_path = lost.file_path and r.title = lost.title
+        join test_runs run on run.id = r.run_id
+        where run.project_id = ${projectId} and run.kind = 'automated'
+          and r.created_at >= ${since} and r.status in ('passed', 'failed', 'flaky')
+        order by r.file_path, r.suite_name, r.title, r.browser, run.branch, r.created_at desc, r.retries desc
       )
-      .orderBy(desc(testResults.createdAt))
-      .limit(limit);
+      select r.id, r.title, r.suite_name as "suiteName", r.test_case_id as "testCaseId",
+        r.file_path as "filePath", r.error_message as "errorMessage", r.stack_trace as "stackTrace",
+        (select string_agg(s.actual, E'\\n' order by s.position) from result_steps s
+          where s.result_id = r.id and s.status = 'failed') as "failedSteps"
+      from latest l
+      join test_results r on r.id = l.id
+      where l.status = 'failed' and r.error_message is not null
+        and not exists (
+          select 1 from latest d
+          where d.status <> 'failed' and d.branch = ${defaultBranch} and d.created_at > l.created_at
+            and d.file_path = l.file_path and d.title = l.title
+            and d.suite_name is not distinct from l.suite_name and d.browser is not distinct from l.browser
+        )
+      order by l.created_at desc, r.position
+      limit ${limit}`);
+    return res.rows;
+  }
+
+  /** Every suggestion of the project, newest first, and whether its test has passed since it failed. */
+  async suggestions(
+    projectId: string,
+    defaultBranch: string | null,
+    db: Executor = this.db,
+  ) {
+    const res = await db.execute<{
+      id: string;
+      status: HealStatus;
+      filePath: string;
+      brokenLocator: string;
+      title: string;
+      suiteName: string | null;
+      reviewedAt: string | null;
+      analyzed: boolean;
+      passedSince: boolean;
+      pullId: string | null;
+      pullNumber: number | null;
+      pullState: string | null;
+    }>(sql`
+      select h.id, h.status, h.file_path as "filePath", h.broken_locator as "brokenLocator", r.title,
+        r.suite_name as "suiteName", h.reviewed_at as "reviewedAt", h.cause is not null as "analyzed",
+        pr.id as "pullId", pr.number as "pullNumber", pr.state as "pullState",
+        h.id in (
+          select fixed.id from heal_events fixed
+          join test_results f on f.id = fixed.result_id
+          join test_runs frun on frun.id = f.run_id
+          join test_results p on p.title = f.title and p.file_path = f.file_path and p.status in ('passed', 'flaky')
+            and p.suite_name is not distinct from f.suite_name and p.browser is not distinct from f.browser
+            and (p.created_at, p.retries) > (f.created_at, f.retries)
+          join test_runs prun on prun.id = p.run_id and prun.project_id = fixed.project_id
+            and prun.kind = 'automated'
+            and (prun.branch is not distinct from frun.branch or prun.branch = ${defaultBranch})
+          where fixed.project_id = ${projectId}
+        ) as "passedSince"
+      from heal_events h
+      join test_results r on r.id = h.result_id
+      left join pull_requests pr on pr.id = h.pull_request_id
+      where h.project_id = ${projectId}
+      order by h.created_at desc, h.id desc`);
+    return res.rows;
+  }
+
+  /** Only what nobody decided on. */
+  async removePending(ids: string[], db: Executor = this.db) {
+    if (!ids.length) return;
+    await db
+      .delete(e)
+      .where(and(inArray(e.id, ids), eq(e.status, 'pending_review')));
   }
 
   async result(projectId: string, resultId: string, db: Executor = this.db) {
@@ -322,5 +381,13 @@ export class HealingRepository {
       .values(values)
       .returning({ id: pullRequests.id });
     return row.id;
+  }
+
+  async setPullState(
+    id: string,
+    state: (typeof pullRequests.$inferSelect)['state'],
+    db: Executor = this.db,
+  ) {
+    await db.update(pullRequests).set({ state }).where(eq(pullRequests.id, id));
   }
 }

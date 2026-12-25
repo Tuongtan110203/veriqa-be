@@ -41,8 +41,15 @@ class FakeGithub extends GithubRepoClient {
   branches: string[] = [];
   commits: { branch: string; path: string; content: string }[] = [];
   pulls: { title: string; head: string; body: string }[] = [];
+  /** GitHub does not answer */
+  down = false;
+  pullState: Pull['state'] = 'open';
   listFiles = () =>
-    Promise.resolve([...this.files.keys()].map((path) => ({ path, size: 1 })));
+    this.down
+      ? Promise.reject(new Error('GitHub is down'))
+      : Promise.resolve(
+          [...this.files.keys()].map((path) => ({ path, size: 1 })),
+        );
   readFile = (_: RepoRef, path: string) =>
     Promise.resolve(this.files.get(path) ?? null);
   branchSha = () => Promise.resolve('sha-main');
@@ -67,7 +74,14 @@ class FakeGithub extends GithubRepoClient {
       author: 'veriqa-bot',
     });
   };
-  getPull = () => Promise.reject(new Error('not used'));
+  getPull = (_: RepoRef, number: number): Promise<Pull> =>
+    Promise.resolve({
+      number,
+      url: `https://github.com/acme/web/pull/${number}`,
+      state: this.pullState,
+      headSha: 'sha-fix',
+      author: 'veriqa-bot',
+    } as Pull);
   listOpenPulls = () => Promise.resolve([]);
   pullFiles = () => Promise.resolve([]);
   addComment = () => Promise.resolve('1');
@@ -106,6 +120,8 @@ describe('Self-healing locators (e2e)', () => {
     github.branches.length = 0;
     github.commits.length = 0;
     github.pulls.length = 0;
+    github.down = false;
+    github.pullState = 'open';
   });
 
   async function setup() {
@@ -138,20 +154,23 @@ describe('Self-healing locators (e2e)', () => {
 
   type Fail = {
     title: string;
-    errorMessage: string;
+    errorMessage?: string;
+    status?: 'passed' | 'flaky';
+    browser?: string;
+    retries?: number;
     filePath?: string;
     snapshot?: string;
     /** error of the step the test was in */
     step?: string;
   };
   /** One CI run whose tests failed with the given errors. */
-  async function ciRun(c: Ctx, fails: Fail[]) {
+  async function ciRun(c: Ctx, fails: Fail[], branch = 'main') {
     const base = `/ingest/projects/${c.projectId}/runs`;
     const run = await t
       .http()
       .post(base)
       .set('Authorization', c.auth)
-      .send({ name: 'CI', environment: 'staging' })
+      .send({ name: 'CI', environment: 'staging', branch })
       .expect(201);
     const runId = (run.body.data.runId ?? run.body.data.id) as string;
     const res = await t
@@ -161,11 +180,14 @@ describe('Self-healing locators (e2e)', () => {
       .send({
         results: fails.map((f) => ({
           title: f.title,
-          status: 'failed',
-          browser: 'chromium',
+          status: f.status ?? 'failed',
+          browser: f.browser ?? 'chromium',
+          retries: f.retries ?? 0,
           filePath: 'filePath' in f ? f.filePath : 'tests/pay.spec.ts',
-          errorMessage: f.errorMessage,
-          stackTrace: STACK,
+          ...(f.errorMessage && {
+            errorMessage: f.errorMessage,
+            stackTrace: STACK,
+          }),
           ...(f.step && {
             steps: [
               { action: 'Navigate', status: 'passed' },
@@ -656,6 +678,202 @@ describe('Self-healing locators (e2e)', () => {
     );
     for (const bad of ['?page=0', '?pageSize=1000'])
       await get(c, bad).expect(400);
+  });
+
+  describe('one suggestion per broken test', () => {
+    const LOST = ERROR("getByTestId('pay-button')");
+    const fail: Fail = {
+      title: 'pays merchant',
+      errorMessage: LOST,
+      snapshot: SNAPSHOT,
+    };
+    const pass: Fail = { title: 'pays merchant', status: 'passed' };
+    type Item = {
+      id: string;
+      status: string;
+      testTitle: string;
+      failedAt: string;
+    };
+    const items = async (c: Ctx) =>
+      (await get(c, '').expect(200)).body.data.items as Item[];
+    const scan = async (c: Ctx) =>
+      (await post(c, '/scan').expect(200)).body.data as {
+        created: number;
+        analyzed: number;
+        removed: number;
+      };
+    /** What the scans of before left behind: one suggestion per failed result. */
+    const leave = (
+      c: Ctx,
+      resultId: string,
+      o: { path?: string; cause?: string } = {},
+    ) =>
+      t.db.execute(sql`
+        insert into heal_events (project_id, result_id, file_path, broken_locator, cause)
+        values (${c.projectId}, ${resultId}, ${o.path ?? 'tests/pay.spec.ts'}, ${brokenLocator(LOST)}, ${o.cause ?? null})`);
+
+    it('counts retries, browsers, branches and older runs of a test as one', async () => {
+      const c = await setup();
+      const everywhere = [
+        fail,
+        { ...fail, retries: 1 },
+        { ...fail, browser: 'firefox' },
+      ];
+      await ciRun(c, everywhere);
+      await ciRun(c, everywhere, 'feature/pay');
+      await ciRun(c, everywhere);
+      ai([best]);
+      expect(await scan(c)).toMatchObject({ created: 1, analyzed: 1 });
+      const [only] = await items(c);
+      expect(only.failedAt).toBe(new Date(only.failedAt).toISOString());
+
+      // the same failure again, scanned twice at the same time: nothing new, the AI is not asked
+      const asked = t.llm.calls.length;
+      await ciRun(c, everywhere);
+      const both = await Promise.all([scan(c), scan(c)]);
+      expect(both.map((r) => r.created)).toEqual([0, 0]);
+      expect(await items(c)).toHaveLength(1);
+      expect(t.llm.calls).toHaveLength(asked);
+
+      // another test, and another locator of the same test, are their own suggestions
+      await ciRun(c, [
+        { ...fail, title: 'pays again' },
+        { ...fail, errorMessage: ERROR("getByTestId('otp')") },
+      ]);
+      ai([best]);
+      ai([best]);
+      expect((await scan(c)).created).toBe(2);
+    });
+
+    it('two scans at the same time suggest a failure once', async () => {
+      const c = await setup();
+      await ciRun(c, [fail]);
+      ai([best]);
+      const both = await Promise.all([scan(c), scan(c)]);
+      expect(both.map((r) => r.created)).toEqual([1, 0]);
+      expect(await items(c)).toHaveLength(1);
+    });
+
+    it('leaves out a test that passes again, on its branch or on the default one', async () => {
+      const c = await setup();
+      await ciRun(c, [fail]);
+      await ciRun(c, [pass]);
+      expect((await scan(c)).created).toBe(0);
+
+      // broken on a branch, fixed there and merged
+      await ciRun(c, [fail], 'feature/pay');
+      await ciRun(c, [pass], 'main');
+      expect((await scan(c)).created).toBe(0);
+
+      // passed on its second try: not broken
+      await ciRun(c, [fail, { ...pass, status: 'flaky', retries: 1 }]);
+      expect((await scan(c)).created).toBe(0);
+
+      // green on some other branch says nothing about the default one
+      await ciRun(c, [fail]);
+      await ciRun(c, [pass], 'feature/other');
+      ai([best]);
+      expect((await scan(c)).created).toBe(1);
+
+      // and once it passes, the suggestion nobody needed goes away
+      await ciRun(c, [pass]);
+      expect(await scan(c)).toMatchObject({ created: 0, removed: 1 });
+      expect(await items(c)).toEqual([]);
+    });
+
+    it('leaves out tests whose file was deleted, unless GitHub cannot say', async () => {
+      const c = await setup();
+      const gone = { ...fail, title: 'old', filePath: 'tests/old.spec.ts' };
+      const { resultIds } = await ciRun(c, [gone]);
+      await leave(c, resultIds[0], { path: 'tests/old.spec.ts' });
+      github.down = true;
+      ai([best]);
+      expect(await scan(c)).toMatchObject({ created: 0, removed: 0 });
+      github.down = false;
+      expect(await scan(c)).toMatchObject({ created: 0, removed: 1 });
+      expect(await items(c)).toEqual([]);
+    });
+
+    it('cleans up the repeated suggestions of earlier scans and keeps the one the AI explained', async () => {
+      const c = await setup();
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++)
+        ids.push((await ciRun(c, [fail])).resultIds[0]);
+      await leave(c, ids[0]);
+      await leave(c, ids[1], { cause: 'renamed' });
+      await leave(c, ids[2]);
+      const explained = await t.db.execute(
+        sql`select id from heal_events where cause is not null`,
+      );
+      expect(await scan(c)).toMatchObject({
+        created: 0,
+        analyzed: 0,
+        removed: 2,
+      });
+      expect((await items(c)).map((x) => x.id)).toEqual([
+        (explained.rows[0] as { id: string }).id,
+      ]);
+    });
+
+    it('explains the ones an earlier scan had no turns left for', async () => {
+      const c = await setup();
+      await ciRun(
+        c,
+        Array.from({ length: 7 }, (_, i) => ({ ...fail, title: `case ${i}` })),
+      );
+      for (let i = 0; i < 7; i++) ai([best]);
+      expect(await scan(c)).toMatchObject({ created: 7, analyzed: 5 });
+      expect(await scan(c)).toMatchObject({ created: 0, analyzed: 2 });
+      expect(await scan(c)).toMatchObject({ created: 0, analyzed: 0 });
+      expect(await items(c)).toHaveLength(7);
+    });
+
+    it('does not bring back what was rejected or is being fixed', async () => {
+      const c = await setup();
+      await ciRun(c, [fail]);
+      ai([best]);
+      await scan(c);
+      await post(c, `/${(await items(c))[0].id}/reject`).expect(200);
+      await ciRun(c, [pass]);
+      await ciRun(c, [fail]);
+      expect((await scan(c)).created).toBe(0);
+      // two weeks later, after it had passed, it may be worth a second look
+      await t.db.execute(
+        sql`update heal_events set reviewed_at = now() - interval '15 days'`,
+      );
+      ai([best]);
+      expect((await scan(c)).created).toBe(1);
+
+      // approved: its pull request is open, then merged, and the test still fails until CI runs again
+      const [open] = (await items(c)).filter(
+        (x) => x.status === 'pending_review',
+      );
+      await post(c, `/${open.id}/approve`).expect(200);
+      await ciRun(c, [fail]);
+      expect((await scan(c)).created).toBe(0);
+      github.pullState = 'merged';
+      expect((await scan(c)).created).toBe(0);
+      expect((await get(c, `/${open.id}`)).body.data.pull.state).toBe('merged');
+
+      // fixed, and broken again later
+      await ciRun(c, [pass]);
+      await ciRun(c, [fail]);
+      ai([best]);
+      expect((await scan(c)).created).toBe(1);
+
+      // a pull request closed without merging fixed nothing
+      github.pullState = 'open';
+      const [next] = (await items(c)).filter(
+        (x) => x.status === 'pending_review',
+      );
+      await post(c, `/${next.id}/approve`).expect(200);
+      expect((await scan(c)).created).toBe(0);
+      github.pullState = 'closed';
+      ai([best]);
+      expect((await scan(c)).created).toBe(1);
+      // decided ones are history: never removed
+      expect(await items(c)).toHaveLength(4);
+    });
   });
 
   it('scans by itself after a failed CI run, only when an admin asked for it', async () => {

@@ -31,6 +31,8 @@ import { HealingAnalysisService } from './healing-analysis.service';
 type Access = RepoRef & { defaultBranch: string };
 
 const SCAN_DAYS = 14;
+/** Failing tests one scan reads, and how many new suggestions it may add. */
+const SCAN_TESTS = 300;
 const SCAN_RESULTS = 30;
 /** One scan asks the AI about this many failures at most, so a bad day does not burn the budget. */
 const SCAN_AI_CALLS = 5;
@@ -54,6 +56,26 @@ const reason = (r: {
     ? `${r.errorMessage}\n${r.failedSteps ?? ''}`
     : r.errorMessage;
 
+type Broken = {
+  filePath: string;
+  suiteName: string | null;
+  title: string;
+  brokenLocator: string;
+};
+type Suggested = Awaited<ReturnType<HealingRepository['suggestions']>>[number];
+type ScanResult = {
+  scanned: number;
+  created: number;
+  analyzed: number;
+  autoApplied: number;
+  removed: number;
+  note: string | null;
+};
+
+/** One test that lost one locator, whatever run, browser or retry it was seen in. */
+const keyOf = (b: Broken) =>
+  JSON.stringify([b.filePath, b.suiteName, b.title, b.brokenLocator]);
+
 export type PolicyPatch = {
   mode?: 'off' | 'suggest' | 'auto_apply';
   autoApplyMinConfidence?: number;
@@ -67,6 +89,8 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Failed tests whose locator no longer finds its element: suggestions, review, and the pull request that fixes them. */
 @Injectable()
 export class HealingService {
+  private readonly scans = new Map<string, Promise<void>>();
+
   constructor(
     private readonly repo: HealingRepository,
     private readonly analysis: HealingAnalysisService,
@@ -176,43 +200,175 @@ export class HealingService {
   }
 
   // ── finding failures ──
-  /** Looks at the project's recent failed CI tests; the ones that lost a locator get a suggestion. */
-  async scan(m: Membership, projectId: string) {
+  /**
+   * Looks at the tests that fail in the project's CI; the ones that lost a locator get a suggestion, one each.
+   * One scan at a time per project: two at once would suggest everything twice.
+   */
+  scan(m: Membership, projectId: string): Promise<ScanResult> {
+    const before = this.scans.get(projectId) ?? Promise.resolve();
+    const scan = before.then(() => this.lookForBroken(m, projectId));
+    const settled = scan.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.scans.set(projectId, settled);
+    void settled.then(() => {
+      if (this.scans.get(projectId) === settled) this.scans.delete(projectId);
+    });
+    return scan;
+  }
+
+  private async lookForBroken(
+    m: Membership,
+    projectId: string,
+  ): Promise<ScanResult> {
     const policy = await this.policy(projectId);
     if (policy.mode === 'off') throw HealErrors.off();
+    // a lost token only means nothing can be looked up in the repository
+    const access = await this.connections
+      .repoAccess(projectId)
+      .catch(() => null);
+    const branch = access?.defaultBranch ?? null;
     const since = new Date(Date.now() - SCAN_DAYS * 86_400_000).toISOString();
-    const failures = await this.repo.unhealedFailures(
+    const tests = await this.repo.failingTests(
       projectId,
       since,
-      SCAN_RESULTS,
+      branch,
+      SCAN_TESTS,
     );
-    let created = 0;
+    const inRepo = this.fileCheck(access);
+    const failing = new Map<string, (typeof tests)[number] & Broken>();
+    for (const f of tests) {
+      const brokenAt = brokenLocator(reason(f));
+      const filePath = repoPath(f.filePath);
+      if (!brokenAt || !SPEC_PATH.test(filePath)) continue;
+      const found = { ...f, filePath, brokenLocator: brokenAt };
+      const key = keyOf(found);
+      // another browser or branch, or a test file that was deleted since
+      if (!failing.has(key) && (await inRepo(filePath)))
+        failing.set(key, found);
+    }
+
+    const outdated: string[] = [];
+    /** earlier scans had no AI turns left for these */
+    const waiting: string[] = [];
+    const known = new Set<string>();
+    const groups = new Map<string, Suggested[]>();
+    for (const s of await this.repo.suggestions(projectId, branch)) {
+      const key = keyOf(s);
+      groups.set(key, [...(groups.get(key) ?? []), s]);
+    }
+    for (const [key, group] of groups) {
+      const pending = group.filter((s) => s.status === 'pending_review');
+      let decided = false;
+      if (pending.length || failing.has(key))
+        for (const s of group) decided ||= await this.stands(access, s);
+      const best = pending.find((s) => s.analyzed) ?? pending[0];
+      const keep =
+        !decided &&
+        best &&
+        (failing.has(key) ||
+          (!best.passedSince && (await inRepo(best.filePath))));
+      if (decided || keep) known.add(key);
+      if (keep && !best.analyzed) waiting.push(best.id);
+      outdated.push(
+        ...pending.filter((s) => !keep || s !== best).map((s) => s.id),
+      );
+    }
+    await this.repo.removePending(outdated);
+
+    const added: string[] = [];
+    for (const [key, f] of failing) {
+      if (added.length >= SCAN_RESULTS) break;
+      if (known.has(key)) continue;
+      added.push(
+        await this.repo.insert({
+          projectId,
+          resultId: f.id,
+          testCaseId: f.testCaseId,
+          scriptId:
+            (await this.repo.scriptIdOfPath(projectId, f.filePath)) ?? null,
+          filePath: f.filePath,
+          line: failingLine(f.stackTrace, f.filePath),
+          brokenLocator: f.brokenLocator,
+        }),
+      );
+    }
+
     let analyzed = 0;
     let autoApplied = 0;
     let note: string | null = null;
-    for (const f of failures) {
-      const broken = brokenLocator(reason(f));
-      const filePath = repoPath(f.filePath ?? '');
-      if (!broken || !SPEC_PATH.test(filePath)) continue;
-      const id = await this.repo.insert({
-        projectId,
-        resultId: f.id,
-        testCaseId: f.testCaseId,
-        scriptId: (await this.repo.scriptIdOfPath(projectId, filePath)) ?? null,
-        filePath,
-        line: failingLine(f.stackTrace, filePath),
-        brokenLocator: broken,
-      });
-      created++;
-      if (analyzed >= SCAN_AI_CALLS || note) continue;
+    for (const id of [...added, ...waiting].slice(0, SCAN_AI_CALLS)) {
       const out = await this.suggest(m, projectId, id);
-      if (out === 'done') analyzed++;
-      else note = out;
-      if (out === 'done' && policy.mode === 'auto_apply') {
+      if (out !== 'done') {
+        note = out;
+        break;
+      }
+      analyzed++;
+      if (policy.mode === 'auto_apply')
         if (await this.autoApply(m, projectId, id, policy)) autoApplied++;
+    }
+    return {
+      scanned: tests.length,
+      created: added.length,
+      analyzed,
+      autoApplied,
+      removed: outdated.length,
+      note,
+    };
+  }
+
+  /**
+   * Has a person (or auto-apply) already dealt with this locator? A fix stands until the test has passed and breaks
+   * again, or its pull request was closed without merging; a rejection stands for two weeks at least.
+   */
+  private async stands(access: Access | null, s: Suggested) {
+    if (s.status === 'pending_review') return false;
+    if (s.status === 'rejected')
+      return (
+        !s.passedSince ||
+        (!!s.reviewedAt &&
+          Date.now() - Date.parse(s.reviewedAt) < SCAN_DAYS * 86_400_000)
+      );
+    if (s.passedSince) return false;
+    let state = s.pullState;
+    if (access && s.pullId && s.pullNumber && state === 'open') {
+      const now = await this.github
+        .getPull(access, s.pullNumber)
+        .catch(() => null);
+      if (now && now.state !== state) {
+        state = now.state;
+        await this.repo.setPullState(s.pullId, now.state);
       }
     }
-    return { scanned: failures.length, created, analyzed, autoApplied, note };
+    return state !== 'closed';
+  }
+
+  /** Is the test file still in the repository? Yes when nobody can tell: no repository, GitHub does not answer. */
+  private fileCheck(access: Access | null) {
+    const seen = new Map<string, Promise<boolean>>();
+    let paths: Promise<string[]> | undefined;
+    const look = async (path: string) => {
+      if (!access) return true;
+      try {
+        paths ??= this.github
+          .listFiles(access, access.defaultBranch)
+          .then((files) => files.map((f) => f.path));
+        if ((await paths).some((p) => p === path || p.endsWith(`/${path}`)))
+          return true;
+        // GitHub cuts the list of a very big repository
+        return (
+          (await this.github.readFile(access, path, access.defaultBranch)) !==
+          null
+        );
+      } catch {
+        return true;
+      }
+    };
+    return (path: string) => {
+      if (!seen.has(path)) seen.set(path, look(path));
+      return seen.get(path)!;
+    };
   }
 
   /** Runs the AI again for one suggestion (after a failed or skipped call). */
@@ -266,9 +422,9 @@ export class HealingService {
     projectId: string,
     event: { filePath: string; line: number | null },
   ) {
-    const access = await this.connections.repoAccess(projectId);
-    if (!access) return '(the test file is not available)';
     try {
+      const access = await this.connections.repoAccess(projectId);
+      if (!access) return '(the test file is not available)';
       const file = await this.readSource(access, event.filePath);
       return file
         ? excerpt(file.content, event.line)

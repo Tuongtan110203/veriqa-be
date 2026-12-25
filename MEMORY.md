@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Self-Healing: one suggestion per broken test** (it made one per failed result, so retries, browsers and two weeks of old runs filled the queue).
+  Key = file + suite + title + broken locator. A scan reads the newest result per test, browser and branch (`failingTests`), leaves out tests that passed since on their
+  or the default branch and tests whose file is no longer on the default branch (GitHub down = kept), and first deletes pending suggestions that are repeated or
+  outdated (`removed` in the answer). Rejected stays rejected for 14 days and until the test has passed; approved until it has passed, or its PR was closed unmerged.
+  Suggestions left without AI by the 5-per-scan limit are explained by the next scans. One scan at a time per project, in memory. The list shows and sorts by
+  `failedAt` (when the test failed), not by when the suggestion was made. Known: a green CI run does not clean the list, only a scan does.
 - 2026-12-25 — **Self-Healing works with real CI results** (it never did: the reporter sends `/home/runner/work/<repo>/<repo>/…`, which `SPEC_PATH` refused without a
   word). `healing/locator.ts`: `repoPath` cuts the checkout folder of GitHub's machines (laptop paths are still skipped); "element(s) not found" and a whole-test timeout
   (locator read from the failed step) count as a broken locator, "locator resolved to" (found, but disabled or covered) no longer does; `swapLocator` finds the locator
