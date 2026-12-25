@@ -14,6 +14,7 @@ import {
   redact,
   safeUrl,
 } from '../src/modules/explorer/guardrails';
+import { LiveScreen } from '../src/modules/explorer/live-screens';
 import { permitted } from '../src/modules/explorer/services/explorer-run.service';
 import { CaptureError } from '../src/modules/visual/page-capturer';
 import { createTestApp, type ErrorBody } from './test-app';
@@ -41,6 +42,8 @@ class FakeBrowser extends ExplorerBrowser {
   signals: BrowserSignal[] = [];
   failWith: Error | null = null;
   closed = 0;
+  /** what is being filmed right now */
+  onFrame: ((jpeg: string) => void) | null = null;
   /** holds `act` until released, to look at a running exploration */
   gate: Promise<void> | null = null;
 
@@ -65,6 +68,14 @@ class FakeBrowser extends ExplorerBrowser {
         await this.gate;
         this.acted.push(action);
         return { problem: null };
+      },
+      cast: (onFrame: (jpeg: string) => void) => {
+        this.onFrame = onFrame;
+        onFrame('Zmlyc3Q=');
+        return Promise.resolve(() => {
+          this.onFrame = null;
+          return Promise.resolve();
+        });
       },
       close: () => {
         this.closed++;
@@ -161,6 +172,7 @@ describe('AI Explorer (e2e)', () => {
     browser.signals.length = 0;
     browser.failWith = null;
     browser.gate = null;
+    browser.onFrame = null;
   });
 
   async function setup() {
@@ -465,6 +477,119 @@ describe('AI Explorer (e2e)', () => {
       error: 'Sign-in failed: wrong password.',
       steps: [],
     });
+  });
+
+  it('shows the browser live to people who watch', async () => {
+    const c = await setup();
+    let letGo!: () => void;
+    browser.gate = new Promise((r) => (letGo = r));
+    t.llm.queue.push(
+      reply({ actions: [{ type: 'click', element: 3 }] }),
+      reply({ done: true }),
+    );
+    const id = (await start(c).expect(201)).body.data.id as string;
+    type View = {
+      seq: number;
+      frame: string | null;
+      url: string | null;
+      activity: { phase: string; label: string; point: object | null };
+    };
+    const live = async (after?: number) => {
+      const res = await t
+        .http()
+        .get(`${c.url}/${id}/live`)
+        .query(after === undefined ? {} : { after })
+        .set('Cookie', c.owner.cookie)
+        .expect(200);
+      return res.body.data as View;
+    };
+    // nobody watched so far: the browser is not filmed
+    for (let i = 0; i < 100 && !t.llm.calls.length; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(browser.onFrame).toBeNull();
+
+    let view = await live();
+    let frame = view.frame;
+    for (let i = 0; i < 20 && !frame; i++) {
+      view = await live(view.seq);
+      frame = view.frame;
+    }
+    expect(frame).toBe('Zmlyc3Q=');
+    expect(view.url).toBe('https://93.184.216.34/orders');
+    expect(view.activity).toEqual({
+      phase: 'acting',
+      label: 'Clicked "Create order"',
+      point: { x: 0.5, y: 0.25 },
+    });
+
+    // waits until the screen changes, then answers with the new picture
+    const waiting = live(view.seq).then((v) => v);
+    await new Promise((r) => setTimeout(r, 150));
+    browser.onFrame!('c2Vjb25k');
+    const next = await waiting;
+    expect(next.frame).toBe('c2Vjb25k');
+    expect(next.seq).toBeGreaterThan(view.seq);
+
+    for (const after of ['-1', 'x', '1.5'])
+      await t
+        .http()
+        .get(`${c.url}/${id}/live?after=${after}`)
+        .set('Cookie', c.owner.cookie)
+        .expect(400);
+    const eve = await t.signUp('Eve', 'eve@veriqa.test');
+    await t
+      .http()
+      .get(`${c.url}/${id}/live`)
+      .set('Cookie', eve.cookie)
+      .expect(404);
+
+    letGo();
+    await finished(c, id);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(browser.onFrame).toBeNull();
+    const over = await t
+      .http()
+      .get(`${c.url}/${id}/live`)
+      .set('Cookie', c.owner.cookie)
+      .expect(409);
+    expect((over.body as ErrorBody).error.code).toBe('EXPLORER_NOT_RUNNING');
+  });
+
+  it('films only while someone watches', async () => {
+    const screen = new LiveScreen(60);
+    let filming = 0;
+    const source = () => {
+      filming++;
+      return Promise.resolve(() => {
+        filming--;
+        return Promise.resolve();
+      });
+    };
+    screen.attach(source);
+    expect(filming).toBe(0);
+    screen.say('thinking');
+    const first = await screen.next(0);
+    expect(first.activity.phase).toBe('thinking');
+    expect(filming).toBe(1);
+    // nothing new: answers after the wait, without a picture
+    expect(await screen.next(first.seq, 20)).toEqual({ ...first, frame: null });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(filming).toBe(0);
+    // a viewer comes back, with a number from another exploration
+    await screen.next(999, 20);
+    expect(filming).toBe(1);
+    // ending lets go of who still waits
+    const waiting = screen.next(first.seq, 5_000);
+    await screen.close();
+    await waiting;
+    expect(filming).toBe(0);
+    // a browser that cannot be filmed does not stop the exploration
+    const broken = new LiveScreen(60);
+    broken.say('thinking');
+    broken.attach(() => Promise.reject(new Error('no screencast')));
+    expect((await broken.next(0)).frame).toBeNull();
+    await broken.close();
   });
 
   it('lets members explore, viewers read, and nobody else in', async () => {

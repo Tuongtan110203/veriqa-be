@@ -30,6 +30,7 @@ import {
 import {
   CreateExplorationDto,
   ListExplorationsQuery,
+  LiveQuery,
 } from '../dto/explorer.dto';
 import { WithMeta } from '../../../common/http/api-response';
 import { ExplorerErrors } from '../explorer.errors';
@@ -100,6 +101,23 @@ export class ExplorerController {
     @Param('id', sessionId) id: string,
   ) {
     return this.explorer.get(projectId, id);
+  }
+
+  @Get(':id/live')
+  @Header('Cache-Control', 'no-store')
+  // one answer per picture, a few a second
+  @Throttle({ default: { limit: 900, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'The screen of a running exploration as it is now; waits for a change (any member)',
+  })
+  @ApiResponse({ status: 409, description: 'EXPLORER_NOT_RUNNING' })
+  live(
+    @Param('projectId') projectId: string,
+    @Param('id', sessionId) id: string,
+    @Query() q: LiveQuery,
+  ) {
+    return this.explorer.live(projectId, id, q.after ?? 0);
   }
 
   @Post(':id/stop')

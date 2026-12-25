@@ -1,5 +1,4 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
-import { totalmem } from 'node:os';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { TokenService } from '../../security/token.service';
 import type { Membership } from '../../workspaces/roles';
@@ -11,17 +10,13 @@ import {
   CaptureTimeout,
   PageCapturer,
 } from '../page-capturer';
+import { MAX_BROWSERS } from '../browser';
 import { VisualSiteRepository } from '../repositories/visual-site.repository';
 import { VisualErrors } from '../visual.errors';
 import { VisualCaptureService } from './visual-capture.service';
 import { VisualSiteService } from './visual-site.service';
 import { VisualService } from './visual.service';
 
-/**
- * Browsers capturing at once on this server, for all projects together. One needs several hundred MB:
- * a small server (2 GB) gets only one, so the API itself does not run out of memory.
- */
-const MAX_BROWSERS = totalmem() < 3 * 1024 ** 3 ? 1 : 2;
 /** Pages captured by one browser before it is closed and the next check gets its turn. */
 export const BATCH_SIZE = 20;
 /** A running check this server does not know is taken as dead after this time (its server is gone). */
@@ -64,6 +59,7 @@ class Places {
 @Injectable()
 export class VisualCheckService implements OnApplicationBootstrap {
   private readonly log = new Logger(VisualCheckService.name);
+  /** browsers capturing at once on this server, for all projects together */
   private readonly browsers = new Places(MAX_BROWSERS);
   /** checks this server is working on */
   private readonly active = new Set<string>();

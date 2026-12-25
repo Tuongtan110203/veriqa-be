@@ -199,6 +199,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **AI Explorer is shown live** (user's call, instead of a spinner). `GET …/explorer/:id/live?after=<seq>` waits ≤ 10 s for something newer: JPEG frame
+  (base64), address, what the AI does, where it presses (`explorer/live-screens.ts`, newest picture only, in memory). Frames come from the CDP screencast
+  (`ExplorerPage.cast`), ≤ 4–5 a second and only while someone watches; the sign-in is never shown; 409 `EXPLORER_NOT_RUNNING` = it ended. FE
+  `components/ai-explorer/live-screen.tsx`. `MAX_BROWSERS` (`visual/browser.ts`) now limits the explorer too: 1 on a server under 3 GB.
 - 2026-12-25 — **Production had no Chromium**: the VPS (2 GB RAM) runs the API with pm2, not Docker, and the deploy only did `npm ci`. `deploy.yml` now runs
   `scripts/check-browser.mjs` after the restart and installs the headless shell + system libraries when it fails (warnings only). Under 3 GB RAM one browser
   captures at a time, else two.

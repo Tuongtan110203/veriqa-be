@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { totalmem } from 'node:os';
 import {
   chromium,
   type Browser,
@@ -11,6 +12,12 @@ import { type CaptureLogin, CaptureError } from './page-capturer';
 import { assertAllowedUrl } from './url-guard';
 
 /** What every browser Veriqa drives needs: visual checks (phase 9) and the explorer (phase 10). */
+
+/**
+ * How many browsers one feature may have open at once. One needs several hundred MB: a small server
+ * (2 GB) gets only one, so the API itself does not run out of memory.
+ */
+export const MAX_BROWSERS = totalmem() < 3 * 1024 ** 3 ? 1 : 2;
 
 export const NAV_TIMEOUT = 30_000;
 const SETTLE_TIMEOUT = 10_000;

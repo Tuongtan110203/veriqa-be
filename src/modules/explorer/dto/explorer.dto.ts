@@ -91,6 +91,19 @@ export class CreateExplorationDto {
   blockedWords?: string[];
 }
 
+export class LiveQuery {
+  @ApiPropertyOptional({
+    default: 0,
+    description: '`seq` of the last answer: waits up to 10 s for a newer one',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  after?: number;
+}
+
 export class ListExplorationsQuery {
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

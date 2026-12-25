@@ -18,6 +18,7 @@ import {
   type Shot,
 } from '../explorer-browser';
 import { blockedWord, safeUrl, sameOrigin } from '../guardrails';
+import { type LiveScreen, LiveScreens } from '../live-screens';
 import { ExplorerRepository } from '../repositories/explorer.repository';
 import {
   type AiAction,
@@ -131,15 +132,26 @@ export class ExplorerRunService {
     private readonly storage: FileStorage,
     private readonly aiJobs: AiJobsService,
     private readonly notifications: NotificationsService,
+    private readonly screens: LiveScreens,
   ) {}
 
   async run(plan: ExplorationPlan) {
+    const screen = this.screens.open(plan.sessionId);
+    try {
+      await this.carryOut(plan, screen);
+    } finally {
+      // last: once there is nothing to watch, the outcome is saved
+      await this.screens.close(plan.sessionId);
+    }
+  }
+
+  private async carryOut(plan: ExplorationPlan, screen: LiveScreen) {
     const outcome: Outcome = { summary: '', stopReason: null };
     let failure: string | null = null;
     try {
       await this.aiJobs.execute(plan.jobId, plan.target, async (call) => {
         try {
-          await this.explore(plan, call, outcome);
+          await this.explore(plan, call, outcome, screen);
         } catch (e) {
           if (e instanceof LlmError) throw e;
           if (!(e instanceof CaptureError))
@@ -176,10 +188,17 @@ export class ExplorerRunService {
     });
   }
 
-  private async explore(plan: ExplorationPlan, call: JobCall, out: Outcome) {
+  private async explore(
+    plan: ExplorationPlan,
+    call: JobCall,
+    out: Outcome,
+    screen: LiveScreen,
+  ) {
     const deadline = Date.now() + plan.timeBudgetS * 1000;
     const page = await this.browser.open(plan.open);
     try {
+      // from here on: the sign-in is not shown
+      screen.attach((onFrame) => page.cast(onFrame));
       const history: string[] = [];
       const seenFindings = new Set<string>();
       const seenCases = new Set<string>();
@@ -248,14 +267,16 @@ export class ExplorerRunService {
       );
 
       for (;;) {
+        screen.say('thinking');
         const seen = await page.observe();
+        screen.at(seen.url);
         await keep(seen.signals, false, seen);
         if (plan.stopRequested()) out.stopReason = 'stopped';
         else if (used >= plan.maxSteps) out.stopReason = 'max_steps';
         else if (Date.now() >= deadline) out.stopReason = 'time';
         if (out.stopReason) return;
 
-        const screen = await page.shot();
+        const current = await page.shot();
         const decision = await call(
           {
             system: SYSTEM,
@@ -267,7 +288,7 @@ export class ExplorerRunService {
               stepsLeft: plan.maxSteps - used,
             }),
             images: [
-              { label: 'Current screen', data: screen.png.toString('base64') },
+              { label: 'Current screen', data: current.png.toString('base64') },
             ],
             schema: SCHEMA,
             effort: 'low',
@@ -310,6 +331,7 @@ export class ExplorerRunService {
           const before = await page.shot(
             'refusal' in allowed ? undefined : element?.id,
           );
+          screen.say('acting', label, before.point);
           const problem =
             'refusal' in allowed
               ? allowed.refusal

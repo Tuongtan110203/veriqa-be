@@ -27,6 +27,14 @@ const ACTION_TIMEOUT = 8_000;
 const SETTLE = 5_000;
 const MAX_ELEMENTS = 80;
 const MAX_TEXT = 3_000;
+/** Pictures for people who watch: small, and at most about four a second. */
+const CAST = {
+  format: 'jpeg',
+  quality: 55,
+  maxWidth: VIEWPORT.width,
+  maxHeight: VIEWPORT.height,
+} as const;
+const CAST_GAP_MS = 250;
 const ID_ATTR = 'data-veriqa-id';
 
 /**
@@ -326,6 +334,23 @@ class Session implements ExplorerPage {
       problem = shortError(e);
     }
     return { problem: this.blocked ?? problem };
+  }
+
+  async cast(onFrame: (jpeg: string) => void) {
+    const cdp = await this.page.context().newCDPSession(this.page);
+    cdp.on('Page.screencastFrame', (e) => {
+      onFrame(e.data);
+      // the next picture only comes after this answer
+      setTimeout(
+        () =>
+          void cdp
+            .send('Page.screencastFrameAck', { sessionId: e.sessionId })
+            .catch(() => undefined),
+        CAST_GAP_MS,
+      );
+    });
+    await cdp.send('Page.startScreencast', CAST);
+    return () => cdp.detach();
   }
 
   close() {

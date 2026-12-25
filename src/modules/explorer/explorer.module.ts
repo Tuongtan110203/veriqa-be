@@ -7,6 +7,7 @@ import { TestManagementModule } from '../test-management/test-management.module'
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { ExplorerController } from './controllers/explorer.controller';
 import { ExplorerBrowser } from './explorer-browser';
+import { LiveScreens } from './live-screens';
 import { PlaywrightExplorerBrowser } from './playwright-explorer-browser';
 import { ExplorerRepository } from './repositories/explorer.repository';
 import { ExplorerRunService } from './services/explorer-run.service';
@@ -27,6 +28,7 @@ import { ExplorerService } from './services/explorer.service';
     ExplorerRepository,
     ExplorerService,
     ExplorerRunService,
+    LiveScreens,
     // Port → adapter. e2e tests override ExplorerBrowser with a fake.
     { provide: ExplorerBrowser, useClass: PlaywrightExplorerBrowser },
   ],

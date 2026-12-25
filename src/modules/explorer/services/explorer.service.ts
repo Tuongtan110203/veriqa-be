@@ -13,16 +13,16 @@ import { BugAttachmentsService } from '../../bugs/services/bug-attachments.servi
 import { BugsService } from '../../bugs/services/bugs.service';
 import { FileStorage } from '../../storage/file-storage';
 import { TestCasesService } from '../../test-management/services/test-cases.service';
+import { MAX_BROWSERS } from '../../visual/browser';
 import { assertAllowedUrl, UrlNotAllowed } from '../../visual/url-guard';
 import { type Membership, Roles } from '../../workspaces/roles';
 import type { CreateExplorationDto } from '../dto/explorer.dto';
 import { ExplorerErrors } from '../explorer.errors';
 import { safeUrl } from '../guardrails';
+import { LiveScreens } from '../live-screens';
 import { ExplorerRepository } from '../repositories/explorer.repository';
 import { ExplorerRunService, NOTICE } from './explorer-run.service';
 
-/** Browsers running at once on this server. */
-const MAX_RUNNING = 2;
 const LIST_LIMIT = 50;
 
 type Running = { sessionId: string | null; stop: boolean };
@@ -46,6 +46,7 @@ export class ExplorerService implements OnApplicationBootstrap {
     private readonly bugFiles: BugAttachmentsService,
     private readonly testCases: TestCasesService,
     private readonly uow: UnitOfWork,
+    private readonly screens: LiveScreens,
     @Inject(visualConfig.KEY)
     private readonly config: ConfigType<typeof visualConfig>,
   ) {}
@@ -97,7 +98,7 @@ export class ExplorerService implements OnApplicationBootstrap {
       throw ExplorerErrors.busy(
         'An exploration of this project is already running.',
       );
-    if (this.running.size >= MAX_RUNNING)
+    if (this.running.size >= MAX_BROWSERS)
       throw ExplorerErrors.busy(
         'The server is exploring other websites right now. Try again in a few minutes.',
       );
@@ -163,6 +164,14 @@ export class ExplorerService implements OnApplicationBootstrap {
       this.running.delete(projectId);
       throw e;
     }
+  }
+
+  /** What the browser of a running exploration shows; answers when it changes. */
+  async live(projectId: string, id: string, after: number) {
+    await this.require(projectId, id);
+    const screen = this.screens.get(id);
+    if (!screen) throw ExplorerErrors.notRunning();
+    return screen.next(after);
   }
 
   /** The agent finishes what it is doing, then stops. */

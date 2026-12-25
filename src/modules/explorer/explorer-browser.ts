@@ -1,3 +1,5 @@
+import type { CastSource } from './live-screens';
+
 /** Port: a browser the explorer drives step by step. Tests swap it for a fake. */
 
 export type ExplorerElement = {
@@ -58,6 +60,8 @@ export interface ExplorerPage {
   /** The screen as it is now; `element` marks what is about to be used. */
   shot(element?: number): Promise<Shot>;
   act(action: BrowserAction): Promise<ActionResult>;
+  /** Pictures of the screen for people who watch, only when it changes. */
+  cast: CastSource;
   close(): Promise<void>;
 }
 
