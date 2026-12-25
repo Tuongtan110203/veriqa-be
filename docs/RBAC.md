@@ -57,7 +57,8 @@ Thứ bậc: **owner > admin > member > viewer**. Không phải thành viên →
 | Tạo run, đánh dấu pass/fail, upload evidence, bình luận, complete/reopen, rerun, chia sẻ báo cáo | — | ✓ | ✓ | ✓ |
 | Xoá run | — | chỉ run **mình tạo** | ✓ mọi run | ✓ |
 | Kết nối CI (GitHub Actions) của project, tạo workflow PR | — | — | ✓ | ✓ |
-| Chạy workflow trên GitHub từ Veriqa | — | ✓ | ✓ | ✓ |
+| Chạy workflow trên GitHub từ Veriqa, đặt/sửa/xoá lịch chạy, cài báo cáo test | — | ✓ | ✓ | ✓ |
+| Nhập kết quả từ file JUnit XML | — | ✓ | ✓ | ✓ |
 | Kết nối GitHub của workspace (token/OAuth) | — | — | ✓ | ✓ |
 | **Bug** | | | | |
 | Xem bug | ✓ | ✓ | ✓ | ✓ |
@@ -111,9 +112,10 @@ Nguồn: `src/modules/workspaces/plans.ts`. Từ 2026-12-19 giá **cố định 
 | Lượt AI / tháng (cả workspace) | 10 | 300 | 1.000 | không giới hạn |
 | Lưu kết quả | 14 ngày | 90 ngày | 365 ngày | thoả thuận |
 | Dung lượng file | 1 GB | 20 GB | 100 GB | không giới hạn |
-| Test case, chạy tay, bug, reporter CI, import/export | ✓ | ✓ | ✓ | ✓ |
+| Test case, chạy tay, bug, reporter CI, nhập JUnit XML, import/export | ✓ | ✓ | ✓ | ✓ |
 | AI sinh test, phân tích lỗi, trợ lý AI | ✓ | ✓ | ✓ | ✓ |
 | GitHub, Slack, Notion, MCP, API token | — | ✓ | ✓ | ✓ |
+| Hẹn giờ chạy test, báo cáo test | — | ✓ | ✓ | ✓ |
 | Automation Scripts, PR Impact | — | ✓ | ✓ | ✓ |
 | Self-Healing, Visual Regression, AI Explorer | — | — | ✓ | ✓ |
 | Phân quyền theo project (kể cả ẩn project) | — | — | ✓ | ✓ |

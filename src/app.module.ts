@@ -16,6 +16,7 @@ import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AutomationModule } from './modules/automation/automation.module';
 import { HealingModule } from './modules/healing/healing.module';
+import { TestSchedulesModule } from './modules/test-schedules/test-schedules.module';
 import { ExplorerModule } from './modules/explorer/explorer.module';
 import { OAuthModule } from './modules/oauth/oauth.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -82,6 +83,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     VisualModule,
     PrImpactModule,
     HealingModule,
+    TestSchedulesModule,
     ExplorerModule,
     NotificationsModule,
     RealtimeModule,

@@ -13,6 +13,7 @@ import {
   GithubOAuthController,
 } from './controllers/github-connection.controller';
 import { IngestController } from './controllers/ingest.controller';
+import { JunitIngestController } from './controllers/junit-ingest.controller';
 import { ResultsController } from './controllers/results.controller';
 import { RunGroupsController } from './controllers/run-groups.controller';
 import {
@@ -35,6 +36,7 @@ import { CaseCoverageService } from './services/case-coverage.service';
 import { EvidenceService } from './services/evidence.service';
 import { GithubConnectionService } from './services/github-connection.service';
 import { IngestService } from './services/ingest.service';
+import { JunitImportService } from './services/junit-import.service';
 import { ReportService } from './services/report.service';
 import { ResultsService } from './services/results.service';
 import { RunGroupsService } from './services/run-groups.service';
@@ -58,6 +60,7 @@ import { RunsService } from './services/runs.service';
     PublicRunsController,
     ResultsController,
     IngestController,
+    JunitIngestController,
     CiConnectionsController,
     GithubConnectionController,
     GithubOAuthController,
@@ -78,6 +81,7 @@ import { RunsService } from './services/runs.service';
     EvidenceService,
     ReportService,
     IngestService,
+    JunitImportService,
     CaseCoverageRepository,
     CaseCoverageService,
     CiConnectionsService,

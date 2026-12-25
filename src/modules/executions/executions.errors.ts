@@ -86,6 +86,33 @@ export const ExecutionErrors = {
       'FILE_REQUIRED',
       'Choose a file to upload.',
     ),
+  junitInvalid: (file: string, reason: string) =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'JUNIT_INVALID',
+      `"${file}" is not a JUnit XML report: ${reason}.`,
+      { file, reason },
+    ),
+  junitEmpty: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'JUNIT_EMPTY',
+      'The report contains no tests. Did the tests run before it was written?',
+    ),
+  junitTooManyTests: (max: number) =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'JUNIT_TOO_MANY_TESTS',
+      `One upload can hold at most ${max} tests. Send the files in several uploads.`,
+      { max },
+    ),
+  junitTooLarge: (maxBytes: number) =>
+    new AppException(
+      HttpStatus.PAYLOAD_TOO_LARGE,
+      'JUNIT_TOO_LARGE',
+      `The files of one upload can be at most ${maxBytes / 1024 / 1024} MB together.`,
+      { maxBytes },
+    ),
   unsupportedFile: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

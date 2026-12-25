@@ -37,6 +37,9 @@ import {
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
 
+/** The longest a run Veriqa asked CI for waits for its results. */
+export const CI_ANSWERS_WITHIN_MS = 3 * 60 * 60_000;
+
 const OPEN: RunRow['status'][] = ['queued', 'running'];
 
 /** Test-run use cases. Callers are authorised by ProjectAccessGuard (viewer reads, member writes). */
@@ -64,11 +67,10 @@ export class RunsService {
   async list(projectId: string, q: ListRunsQuery) {
     const page = q.page ?? 1;
     const pageSize = q.pageSize ?? 25;
-    const { items, total } = await this.runs.list(
-      projectId,
-      this.filters(q),
-      { page, pageSize },
-    );
+    const { items, total } = await this.runs.list(projectId, this.filters(q), {
+      page,
+      pageSize,
+    });
     return new WithMeta(items, { page, pageSize, total });
   }
 
@@ -85,6 +87,13 @@ export class RunsService {
       runGroupId: q.runGroupId,
       q: q.q,
     };
+  }
+
+  /** Ends the runs CI was asked for long ago without sending anything (the job broke before the tests). */
+  closeUnanswered() {
+    return this.runs.cancelQueued(
+      new Date(Date.now() - CI_ANSWERS_WITHIN_MS).toISOString(),
+    );
   }
 
   async get(projectId: string, runId: string) {

@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm/relations";
-import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, sharedSteps, testSteps, auditLog, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantMessages, assistantConversations, healingPolicies, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, adminActions, assistantLearnedAnswers, sessions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationOnce, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers } from "./schema";
+import { testCases, generatedCases, users, generatedScenarios, apiTokens, projects, workspaces, integrations, testRuns, runGroups, testPlans, requirements, aiJobs, externalIssues, testResults, resultSteps, mcpServerSettings, notifications, accounts, workspaceInvitations, resultAttachments, suites, resultComments, workspaceGithubConnections, acceptanceCriteria, sharedSteps, testSteps, auditLog, tags, bugComments, bugs, prImpactAnalyses, pullRequests, workspaceNotionConnections, bugAttachments, visualSchedules, oauthGrants, oauthClients, projectTemplates, projectEnvironments, issueIntegrations, failureClusters, assistantMessages, assistantConversations, healingPolicies, scripts, prProposedTests, prChangeSets, testCaseRevisions, healEvents, healCandidates, prWebhooks, billingOrders, visualBaselines, explorerSessions, explorerSteps, visualSnapshots, visualDiffRegions, visualMasks, visualChecks, explorerFindings, visualSiteLogin, visualTargets, explorerCases, oauthCodes, testCaseVersions, projectServices, serviceDependencies, projectCiConnections, assistantActions, prImpactSettings, adminActions, assistantLearnedAnswers, sessions, testCaseTags, requirementTestCases, failureOccurrences, scriptTestCases, criterionTestCases, projectCounters, projectStars, caseSourceFiles, workspaceMembers, notificationOnce, notificationPreferences, prImpactedTests, prChangedFiles, projectMembers, testSchedules, testReports } from "./schema";
 
 export const generatedCasesRelations = relations(generatedCases, ({one}) => ({
 	testCase: one(testCases, {
@@ -1376,5 +1376,37 @@ export const projectMembersRelations = relations(projectMembers, ({one}) => ({
 	workspaceMember: one(workspaceMembers, {
 		fields: [projectMembers.workspaceId],
 		references: [workspaceMembers.workspaceId]
+	}),
+}));
+
+export const testSchedulesRelations = relations(testSchedules, ({one}) => ({
+	user_createdBy: one(users, {
+		fields: [testSchedules.createdBy],
+		references: [users.id],
+		relationName: "testSchedules_createdBy_users_id"
+	}),
+	testRun: one(testRuns, {
+		fields: [testSchedules.lastRunId],
+		references: [testRuns.id]
+	}),
+	project: one(projects, {
+		fields: [testSchedules.projectId],
+		references: [projects.id]
+	}),
+	user_updatedBy: one(users, {
+		fields: [testSchedules.updatedBy],
+		references: [users.id],
+		relationName: "testSchedules_updatedBy_users_id"
+	}),
+}));
+
+export const testReportsRelations = relations(testReports, ({one}) => ({
+	project: one(projects, {
+		fields: [testReports.projectId],
+		references: [projects.id]
+	}),
+	user: one(users, {
+		fields: [testReports.updatedBy],
+		references: [users.id]
 	}),
 }));

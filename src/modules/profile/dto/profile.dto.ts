@@ -10,6 +10,7 @@ import {
   ValidateBy,
   ValidateIf,
 } from 'class-validator';
+import { IsTimeZone } from '../../../common/time-zone';
 import { IsVeriqaPassword } from '../../auth/dto/auth.dto';
 
 /** Uploaded avatars are stored inline until object storage (R2) arrives; keep them small. */
@@ -38,27 +39,6 @@ const IsAvatar = () =>
     validator: {
       validate: (v: unknown) => avatarProblem(v) === null,
       defaultMessage: (args) => avatarProblem(args?.value) ?? 'Invalid avatar.',
-    },
-  });
-
-/** A time zone the runtime knows (IANA name, e.g. Asia/Ho_Chi_Minh). */
-export function isTimeZone(v: unknown): boolean {
-  if (typeof v !== 'string' || v.length < 1 || v.length > 64) return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: v });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const IsTimeZone = () =>
-  ValidateBy({
-    name: 'isTimeZone',
-    validator: {
-      validate: isTimeZone,
-      defaultMessage: () =>
-        'timezone must be an IANA time zone such as Asia/Ho_Chi_Minh',
     },
   });
 

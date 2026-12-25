@@ -59,7 +59,7 @@ export function buildVeriqaKnowledge() {
       '/test-plans':
         'Organize test cases into test plans and run groups for structured manual or regression execution.',
       '/executions':
-        'Create, run, and inspect manual and automated CI/CD test runs (`/executions/[id]`), filter results, record custom statuses, view attachments/traces/screenshots, and create shareable read-only links.',
+        'Create, run, and inspect manual and automated CI/CD test runs (`/executions/[id]`), filter results, record custom statuses, view attachments/traces/screenshots, and create shareable read-only links. Import JUnit XML results of any test tool (Cypress, Jest, pytest, Maven…) by upload or with curl from CI. Schedules & report (Team plan): start the GitHub workflow at set times, and a test report by email/Slack (new failures, still failing, fixed).',
       '/bugs':
         'Bug tracker linked to runs/failures/AI Explorer findings (`/bugs/[id]`): status workflow (open, in_progress, resolved, closed, rejected), resolution types, comments, assignees, and Slack alerts.',
       '/failure-analysis':

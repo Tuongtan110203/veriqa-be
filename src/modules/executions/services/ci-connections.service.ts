@@ -102,6 +102,8 @@ export class CiConnectionsService {
     dto: TriggerCiDto,
     userId?: string,
     inputs?: Record<string, string>,
+    /** a schedule starts it, and gives the run its name */
+    as?: { trigger: 'schedule'; name: string },
   ) {
     const { row, token } = await this.requireSecretAndToken(projectId);
     const ref = dto.branch || row.defaultBranch;
@@ -118,10 +120,10 @@ export class CiConnectionsService {
     const runId = await this.runs.create({
       projectId,
       kind: 'automated',
-      name: `${row.workflowId || 'GitHub CI'} (${ref})`,
+      name: as?.name ?? `${row.workflowId || 'GitHub CI'} (${ref})`,
       description: '',
       status: 'queued',
-      trigger: 'ci',
+      trigger: as?.trigger ?? 'ci',
       environment: project?.defaultEnvironment ?? 'staging',
       build: null,
       branch: ref,

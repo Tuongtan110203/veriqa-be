@@ -16,6 +16,7 @@ import { ProjectErrors } from '../../projects/projects.errors';
 import { ProjectsService } from '../../projects/services/projects.service';
 import type {
   FinishIngestRunDto,
+  INGEST_TRIGGERS,
   IngestResultsBatchDto,
   StartIngestRunDto,
 } from '../dto/ingest.dto';
@@ -31,7 +32,10 @@ import { PlanLimitsService } from '../../workspaces/services/plan-limits.service
 
 type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 
-/** CI/Reporter ingest use cases for automated Playwright runs. */
+/** The reporter announces itself when the tests start, soon after Veriqa asked CI for a run. */
+const CLAIM_WITHIN_MS = 30 * 60_000;
+
+/** CI/Reporter ingest use cases for automated runs. */
 @Injectable()
 export class IngestService {
   constructor(
@@ -62,6 +66,29 @@ export class IngestService {
       throw ProjectErrors.notFound();
     }
 
+    return this.openRun(projectId, dto, {
+      apiTokenId: token.id,
+      trigger: dto.trigger ?? 'ci',
+      claimWithinMs: CLAIM_WITHIN_MS,
+    });
+  }
+
+  /**
+   * The automated run results will go into: the one Veriqa itself asked CI for, if it has been waiting for less than
+   * `claimWithinMs`, else a new one.
+   */
+  async openRun(
+    projectId: string,
+    dto: StartIngestRunDto,
+    by: {
+      trigger: (typeof INGEST_TRIGGERS)[number];
+      apiTokenId?: string;
+      triggeredBy?: string;
+      claimWithinMs?: number;
+    },
+  ) {
+    const project = await this.projects.findById(projectId);
+    if (!project) throw ProjectErrors.notFound();
     const startedAt = dto.startedAt ?? new Date().toISOString();
     const environment = dto.environment ?? project.defaultEnvironment;
     let runGroupId: string | null = null;
@@ -75,24 +102,27 @@ export class IngestService {
       );
     }
 
-    const claimedId = await this.runs.claimQueuedCiRun(
-      projectId,
-      dto.branch ?? null,
-      {
-        name: dto.name,
-        description: dto.description ?? '',
-        environment,
-        build: dto.build ?? null,
-        branch: dto.branch ?? null,
-        commitSha: dto.commitSha ?? null,
-        ciProvider: dto.ciProvider ?? null,
-        ciUrl: dto.ciUrl ?? null,
-        browsers: dto.browsers ?? [],
-        apiTokenId: token.id,
-        startedAt,
-        ...(runGroupId ? { runGroupId } : {}),
-      },
-    );
+    const claimedId = by.claimWithinMs
+      ? await this.runs.claimQueuedCiRun(
+          projectId,
+          dto.branch ?? null,
+          new Date(Date.now() - by.claimWithinMs).toISOString(),
+          {
+            name: dto.name,
+            description: dto.description ?? '',
+            environment,
+            build: dto.build ?? null,
+            branch: dto.branch ?? null,
+            commitSha: dto.commitSha ?? null,
+            ciProvider: dto.ciProvider ?? null,
+            ciUrl: dto.ciUrl ?? null,
+            browsers: dto.browsers ?? [],
+            apiTokenId: by.apiTokenId ?? null,
+            startedAt,
+            ...(runGroupId ? { runGroupId } : {}),
+          },
+        )
+      : null;
 
     const id =
       claimedId ??
@@ -102,7 +132,7 @@ export class IngestService {
         name: dto.name,
         description: dto.description ?? '',
         status: 'running',
-        trigger: dto.trigger ?? 'ci',
+        trigger: by.trigger,
         environment,
         build: dto.build ?? null,
         branch: dto.branch ?? null,
@@ -110,8 +140,8 @@ export class IngestService {
         ciProvider: dto.ciProvider ?? null,
         ciUrl: dto.ciUrl ?? null,
         browsers: dto.browsers ?? [],
-        apiTokenId: token.id,
-        triggeredBy: null,
+        apiTokenId: by.apiTokenId ?? null,
+        triggeredBy: by.triggeredBy ?? null,
         rerunOfId: null,
         runGroupId,
         startedAt,
@@ -124,6 +154,8 @@ export class IngestService {
     projectId: string,
     runId: string,
     dto: IngestResultsBatchDto,
+    /** false: the results are final, two of the same name are two tests */
+    { mergeRetries = true }: { mergeRetries?: boolean } = {},
   ) {
     return this.uow.run(async (tx) => {
       const run = await this.runs.lock(projectId, runId, tx);
@@ -190,7 +222,7 @@ export class IngestService {
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const dtoItem = dto.results[i];
-        if (row.retries > 0) {
+        if (mergeRetries && row.retries > 0) {
           const prev = await this.results.findRetryTarget(
             runId,
             row.title,
@@ -305,7 +337,13 @@ export class IngestService {
     return stored;
   }
 
-  async finishRun(projectId: string, runId: string, dto: FinishIngestRunDto) {
+  async finishRun(
+    projectId: string,
+    runId: string,
+    dto: FinishIngestRunDto,
+    /** quiet: no Slack message and no notifications */
+    { quiet = false }: { quiet?: boolean } = {},
+  ) {
     const finished = await this.uow.run(async (tx) => {
       const run = await this.runs.lock(projectId, runId, tx);
       if (!run) throw ExecutionErrors.runNotFound();
@@ -355,7 +393,7 @@ export class IngestService {
       return await this.runs.find(projectId, runId, tx);
     });
     await this.flaky.recompute(projectId);
-    await this.slack.notifyRunFinished(projectId, finished);
+    if (!quiet) await this.slack.notifyRunFinished(projectId, finished);
     this.events.ciRunFinished({ projectId, runId, failed: finished.failed });
     // group the failures (and explain them, if the project asked) without making CI wait
     if (finished.failed)
@@ -364,7 +402,7 @@ export class IngestService {
         runId,
         failed: finished.failed,
       });
-    if (finished && finished.status === 'failed')
+    if (!quiet && finished && finished.status === 'failed')
       await this.notifications.send({
         projectId,
         kind: 'fail',

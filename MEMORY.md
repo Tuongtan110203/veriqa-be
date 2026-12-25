@@ -199,6 +199,19 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **UI pass over every client page** (user's call, free hand; FE only). Shared pieces to reuse: `executions/run-summary` (RunHeader, RunSummary: also the public
+  `/share/run/<token>` page, now `shared-run-report.tsx`), `shared/brand-marks` (logos of GitHub, Slack, …), `landing/product-window` (the product drawn in code: landing hero and the
+  sign-in panel). Sidebar: project switcher on top, no user block (account menu in the top bar), starts as an icon rail below 1280 px. PageHeader: text left, buttons right, below when
+  they do not fit. Settings: sections grouped by account / workspace / project. Public pages: no eyebrow pills, gradients or glow. Connections are one list, not cards side by side.
+  "Acceptance criteria" is "tiêu chí nghiệm thu" everywhere. `public/docs/*.jpg` still show the old look (run `scripts/docs-screenshots.mjs` again).
+- 2026-12-25 — **JUnit XML import** (user's call; every plan). `executions/junit.ts` (pure, streaming `saxes`) reads what Mocha/Cypress, Jest, pytest, Surefire, Playwright, PHPUnit,
+  googletest and node write; `POST /ingest/projects/:id/junit` (API token, `results:write`) and `POST /projects/:id/runs/import-junit` (member; quiet: no Slack, no notification).
+  ≤ 20 MB, 300 files, 5,000 tests; every file is read before anything is saved. One upload = one finished run; retries are not merged by title. FE `import-results-dialog.tsx`,
+  commands per tool and CI in `lib/executions/junit-snippets.ts` (values go through env + `--form-string`: a branch name must not run as a command or read a file).
+- 2026-12-25 — **Scheduled runs + test report** (user's call; Team, feature `integrations`; `0048`, dev + test). `src/modules/test-schedules/`: a timer in the process (30 s) starts the
+  project's GitHub workflow at local times (`when.ts`, DST-safe; `grep` is sent only when set) and sends the report. Due rows are claimed with `for update skip locked` and moved on in the
+  same transaction. Later than 2 h (runs) / 12 h (report) = skipped. Queued CI runs nobody answered in 3 h → `cancelled`. Report = everything since the last one (≤ 7 days), a test counts by its
+  newest result; new = did not fail the last time before the period (14 days back); nothing ran and nothing went wrong → no message. Texts EN/VI in `report-text.ts`.
 - 2026-12-25 — **Self-Healing: one suggestion per broken test** (it made one per failed result, so retries, browsers and two weeks of old runs filled the queue).
   Key = file + suite + title + broken locator. A scan reads the newest result per test, browser and branch (`failingTests`), leaves out tests that passed since on their
   or the default branch and tests whose file is no longer on the default branch (GitHub down = kept), and first deletes pending suggestions that are repeated or
@@ -713,7 +726,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0047 (2026-12-25).
+  that lacks migrations the code already has. Dev and test both have 0000–0048 (2026-12-25).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which

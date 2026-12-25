@@ -11,9 +11,14 @@ import {
   Post,
   Query,
   StreamableFile,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBody,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
   ApiParam,
@@ -34,7 +39,11 @@ import {
   RerunDto,
   UpdateRunDto,
 } from '../dto/runs.dto';
+import { JunitRunDto } from '../dto/junit.dto';
 import { ExecutionErrors } from '../executions.errors';
+import { JUNIT_FORM, junitUpload } from '../junit-upload';
+import type { UploadedFile as Upload } from '../services/evidence.service';
+import { JunitImportService } from '../services/junit-import.service';
 import { ReportService } from '../services/report.service';
 import { ResultsService } from '../services/results.service';
 import { RunsService } from '../services/runs.service';
@@ -58,6 +67,7 @@ export class RunsController {
     private readonly runs: RunsService,
     private readonly results: ResultsService,
     private readonly reports: ReportService,
+    private readonly junit: JunitImportService,
   ) {}
 
   @Get('runs')
@@ -85,6 +95,30 @@ export class RunsController {
     @Body() dto: CreateRunDto,
   ) {
     return this.runs.create(m, projectId, dto);
+  }
+
+  @Post('runs/import-junit')
+  @RequireRole('member')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: JUNIT_FORM })
+  @UseInterceptors(AnyFilesInterceptor(junitUpload))
+  @ApiOperation({
+    summary:
+      'Save JUnit XML reports (Cypress, Selenium, JUnit, Jest, pytest…) as one finished automated run (member+)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'FILE_REQUIRED · JUNIT_INVALID · JUNIT_EMPTY · JUNIT_TOO_MANY_TESTS',
+  })
+  @ApiResponse({ status: 413, description: 'JUNIT_TOO_LARGE' })
+  importJunit(
+    @CurrentMembership() m: Membership,
+    @Param('projectId') projectId: string,
+    @UploadedFiles() files: Upload[] | undefined,
+    @Body() dto: JunitRunDto,
+  ) {
+    return this.junit.fromPerson(m, projectId, files, dto);
   }
 
   @Get('runs/:runId')

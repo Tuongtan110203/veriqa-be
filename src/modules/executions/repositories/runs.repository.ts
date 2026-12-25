@@ -7,6 +7,7 @@ import {
   gte,
   ilike,
   inArray,
+  lt,
   or,
   type SQL,
   sql,
@@ -244,34 +245,55 @@ export class RunsRepository {
     return row.id;
   }
 
-  /** Claims the oldest recent queued CI run (if any) when the reporter starts streaming. */
+  /** Claims the oldest queued CI run since then (if any) when its results start to arrive. */
   async claimQueuedCiRun(
     projectId: string,
     branch: string | null,
+    since: string,
     patch: Partial<RunInsert>,
     db: Executor = this.db,
   ): Promise<string | null> {
-    const cutoff = new Date(Date.now() - 30 * 60_000).toISOString();
     const conds: SQL[] = [
       eq(r.projectId, projectId),
       eq(r.kind, 'automated'),
-      eq(r.trigger, 'ci'),
+      inArray(r.trigger, ['ci', 'schedule']),
       eq(r.status, 'queued'),
-      gte(r.createdAt, cutoff),
+      gte(r.createdAt, since),
     ];
     if (branch) conds.push(eq(r.branch, branch));
     const [queued] = await db
-      .select({ id: r.id })
+      .select({ id: r.id, trigger: r.trigger })
       .from(r)
       .where(and(...conds))
       .orderBy(asc(r.createdAt))
       .limit(1);
     if (!queued) return null;
+    const { name, ...rest } = patch;
     await db
       .update(r)
-      .set({ ...patch, status: 'running' })
+      .set({
+        ...rest,
+        // a scheduled run keeps the name its schedule gave it
+        ...(queued.trigger !== 'schedule' && { name }),
+        status: 'running',
+      })
       .where(eq(r.id, queued.id));
     return queued.id;
+  }
+
+  /** Runs Veriqa asked CI for that nobody answered: nothing can fill them any more. */
+  async cancelQueued(before: string, db: Executor = this.db) {
+    await db
+      .update(r)
+      .set({ status: 'cancelled', finishedAt: sql`now()` })
+      .where(
+        and(
+          eq(r.status, 'queued'),
+          eq(r.kind, 'automated'),
+          inArray(r.trigger, ['ci', 'schedule']),
+          lt(r.createdAt, before),
+        ),
+      );
   }
 
   async update(runId: string, patch: RunPatch, db: Executor = this.db) {

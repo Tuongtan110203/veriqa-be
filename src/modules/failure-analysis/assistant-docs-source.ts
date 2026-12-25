@@ -172,6 +172,34 @@ const EN_ARTICLES: DocArticle[] = [
     ],
   },
   {
+    id: 'junit',
+    title: 'Results from any test tool (JUnit XML)',
+    desc: 'Cypress, Jest, pytest, JUnit, Selenium and others.',
+    cat: 'Executions',
+    blocks: [
+      {
+        p: 'Any tool that writes a JUnit XML file can send its results, on every plan. By hand: Test Executions -> ... menu -> Import results (JUnit XML), drop the files; several files become one run (up to 20 MB, 300 files, 5,000 tests). From CI: the same dialog -> Send from CI shows the commands for your test tool and for GitHub Actions, GitLab CI, Jenkins or plain curl. They need an API key as the secret VERIQA_API_TOKEN and must run also when tests failed (if: always()).',
+      },
+      {
+        p: 'Put the code of a test case in the test name (@PAY1234) to link the result to it. JUnit XML has no steps, screenshots or traces; for Playwright use the Veriqa reporter instead.',
+      },
+    ],
+  },
+  {
+    id: 'schedules',
+    title: 'Scheduled test runs and the test report (Team plan)',
+    desc: 'Run the automated tests at a set time and get a daily summary.',
+    cat: 'Executions',
+    blocks: [
+      {
+        p: 'Test Executions -> Schedules & report -> Add schedule: choose the time, days and time zone, optionally a branch and a tag such as @smoke (sent as the workflow input grep). A connected GitHub repository is needed; Veriqa starts its workflow. Up to 10 schedules per project; switch one off to pause it, Run now to try it. If a run cannot start, the reason is shown on the schedule and admins are notified. A run without results after three hours becomes Cancelled.',
+      },
+      {
+        p: 'The tab Test report sends a summary by email and/or Slack at the time you choose: new failures, tests still failing, tests fixed, and scheduled runs that did not work, since the last report. Members can set it up; recipients must have access to the project. Nothing is sent when no test ran. Send one to me now emails a preview only to you.',
+      },
+    ],
+  },
+  {
     id: 'failures',
     title: 'Understanding AI failure classification',
     desc: 'Evidence, hypotheses and what the percentages mean.',
@@ -335,6 +363,34 @@ const VI_ARTICLES: DocArticle[] = [
       { h: '6. Code và test ở hai repo khác nhau' },
       {
         p: 'Nếu test nằm ở một repo còn code ứng dụng ở repo khác, hãy kết nối repo test ở trên, rồi bật "Code ứng dụng nằm ở repo khác" và nhập repo code. PR Impact sẽ đọc pull request của repo đó. Run tests chạy workflow của repo test ở nhánh mặc định, nên kiểm tra phần đã được deploy vào môi trường của workflow, chưa phải pull request chưa merge.',
+      },
+    ],
+  },
+  {
+    id: 'junit',
+    title: 'Kết quả từ mọi công cụ test (JUnit XML)',
+    desc: 'Cypress, Jest, pytest, JUnit, Selenium và nhiều công cụ khác.',
+    cat: 'Chạy test',
+    blocks: [
+      {
+        p: 'Công cụ nào ghi được file JUnit XML đều gửi kết quả về Veriqa được, gói nào cũng dùng được. Bằng tay: Lần chạy test -> menu ... -> Nhập kết quả (JUnit XML), thả file vào; nhiều file gộp thành một run (tối đa 20 MB, 300 file, 5.000 test). Từ CI: cũng hộp thoại đó -> Gửi từ CI có sẵn lệnh cho công cụ test của bạn và cho GitHub Actions, GitLab CI, Jenkins hoặc curl. Cần một API key làm secret VERIQA_API_TOKEN, và bước gửi phải chạy cả khi test lỗi (if: always()).',
+      },
+      {
+        p: 'Ghi mã test case vào tên test (@PAY1234) để nối kết quả với case đó. JUnit XML không có các bước, ảnh chụp hay trace; với Playwright hãy dùng reporter của Veriqa.',
+      },
+    ],
+  },
+  {
+    id: 'schedules',
+    title: 'Hẹn giờ chạy test và báo cáo test (gói Team)',
+    desc: 'Chạy test tự động theo giờ và nhận bản tóm tắt mỗi ngày.',
+    cat: 'Chạy test',
+    blocks: [
+      {
+        p: 'Lần chạy test -> Hẹn giờ & báo cáo -> Thêm lịch: chọn giờ, các ngày và múi giờ, có thể thêm nhánh và tag như @smoke (gửi qua input grep của workflow). Cần kết nối repository GitHub; Veriqa khởi chạy workflow của repo đó. Mỗi project tối đa 10 lịch; tắt công tắc để tạm dừng, Chạy ngay để thử. Nếu không chạy được, lý do hiện trên lịch và admin nhận thông báo. Run không có kết quả sau ba giờ chuyển sang Cancelled.',
+      },
+      {
+        p: 'Tab Báo cáo test gửi bản tóm tắt qua email và/hoặc Slack vào giờ bạn chọn: lỗi mới, test vẫn lỗi, test đã sửa và lịch chạy gặp sự cố, tính từ báo cáo trước. Member trở lên cài đặt được; người nhận phải vào được project. Không có test nào chạy thì không gửi. Gửi thử cho tôi chỉ gửi email cho chính bạn.',
       },
     ],
   },

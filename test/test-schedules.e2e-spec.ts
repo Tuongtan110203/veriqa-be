@@ -1,0 +1,756 @@
+import { sql } from 'drizzle-orm';
+import { GithubCiClient } from '../src/modules/executions/github-ci-client';
+import { SlackClient } from '../src/modules/integrations/slack-client';
+import { ScheduleClockService } from '../src/modules/test-schedules/services/schedule-clock.service';
+import { nextAt } from '../src/modules/test-schedules/when';
+import { PlanLimitsService } from '../src/modules/workspaces/services/plan-limits.service';
+import { createTestApp, type ErrorBody } from './test-app';
+
+jest.setTimeout(60_000);
+
+const HOUR = 3_600_000;
+const HOOK = 'https://hooks.slack.com/services/T000/B000/abcDEF123';
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+describe('When a schedule is due', () => {
+  const next = (
+    after: string,
+    atTime: string,
+    timezone: string,
+    days = EVERY_DAY,
+  ) => nextAt({ atTime, timezone, days }, new Date(after)).toISOString();
+
+  it('reads the time in its own zone, today or tomorrow', () => {
+    const vn = 'Asia/Ho_Chi_Minh';
+    expect(next('2026-12-24T17:59:59Z', '01:00', vn)).toBe(
+      '2026-12-24T18:00:00.000Z',
+    );
+    // exactly now counts as done: the next one is tomorrow
+    expect(next('2026-12-24T18:00:00Z', '01:00', vn)).toBe(
+      '2026-12-25T18:00:00.000Z',
+    );
+    expect(next('2026-12-31T23:30:00Z', '00:15', 'UTC')).toBe(
+      '2027-01-01T00:15:00.000Z',
+    );
+  });
+
+  it('only runs on its days, counted in its own zone', () => {
+    // Friday 25 December 2026, already Saturday in Auckland
+    const now = '2026-12-25T12:00:00Z';
+    expect(next(now, '01:00', 'UTC', [1])).toBe('2026-12-28T01:00:00.000Z');
+    expect(next(now, '13:00', 'UTC', [5])).toBe('2026-12-25T13:00:00.000Z');
+    expect(next(now, '11:00', 'UTC', [5])).toBe('2027-01-01T11:00:00.000Z');
+    expect(next(now, '09:00', 'Pacific/Auckland', [6])).toBe(
+      '2026-12-25T20:00:00.000Z',
+    );
+    expect(next(now, '09:00', 'UTC', [7])).toBe('2026-12-27T09:00:00.000Z');
+  });
+
+  it('keeps the local time when the clocks change', () => {
+    const berlin = 'Europe/Berlin';
+    // summer time starts 29 March 2026 at 02:00, ends 25 October 2026 at 03:00
+    expect(next('2026-03-28T12:00:00Z', '08:00', berlin)).toBe(
+      '2026-03-29T06:00:00.000Z',
+    );
+    expect(next('2026-10-24T12:00:00Z', '08:00', berlin)).toBe(
+      '2026-10-25T07:00:00.000Z',
+    );
+    // 02:30 does not exist that night: it runs once, close to it, and the day after as usual
+    const odd = next('2026-03-28T12:00:00Z', '02:30', berlin);
+    expect(['2026-03-29T00:30:00.000Z', '2026-03-29T01:30:00.000Z']).toContain(
+      odd,
+    );
+    expect(next(odd, '02:30', berlin)).toBe('2026-03-30T00:30:00.000Z');
+  });
+});
+
+describe('Scheduled test runs and the test report (e2e)', () => {
+  const github = {
+    dispatches: [] as { ref: string; inputs?: Record<string, string> }[],
+    fail: null as Error | null,
+    getViewer: () =>
+      Promise.resolve({ login: 'bot', name: null, avatarUrl: null }),
+    listWorkflows: () => Promise.resolve([]),
+    dispatchWorkflow(o: { ref: string; inputs?: Record<string, string> }) {
+      if (github.fail) return Promise.reject(github.fail);
+      github.dispatches.push({ ref: o.ref, inputs: o.inputs });
+      return Promise.resolve();
+    },
+  };
+  const slack = {
+    sent: [] as string[],
+    fail: null as string | null,
+    post(_url: string, text: string) {
+      if (slack.fail) return Promise.reject(new Error(slack.fail));
+      slack.sent.push(text);
+      return Promise.resolve();
+    },
+  };
+  let t: Awaited<ReturnType<typeof createTestApp>>;
+  let clock: ScheduleClockService;
+
+  beforeAll(async () => {
+    t = await createTestApp((b) =>
+      b
+        .overrideProvider(GithubCiClient)
+        .useValue(github)
+        .overrideProvider(SlackClient)
+        .useValue(slack),
+    );
+    clock = t.app.get(ScheduleClockService);
+  });
+  beforeEach(async () => {
+    await t.reset();
+    github.dispatches.length = 0;
+    github.fail = null;
+    slack.sent.length = 0;
+    slack.fail = null;
+  });
+  afterEach(() => {
+    t.app.get(PlanLimitsService).enabled = false;
+  });
+  afterAll(() => t.app.close());
+
+  type Who = { cookie: string; userId: string };
+  const as = (who: Who) => {
+    const send = (
+      method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+      url: string,
+      body?: object,
+    ) => t.http()[method](url).set('Cookie', who.cookie).send(body);
+    return {
+      get: (url: string) => send('get', url),
+      post: (url: string, body?: object) => send('post', url, body),
+      put: (url: string, body?: object) => send('put', url, body),
+      patch: (url: string, body?: object) => send('patch', url, body),
+      delete: (url: string) => send('delete', url),
+    };
+  };
+  const code = (res: { body: unknown }) => (res.body as ErrorBody).error.code;
+
+  async function setup({ ci = true } = {}) {
+    const owner = await t.signUp('Olivia', 'olivia@veriqa.test');
+    const ws = owner.workspaceId;
+    const join = async (name: string, role: string) => {
+      const email = `${name.toLowerCase()}@veriqa.test`;
+      const who = await t.signUp(name, email);
+      await t.db.execute(
+        sql`insert into workspace_members (workspace_id, user_id, role) values (${ws}, ${who.userId}, ${role}::member_role)`,
+      );
+      return { ...who, email };
+    };
+    const dev = await join('Minh', 'member');
+    const viewer = await join('Vera', 'viewer');
+    const outsider = await t.signUp('Otto', 'otto@veriqa.test');
+    const project = await as(owner)
+      .post(`/workspaces/${ws}/projects`, { key: 'PAY', name: 'Payments' })
+      .expect(201);
+    const projectId = project.body.data.id as string;
+    if (ci)
+      await as(owner)
+        .put(`/projects/${projectId}/ci-connection`, {
+          repoOwner: 'acme',
+          repoName: 'web',
+          workflowId: 'playwright.yml',
+          defaultBranch: 'main',
+          githubToken: 'github_pat_secret_1234',
+        })
+        .expect(200);
+    t.mailer.sent.length = 0;
+    return {
+      ws,
+      projectId,
+      owner,
+      dev,
+      viewer,
+      outsider,
+      schedules: `/projects/${projectId}/test-schedules`,
+      report: `/projects/${projectId}/test-report`,
+    };
+  }
+  type Ctx = Awaited<ReturnType<typeof setup>>;
+
+  const NIGHTLY = {
+    name: 'Nightly regression',
+    atTime: '01:00',
+    timezone: 'Asia/Ho_Chi_Minh',
+    days: EVERY_DAY,
+  };
+  const REPORT = {
+    enabled: true,
+    atTime: '08:00',
+    timezone: 'Asia/Ho_Chi_Minh',
+    days: [1, 2, 3, 4, 5],
+    recipients: [] as string[],
+    slack: false,
+  };
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const makeDue = (table: 'schedules' | 'reports', lateMs = 60_000) =>
+    t.db.execute(
+      table === 'schedules'
+        ? sql`update test_schedules set next_run_at = ${ago(lateMs)}`
+        : sql`update test_reports set next_send_at = ${ago(lateMs)}`,
+    );
+
+  /** A finished CI run with these results, `hours` ago. */
+  async function run(
+    c: Ctx,
+    hours: number,
+    results: Record<string, string>,
+    {
+      branch = 'main',
+      browser = 'chromium',
+      quarantined = [] as string[],
+    } = {},
+  ) {
+    const failed = Object.values(results).includes('failed');
+    const at = ago(hours * HOUR);
+    const res = await t.db.execute<{ id: string }>(sql`
+      insert into test_runs (project_id, number, name, kind, status, trigger, environment, branch, total, passed, failed, finished_at, created_at)
+      values (${c.projectId}, (select coalesce(max(number), 0) + 1 from test_runs where project_id = ${c.projectId}),
+        'E2E', 'automated', ${failed ? 'failed' : 'passed'}, 'ci', 'staging', ${branch}, ${Object.keys(results).length},
+        ${Object.values(results).filter((s) => s === 'passed').length}, ${Object.values(results).filter((s) => s === 'failed').length}, ${at}, ${at})
+      returning id`);
+    const runId = res.rows[0].id;
+    for (const [title, status] of Object.entries(results))
+      await t.db.execute(sql`
+        insert into test_results (project_id, run_id, title, suite_name, file_path, browser, status, error_message, quarantined)
+        values (${c.projectId}, ${runId}, ${title}, 'Checkout', 'tests/pay.spec.ts', ${browser}, ${status}::test_result,
+          ${status === 'failed' ? `Error: ${title} is <b>broken</b>\nsecond line` : null}, ${quarantined.includes(title)})`);
+    return runId;
+  }
+
+  // ── schedules ──
+  it('creates, changes and deletes schedules', async () => {
+    const c = await setup();
+    const made = await as(c.dev)
+      .post(c.schedules, {
+        ...NIGHTLY,
+        name: '  Nightly regression ',
+        days: [5, 1],
+        branch: '  ',
+        grep: ' @smoke ',
+      })
+      .expect(201);
+    expect(made.body.data).toMatchObject({
+      name: 'Nightly regression',
+      enabled: true,
+      atTime: '01:00',
+      timezone: 'Asia/Ho_Chi_Minh',
+      days: [1, 5],
+      branch: null,
+      grep: '@smoke',
+      lastRunAt: null,
+      lastRun: null,
+      lastError: null,
+      updatedBy: 'Minh',
+    });
+    const { id, nextRunAt } = made.body.data as {
+      id: string;
+      nextRunAt: string;
+    };
+    expect(Date.parse(nextRunAt)).toBeGreaterThan(Date.now());
+    expect(new Date(nextRunAt).getUTCHours()).toBe(18);
+
+    const changed = await as(c.owner)
+      .patch(`${c.schedules}/${id}`, {
+        atTime: '23:30',
+        enabled: false,
+        grep: null,
+      })
+      .expect(200);
+    expect(changed.body.data).toMatchObject({
+      name: 'Nightly regression',
+      enabled: false,
+      atTime: '23:30',
+      days: [1, 5],
+      grep: null,
+      updatedBy: 'Olivia',
+    });
+    expect(new Date(changed.body.data.nextRunAt as string).getUTCHours()).toBe(
+      16,
+    );
+    expect(
+      (await as(c.viewer).get(c.schedules).expect(200)).body.data,
+    ).toHaveLength(1);
+
+    await as(c.dev).delete(`${c.schedules}/${id}`).expect(204);
+    expect(
+      code(await as(c.dev).delete(`${c.schedules}/${id}`).expect(404)),
+    ).toBe('TEST_SCHEDULE_NOT_FOUND');
+    expect((await as(c.dev).get(c.schedules)).body.data).toEqual([]);
+  });
+
+  it('refuses times, zones and days that do not exist', async () => {
+    const c = await setup();
+    for (const [field, value] of [
+      ['name', ''],
+      ['name', 'x'.repeat(81)],
+      ['atTime', '24:00'],
+      ['atTime', '7:00'],
+      ['atTime', '12:60'],
+      ['timezone', 'Mars/Phobos'],
+      ['timezone', ''],
+      ['days', []],
+      ['days', [0]],
+      ['days', [8]],
+      ['days', [1, 1]],
+      ['days', ['1']],
+      ['days', [1.5]],
+      ['branch', 'x'.repeat(201)],
+      ['grep', 5],
+      ['enabled', 'yes'],
+      ['projectId', c.projectId],
+    ] as const) {
+      const res = await as(c.dev)
+        .post(c.schedules, { ...NIGHTLY, [field]: value })
+        .expect(400);
+      expect(code(res)).toBe('VALIDATION_FAILED');
+      expect(
+        Object.keys((res.body as ErrorBody).error.details ?? {}),
+      ).toContain(field);
+    }
+    for (const missing of ['name', 'atTime', 'timezone', 'days'])
+      await as(c.dev)
+        .post(c.schedules, { ...NIGHTLY, [missing]: undefined })
+        .expect(400);
+    for (const atTime of ['00:00', '23:59'])
+      await as(c.dev)
+        .post(c.schedules, { ...NIGHTLY, atTime })
+        .expect(201);
+  });
+
+  it('stops at ten schedules and needs a connected repository', async () => {
+    const none = await setup({ ci: false });
+    expect(
+      code(await as(none.dev).post(none.schedules, NIGHTLY).expect(404)),
+    ).toBe('CI_NOT_CONNECTED');
+
+    await t.reset();
+    const c = await setup();
+    for (let i = 0; i < 10; i++)
+      await as(c.dev).post(c.schedules, NIGHTLY).expect(201);
+    expect(code(await as(c.dev).post(c.schedules, NIGHTLY).expect(409))).toBe(
+      'TEST_SCHEDULE_LIMIT',
+    );
+  });
+
+  it('lets members write, viewers read, and hides everything from outsiders and other projects', async () => {
+    const c = await setup();
+    const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
+      id: string;
+    };
+    const one = `${c.schedules}/${id}`;
+    const report = { ...REPORT, recipients: [c.dev.userId] };
+    await t.http().get(c.schedules).expect(401);
+    await as(c.viewer).get(c.report).expect(200);
+    await as(c.viewer).get(`${c.report}/preview`).expect(200);
+    for (const [who, status] of [
+      [c.viewer, 403],
+      [c.outsider, 404],
+    ] as const) {
+      await as(who).post(c.schedules, NIGHTLY).expect(status);
+      await as(who).patch(one, { enabled: false }).expect(status);
+      await as(who).post(`${one}/run`).expect(status);
+      await as(who).delete(one).expect(status);
+      await as(who).put(c.report, report).expect(status);
+      await as(who).post(`${c.report}/send-test`).expect(status);
+    }
+    for (const url of [c.schedules, c.report, `${c.report}/preview`])
+      await as(c.outsider).get(url).expect(404);
+
+    // a schedule is only found through its own project
+    const other = await as(c.outsider)
+      .post(`/workspaces/${c.outsider.workspaceId}/projects`, {
+        key: 'OTH',
+        name: 'Other',
+      })
+      .expect(201);
+    const theirs = `/projects/${other.body.data.id}/test-schedules/${id}`;
+    await as(c.outsider).patch(theirs, { enabled: false }).expect(404);
+    await as(c.outsider).post(`${theirs}/run`).expect(404);
+    await as(c.outsider).delete(theirs).expect(404);
+    await as(c.dev).patch(`${c.schedules}/nope`, {}).expect(404);
+    expect(github.dispatches).toHaveLength(0);
+    expect((await as(c.dev).get(c.schedules)).body.data).toHaveLength(1);
+  });
+
+  it('starts the workflow on time, once, and the results land in that run', async () => {
+    const c = await setup();
+    await as(c.dev)
+      .post(c.schedules, { ...NIGHTLY, branch: 'develop', grep: '@smoke' })
+      .expect(201);
+    await clock.tick(); // not due yet
+    expect(github.dispatches).toHaveLength(0);
+
+    await makeDue('schedules');
+    await Promise.all([clock.tick(), clock.tick()]);
+    await clock.tick();
+    expect(github.dispatches).toEqual([
+      { ref: 'develop', inputs: { grep: '@smoke' } },
+    ]);
+    const [s] = (await as(c.dev).get(c.schedules)).body.data;
+    expect(Date.parse(s.nextRunAt)).toBeGreaterThan(Date.now());
+    expect(s).toMatchObject({
+      lastError: null,
+      lastRun: { status: 'queued', total: 0 },
+    });
+
+    const token = await as(c.owner)
+      .post(`/workspaces/${c.ws}/api-tokens`, {
+        name: 'CI',
+        scopes: ['results:write'],
+      })
+      .expect(201);
+    const started = await t
+      .http()
+      .post(`/ingest/projects/${c.projectId}/runs`)
+      .set('Authorization', `Bearer ${token.body.data.token}`)
+      .send({ name: 'Playwright', branch: 'develop' })
+      .expect(201);
+    expect(started.body.data.id).toBe(s.lastRun.id);
+    const run = await as(c.dev)
+      .get(`/projects/${c.projectId}/runs/${s.lastRun.id}`)
+      .expect(200);
+    expect(run.body.data).toMatchObject({
+      name: 'Nightly regression',
+      trigger: 'schedule',
+      status: 'running',
+    });
+  });
+
+  it('skips what is switched off, too late, archived, or no longer in the plan', async () => {
+    const c = await setup();
+    const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
+      id: string;
+    };
+    const one = `${c.schedules}/${id}`;
+    const tickDue = async (lateMs?: number) => {
+      await makeDue('schedules', lateMs);
+      await clock.tick();
+      return github.dispatches.splice(0).length;
+    };
+    await as(c.dev).patch(one, { enabled: false });
+    expect(await tickDue()).toBe(0);
+    await as(c.dev).patch(one, { enabled: true });
+
+    expect(await tickDue(3 * HOUR)).toBe(0); // the server slept through it
+    expect(await tickDue(HOUR)).toBe(1);
+
+    await t.db.execute(sql`update projects set archived_at = now()`);
+    expect(await tickDue()).toBe(0);
+    await t.db.execute(sql`update projects set archived_at = null`);
+    await t.db.execute(sql`update workspaces set suspended_at = now()`);
+    expect(await tickDue()).toBe(0);
+    await t.db.execute(sql`update workspaces set suspended_at = null`);
+
+    const limits = t.app.get(PlanLimitsService);
+    limits.enabled = true;
+    await t.db.execute(sql`update workspaces set plan = 'free'`);
+    expect(await tickDue()).toBe(0);
+    for (const [method, url, body] of [
+      ['post', c.schedules, NIGHTLY],
+      ['patch', one, { enabled: true }],
+      ['post', `${one}/run`, undefined],
+      ['put', c.report, { ...REPORT, recipients: [c.dev.userId] }],
+      ['post', `${c.report}/send-test`, undefined],
+    ] as const)
+      expect(code(await as(c.dev)[method](url, body).expect(403))).toBe(
+        'PLAN_FEATURE_REQUIRED',
+      );
+    // reading and cleaning up stay possible
+    await as(c.dev).get(c.schedules).expect(200);
+    await as(c.dev).get(c.report).expect(200);
+    await as(c.dev).delete(one).expect(204);
+  });
+
+  it('keeps the reason and tells the admins when a run cannot start', async () => {
+    const c = await setup();
+    const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
+      id: string;
+    };
+    github.fail = new Error('GitHub API error 422: Unexpected inputs');
+    await makeDue('schedules');
+    await clock.tick();
+    const [s] = (await as(c.dev).get(c.schedules)).body.data;
+    expect(s).toMatchObject({
+      lastError: 'GitHub API error 422: Unexpected inputs',
+      lastRun: null,
+    });
+    expect(Date.parse(s.nextRunAt)).toBeGreaterThan(Date.now());
+    const inbox = await as(c.owner).get(`/workspaces/${c.ws}/inbox`);
+    expect(inbox.body.data.items[0]).toMatchObject({
+      title: 'A scheduled test run could not start',
+      href: `/executions?project=${c.projectId}&schedules=1`,
+    });
+
+    github.fail = null;
+    const now = await as(c.dev).post(`${c.schedules}/${id}/run`).expect(200);
+    expect(now.body.data).toMatchObject({
+      lastError: null,
+      lastRun: { status: 'queued' },
+    });
+    expect(github.dispatches).toEqual([{ ref: 'main', inputs: undefined }]);
+  });
+
+  it('gives up on runs CI never answered, and on no others', async () => {
+    const c = await setup();
+    const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
+      id: string;
+    };
+    const start = async () =>
+      (await as(c.dev).post(`${c.schedules}/${id}/run`)).body.data.lastRun
+        .id as string;
+    const old = await start();
+    const fresh = await start();
+    const running = await start();
+    await t.db.execute(
+      sql`update test_runs set created_at = ${ago(3.1 * HOUR)} where id in (${old}, ${running})`,
+    );
+    await t.db.execute(
+      sql`update test_runs set status = 'running' where id = ${running}`,
+    );
+    await clock.tick();
+    const statuses = await t.db.execute<{ id: string; status: string }>(
+      sql`select id, status from test_runs`,
+    );
+    expect(
+      Object.fromEntries(statuses.rows.map((r) => [r.id, r.status])),
+    ).toEqual({ [old]: 'cancelled', [fresh]: 'queued', [running]: 'running' });
+    const preview = await as(c.dev).get(`${c.report}/preview`);
+    const { problems } = preview.body.data as { problems: { kind: string }[] };
+    expect(problems.map((p) => p.kind)).toEqual(
+      expect.arrayContaining(['no_results', 'waiting', 'running']),
+    );
+  });
+
+  // ── the report ──
+  it('saves who gets the report, when, and refuses people who cannot open the project', async () => {
+    const c = await setup();
+    expect((await as(c.dev).get(c.report).expect(200)).body.data).toEqual({
+      report: null,
+      slackConnected: false,
+      emailDelivers: false,
+    });
+    const save = (body: object) => as(c.dev).put(c.report, body);
+    expect(code(await save(REPORT).expect(400))).toBe(
+      'TEST_REPORT_NO_RECIPIENT',
+    );
+    expect(
+      code(
+        await save({
+          ...REPORT,
+          recipients: [c.dev.userId, c.outsider.userId],
+        }).expect(400),
+      ),
+    ).toBe('TEST_REPORT_RECIPIENT_NOT_MEMBER');
+    expect(code(await save({ ...REPORT, slack: true }).expect(404))).toBe(
+      'SLACK_NOT_CONNECTED',
+    );
+    await save({ ...REPORT, recipients: ['nope'] }).expect(400);
+    // switched off it may be empty
+    await save({ ...REPORT, enabled: false }).expect(200);
+    const saved = await save({
+      ...REPORT,
+      branch: ' main ',
+      recipients: [c.dev.userId, c.viewer.userId],
+    }).expect(200);
+    expect(saved.body.data.report).toMatchObject({
+      enabled: true,
+      atTime: '08:00',
+      days: [1, 2, 3, 4, 5],
+      branch: 'main',
+      recipients: [c.dev.userId, c.viewer.userId],
+      slack: false,
+      lastSentAt: null,
+    });
+
+    // somebody who left does not block saving: they are dropped
+    await t.db.execute(
+      sql`delete from workspace_members where user_id = ${c.viewer.userId} and workspace_id = ${c.ws}`,
+    );
+    const again = await save({
+      ...REPORT,
+      recipients: [c.dev.userId, c.viewer.userId],
+    }).expect(200);
+    expect(again.body.data.report.recipients).toEqual([c.dev.userId]);
+  });
+
+  it('tells new, still failing and fixed tests apart', async () => {
+    const c = await setup();
+    await run(c, 50, { old: 'failed', refund: 'failed', receipt: 'passed' });
+    await run(c, 30, { old: 'failed', refund: 'failed', receipt: 'passed' });
+    // the period: last 24 hours; only the newest result of a test counts
+    await run(c, 10, { old: 'failed', refund: 'failed', login: 'failed' });
+    await run(c, 5, {
+      old: 'failed',
+      refund: 'passed',
+      receipt: 'failed',
+      login: 'passed',
+      slow: 'flaky',
+    });
+    // another browser fails too: one test, two browsers
+    await run(c, 4, { receipt: 'failed' }, { browser: 'firefox' });
+    // in quarantine: not a word about it
+    await run(c, 3, { shaky: 'failed' }, { quarantined: ['shaky'] });
+    const { data } = (await as(c.dev).get(`${c.report}/preview`).expect(200))
+      .body;
+    const titles = (l: { items: { title: string }[] }) =>
+      l.items.map((i) => i.title);
+    expect(titles(data.newFailures)).toEqual(['receipt']);
+    expect(titles(data.stillFailing)).toEqual(['old']);
+    expect(titles(data.fixed)).toEqual(['refund']);
+    expect(data.newFailures.items[0]).toMatchObject({
+      browsers: ['chromium', 'firefox'],
+      filePath: 'tests/pay.spec.ts',
+    });
+    expect(data.totals).toEqual({
+      tests: 5,
+      passed: 2,
+      failed: 2,
+      flaky: 1,
+      passRate: 40,
+    });
+    expect(data.runs.count).toBe(4);
+  });
+
+  it('reads one branch only when asked, and lists ten tests at most', async () => {
+    const c = await setup();
+    await run(
+      c,
+      2,
+      Object.fromEntries(
+        Array.from({ length: 13 }, (_, i) => [`t${i + 10}`, 'failed']),
+      ),
+      { branch: 'feature/x' },
+    );
+    await run(c, 1, { login: 'passed' });
+    const preview = async () =>
+      (await as(c.dev).get(`${c.report}/preview`)).body.data as {
+        newFailures: { count: number; items: object[] };
+      };
+    const all = await preview();
+    expect(all.newFailures.count).toBe(13);
+    expect(all.newFailures.items).toHaveLength(10);
+    await as(c.dev)
+      .put(c.report, {
+        ...REPORT,
+        branch: 'main',
+        recipients: [c.dev.userId],
+      })
+      .expect(200);
+    expect(await preview()).toMatchObject({
+      branch: 'main',
+      totals: { tests: 1, passRate: 100 },
+      newFailures: { count: 0, items: [] },
+    });
+  });
+
+  it('emails each person in their language and posts to Slack, once', async () => {
+    const c = await setup();
+    await as(c.owner)
+      .put(`/workspaces/${c.ws}/slack`, { webhookUrl: HOOK })
+      .expect(200);
+    slack.sent.length = 0;
+    await t.db.execute(
+      sql`update users set locale = 'vi' where id = ${c.dev.userId}`,
+    );
+    const runId = await run(c, 2, { 'pay <now>': 'failed', login: 'passed' });
+    await as(c.owner)
+      .put(c.report, {
+        ...REPORT,
+        recipients: [c.owner.userId, c.dev.userId],
+        slack: true,
+      })
+      .expect(200);
+    await clock.tick(); // not due
+    expect(t.mailer.sent).toHaveLength(0);
+
+    await makeDue('reports');
+    await Promise.all([clock.tick(), clock.tick()]);
+    await clock.tick();
+    expect(t.mailer.sent.map((m) => m.to).sort()).toEqual([
+      'minh@veriqa.test',
+      'olivia@veriqa.test',
+    ]);
+    const en = t.mailer.last('olivia@veriqa.test')!;
+    const vi = t.mailer.last('minh@veriqa.test')!;
+    expect(en.subject).toBe('[PAY] 1 new failure');
+    expect(vi.subject).toBe('[PAY] 1 lỗi mới');
+    expect(en.text).toContain('New failures (1)');
+    expect(vi.text).toContain('Lỗi mới (1)');
+    expect(vi.html).toContain('<html lang="vi">');
+    // names and errors are text, never markup
+    expect(en.html).toContain('pay &lt;now&gt;');
+    expect(en.html).not.toContain('<b>broken</b>');
+    expect(en.html).toContain(`/executions/${runId}?project=${c.projectId}`);
+    expect(slack.sent).toHaveLength(1);
+    expect(slack.sent[0]).toContain('*[PAY] 1 new failure*');
+    expect(slack.sent[0]).toContain('pay &lt;now&gt;');
+
+    const after = (await as(c.owner).get(c.report)).body.data.report;
+    expect(Date.now() - Date.parse(after.lastSentAt)).toBeLessThan(30_000);
+    expect(Date.parse(after.nextSendAt)).toBeGreaterThan(Date.now());
+
+    // the next report starts where this one ended: nothing ran since, so nobody is bothered
+    t.mailer.sent.length = 0;
+    await makeDue('reports');
+    await clock.tick();
+    expect(t.mailer.sent).toHaveLength(0);
+    expect(slack.sent).toHaveLength(1);
+  });
+
+  it('still sends to the others when Slack is down or somebody left', async () => {
+    const c = await setup();
+    await as(c.owner)
+      .put(`/workspaces/${c.ws}/slack`, { webhookUrl: HOOK })
+      .expect(200);
+    await run(c, 2, { login: 'passed' });
+    await as(c.owner)
+      .put(c.report, {
+        ...REPORT,
+        recipients: [c.owner.userId, c.dev.userId],
+        slack: true,
+      })
+      .expect(200);
+    await t.db.execute(
+      sql`delete from workspace_members where user_id = ${c.dev.userId} and workspace_id = ${c.ws}`,
+    );
+    slack.fail = '500 oops';
+    await makeDue('reports');
+    await clock.tick();
+    expect(t.mailer.sent.map((m) => [m.to, m.subject])).toEqual([
+      ['olivia@veriqa.test', '[PAY] The only test passed'],
+    ]);
+  });
+
+  it('says when the nightly run did not start', async () => {
+    const c = await setup();
+    await as(c.dev).post(c.schedules, NIGHTLY).expect(201);
+    await as(c.dev)
+      .put(c.report, { ...REPORT, recipients: [c.dev.userId] })
+      .expect(200);
+    github.fail = new Error('Bad credentials');
+    await makeDue('schedules');
+    await makeDue('reports');
+    await clock.tick();
+    const mail = t.mailer.last('minh@veriqa.test')!;
+    expect(mail.subject).toBe('[PAY] The scheduled run brought no results');
+    expect(mail.text).toContain('Could not start: Bad credentials');
+  });
+
+  it('sends a try-out to the caller only and keeps the period open', async () => {
+    const c = await setup();
+    await run(c, 2, { login: 'failed' });
+    const res = await as(c.dev).post(`${c.report}/send-test`).expect(200);
+    expect(res.body.data).toEqual({ sentTo: 'minh@veriqa.test' });
+    expect(t.mailer.sent.map((m) => m.to)).toEqual(['minh@veriqa.test']);
+    await as(c.dev)
+      .put(c.report, { ...REPORT, recipients: [c.owner.userId] })
+      .expect(200);
+    await as(c.dev).post(`${c.report}/send-test`).expect(200);
+    expect(
+      (await as(c.dev).get(c.report)).body.data.report.lastSentAt,
+    ).toBeNull();
+  });
+});

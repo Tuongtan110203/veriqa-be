@@ -2731,3 +2731,78 @@ export const adminAlerts = pgTable("admin_alerts", {
 	index("admin_alerts_time_idx").using("btree", table.createdAt.desc().nullsFirst().op("timestamptz_ops")),
 ]);
 
+export const testSchedules = pgTable("test_schedules", {
+	id: uuid().default(sql`uuidv7()`).primaryKey().notNull(),
+	projectId: uuid("project_id").notNull(),
+	name: text().notNull(),
+	enabled: boolean().default(true).notNull(),
+	atTime: text("at_time").notNull(),
+	timezone: text().notNull(),
+	days: smallint().array().notNull(),
+	branch: text(),
+	grep: text(),
+	nextRunAt: timestamp("next_run_at", { withTimezone: true, mode: 'string' }).notNull(),
+	lastRunAt: timestamp("last_run_at", { withTimezone: true, mode: 'string' }),
+	lastRunId: uuid("last_run_id"),
+	lastError: text("last_error"),
+	createdBy: uuid("created_by"),
+	updatedBy: uuid("updated_by"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("test_schedules_due_idx").using("btree", table.nextRunAt.asc().nullsLast().op("timestamptz_ops")).where(sql`enabled`),
+	index("test_schedules_project_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.createdBy],
+			foreignColumns: [users.id],
+			name: "test_schedules_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.lastRunId],
+			foreignColumns: [testRuns.id],
+			name: "test_schedules_last_run_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "test_schedules_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "test_schedules_updated_by_fkey"
+		}).onDelete("set null"),
+	check("test_schedules_at_time_check", sql`at_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text`),
+	check("test_schedules_days_check", sql`((cardinality(days) >= 1) AND (cardinality(days) <= 7)) AND (days <@ ARRAY[(1)::smallint, (2)::smallint, (3)::smallint, (4)::smallint, (5)::smallint, (6)::smallint, (7)::smallint])`),
+	check("test_schedules_name_check", sql`(length(name) >= 1) AND (length(name) <= 80)`),
+]);
+
+export const testReports = pgTable("test_reports", {
+	projectId: uuid("project_id").primaryKey().notNull(),
+	enabled: boolean().default(true).notNull(),
+	atTime: text("at_time").notNull(),
+	timezone: text().notNull(),
+	days: smallint().array().notNull(),
+	branch: text(),
+	recipients: uuid().array().default([]).notNull(),
+	slack: boolean().default(false).notNull(),
+	nextSendAt: timestamp("next_send_at", { withTimezone: true, mode: 'string' }).notNull(),
+	lastSentAt: timestamp("last_sent_at", { withTimezone: true, mode: 'string' }),
+	updatedBy: uuid("updated_by"),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	index("test_reports_due_idx").using("btree", table.nextSendAt.asc().nullsLast().op("timestamptz_ops")).where(sql`enabled`),
+	foreignKey({
+			columns: [table.projectId],
+			foreignColumns: [projects.id],
+			name: "test_reports_project_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.updatedBy],
+			foreignColumns: [users.id],
+			name: "test_reports_updated_by_fkey"
+		}).onDelete("set null"),
+	check("test_reports_at_time_check", sql`at_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text`),
+	check("test_reports_days_check", sql`((cardinality(days) >= 1) AND (cardinality(days) <= 7)) AND (days <@ ARRAY[(1)::smallint, (2)::smallint, (3)::smallint, (4)::smallint, (5)::smallint, (6)::smallint, (7)::smallint])`),
+]);
+

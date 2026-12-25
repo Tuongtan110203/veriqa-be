@@ -28,7 +28,7 @@ const SKIP = [
   /^\/webhooks\//,
   /^\/public\//,
   /^\/health/,
-  /^\/projects\/:projectId\/runs(\/|$)/,
+  /^\/projects\/:projectId\/runs(?!\/import-junit$)(\/|$)/,
   /\/inbox\/read$/,
 ];
 /** Sign-in and account routes: a failure is worth a line too (who tried, from where). */

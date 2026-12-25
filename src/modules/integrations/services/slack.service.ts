@@ -22,7 +22,7 @@ export type FinishedRun = {
 };
 
 /** Slack's mrkdwn control characters — user text must not become links or mentions. */
-const escape = (text: string) =>
+export const escapeSlack = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 @Injectable()
@@ -85,6 +85,28 @@ export class SlackService {
       throw IntegrationErrors.slackNotConnected();
   }
 
+  /** Posts a ready text to the channel of the project's workspace. Never throws; false = it did not arrive. */
+  async post(projectId: string, text: string) {
+    try {
+      const project = await this.repo.findProject(projectId);
+      const row = project && (await this.repo.findSlack(project.workspaceId));
+      if (!project || !row?.secret) return false;
+      try {
+        await this.deliver(this.tokens.decrypt(row.secret), text);
+        await this.repo.markSlack(project.workspaceId, null);
+        return true;
+      } catch (e) {
+        await this.repo.markSlack(project.workspaceId, (e as Error).message);
+        throw e;
+      }
+    } catch (e) {
+      this.logger.warn(
+        `Slack message for project ${projectId} failed: ${(e as Error).message}`,
+      );
+      return false;
+    }
+  }
+
   /** Called after a run finishes. Never throws: a Slack problem must not fail the run. */
   async notifyRunFinished(projectId: string, run: FinishedRun) {
     if (run.status !== 'failed') return;
@@ -105,18 +127,12 @@ export class SlackService {
       ].filter(Boolean);
       const where = [run.environment, run.branch].filter(Boolean).join(' · ');
       const text = [
-        `:red_circle: *Test run failed* — ${escape(project.name)} (${project.key})`,
-        `#${run.number} ${escape(run.name)}${where ? ` · ${escape(where)}` : ''}`,
+        `:red_circle: *Test run failed* — ${escapeSlack(project.name)} (${project.key})`,
+        `#${run.number} ${escapeSlack(run.name)}${where ? ` · ${escapeSlack(where)}` : ''}`,
         counts.join(' · '),
         `<${url}|Open in Veriqa>`,
       ].join('\n');
-      try {
-        await this.deliver(this.tokens.decrypt(row.secret), text);
-        await this.repo.markSlack(project.workspaceId, null);
-      } catch (e) {
-        await this.repo.markSlack(project.workspaceId, (e as Error).message);
-        throw e;
-      }
+      await this.post(projectId, text);
     } catch (e) {
       this.logger.warn(
         `Slack notification for run ${run.id} failed: ${(e as Error).message}`,

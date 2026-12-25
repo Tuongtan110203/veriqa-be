@@ -1,3 +1,4 @@
+import type { ReportSection, ReportText } from '../test-schedules/report-text';
 import type { MailMessage } from './mailer';
 
 /**
@@ -38,11 +39,12 @@ function layout(o: {
   body: string;
   reason: string;
   appUrl: string;
+  lang?: string;
 }) {
   const link = (path: string, label: string) =>
     `<a href="${esc(o.appUrl + path)}" class="vq-faint" style="color:${FAINT};text-decoration:underline;">${label}</a>`;
   return `<!doctype html>
-<html lang="en">
+<html lang="${o.lang === 'vi' ? 'vi' : 'en'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -107,13 +109,17 @@ const security = (title: string, text: string) => `
 </tr></table>`;
 
 /** Bulletproof 44 px button (a table cell, so Outlook draws it too) + the raw link for clients that block buttons. */
-const button = (href: string, label: string) => `
+const button = (
+  href: string,
+  label: string,
+  hint = 'Button not working? Paste this link into your browser:',
+) => `
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 22px 0;"><tr>
   <td style="border-radius:10px;background:${BRAND};">
     <a href="${esc(href)}" style="display:inline-block;padding:12px 24px;min-height:20px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:10px;">${label} &rarr;</a>
   </td>
 </tr></table>
-<p class="vq-faint" style="margin:0;font:12px/19px ${FONT};color:${FAINT};">Button not working? Paste this link into your browser:<br>
+<p class="vq-faint" style="margin:0;font:12px/19px ${FONT};color:${FAINT};">${hint}<br>
 <a href="${esc(href)}" style="color:${BRAND};word-break:break-all;">${esc(href)}</a></p>`;
 
 /** The code as separate digit boxes — easy to read and to type on a phone. */
@@ -145,6 +151,28 @@ const stats = (items: { label: string; value: string; flag?: boolean }[]) => {
     );
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 14px 0;">${rows.join('')}</table>`;
 };
+
+const TONE = { bad: '#e11d48', good: '#059669', plain: FAINT };
+
+/** A list of the test report: tests or runs, each with a link and a quiet second line. */
+const reportSection = (s: ReportSection) =>
+  `<div class="vq-ink" style="margin:20px 0 8px 0;font:600 14px/20px ${FONT};color:${INK};"><span style="display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:999px;background:${TONE[s.tone]};"></span>${esc(s.title)}</div>` +
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${s.items
+    .map(
+      (i) =>
+        `<tr><td class="vq-line" style="padding:9px 0;border-top:1px solid ${LINE};word-break:break-word;">` +
+        (i.url
+          ? `<a href="${esc(i.url)}" class="vq-ink" style="font:500 14px/20px ${FONT};color:${INK};text-decoration:none;">${esc(i.text)}</a>`
+          : `<span class="vq-ink" style="font:500 14px/20px ${FONT};color:${INK};">${esc(i.text)}</span>`) +
+        (i.detail
+          ? `<div class="vq-faint" style="margin-top:2px;font:12px/18px ${FONT};color:${FAINT};">${esc(i.detail)}</div>`
+          : '') +
+        '</td></tr>',
+    )
+    .join('')}</table>` +
+  (s.more
+    ? `<p class="vq-faint" style="margin:4px 0 0 0;font:12px/18px ${FONT};color:${FAINT};">${esc(s.more)}</p>`
+    : '');
 
 export const MailTemplates = {
   /** A message from the public contact form, to Veriqa's mailbox; "Reply" answers the sender. */
@@ -304,6 +332,49 @@ export const MailTemplates = {
             `<ul style="margin:0 0 18px 0;padding-left:20px;">${o.notes.map((n) => `<li class="vq-muted" style="margin:0 0 6px 0;">${esc(n)}</li>`).join('')}</ul>`
           : '') +
         button(o.url, 'Open the admin site'),
+    }),
+  }),
+
+  /** The test report of a project, already in the reader's language. */
+  testReport: (o: {
+    to: string;
+    lang: string;
+    text: ReportText;
+    url: string;
+    appUrl: string;
+  }): MailMessage => ({
+    to: o.to,
+    subject: o.text.subject,
+    text: [
+      o.text.headline,
+      o.text.period,
+      '',
+      ...o.text.stats.map((s) => `${s.label}: ${s.value}`),
+      ...o.text.sections.flatMap((s) => [
+        '',
+        s.title,
+        ...s.items.map(
+          (i) => `  • ${i.text}${i.detail ? `\n    ${i.detail}` : ''}`,
+        ),
+        ...(s.more ? [`  ${s.more}`] : []),
+      ]),
+      '',
+      o.url,
+      '',
+      o.text.reason,
+    ].join('\n'),
+    html: layout({
+      appUrl: o.appUrl,
+      lang: o.lang,
+      eyebrow: o.text.eyebrow,
+      preheader: `${o.text.headline} · ${o.text.period}`,
+      reason: o.text.reason,
+      body:
+        h1(esc(o.text.headline)) +
+        p(esc(o.text.period), 'font-size:13px;') +
+        (o.text.stats.length ? stats(o.text.stats) : '') +
+        o.text.sections.map(reportSection).join('') +
+        button(o.url, esc(o.text.button), esc(o.text.buttonHint)),
     }),
   }),
 
