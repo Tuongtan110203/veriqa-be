@@ -9,6 +9,7 @@ import {
   brokenLocator,
   checkAgainst,
   failingLine,
+  repoPath,
   safeLocator,
   swapLocator,
 } from '../src/modules/healing/locator';
@@ -140,6 +141,8 @@ describe('Self-healing locators (e2e)', () => {
     errorMessage: string;
     filePath?: string;
     snapshot?: string;
+    /** error of the step the test was in */
+    step?: string;
   };
   /** One CI run whose tests failed with the given errors. */
   async function ciRun(c: Ctx, fails: Fail[]) {
@@ -163,6 +166,12 @@ describe('Self-healing locators (e2e)', () => {
           filePath: 'filePath' in f ? f.filePath : 'tests/pay.spec.ts',
           errorMessage: f.errorMessage,
           stackTrace: STACK,
+          ...(f.step && {
+            steps: [
+              { action: 'Navigate', status: 'passed' },
+              { action: 'Click', status: 'failed', actual: f.step },
+            ],
+          }),
         })),
       })
       .expect(201);
@@ -475,8 +484,143 @@ describe('Self-healing locators (e2e)', () => {
     expect(swapLocator(src, "getByTestId('x')", "getByText('y')", 3)).toEqual({
       content: "a(getByTestId('x'));\nb();\nc(getByText('y'));",
       line: 3,
+      from: "getByTestId('x')",
+      to: "getByText('y')",
     });
     expect(swapLocator(src, "getByTestId('z')", 'q', 1)).toBeNull();
+  });
+
+  it('works with what GitHub Actions and Playwright really send', async () => {
+    const c = await setup();
+    github.files = new Map([
+      [
+        'tests/pay.spec.ts',
+        SPEC.replace(
+          "getByTestId('pay-button')",
+          'getByRole("button", {\n    name: "Pay",\n  })',
+        ),
+      ],
+    ]);
+    const broken = "getByRole('button', { name: 'Pay' })";
+    const onCi = '/home/runner/work/web/web/tests/pay.spec.ts';
+    const call = `Call log:\n  - waiting for ${broken}\n`;
+    await ciRun(c, [
+      {
+        title: 'whole test ran out of time',
+        errorMessage: 'Test timeout of 30000ms exceeded.',
+        step: `Error: locator.click: Test timeout of 30000ms exceeded.\n${call}`,
+        filePath: onCi,
+      },
+      {
+        title: 'visible',
+        errorMessage: `Error: expect(locator).toBeVisible() failed\n\nLocator: ${broken}\nExpected: visible\nTimeout: 2000ms\nError: element(s) not found\n\n${call}`,
+        filePath: onCi,
+      },
+      // out of time for another reason, and a step that failed on the way to another error
+      {
+        title: 'slow',
+        errorMessage: 'Test timeout of 30000ms exceeded.',
+        filePath: onCi,
+      },
+      {
+        title: 'wrong total',
+        errorMessage: 'Error: expect(received).toBe(expected)',
+        step: ERROR(broken),
+        filePath: onCi,
+      },
+      // a laptop: nobody knows where its repository starts
+      {
+        title: 'laptop',
+        errorMessage: ERROR(broken),
+        filePath: 'D:\\code\\web\\tests\\pay.spec.ts',
+      },
+    ]);
+    ai([best]);
+    ai([best]);
+    const scan = await post(c, '/scan').expect(200);
+    expect(scan.body.data).toMatchObject({ created: 2, analyzed: 2 });
+    const asked = t.llm.calls.map((r) => r.user);
+    expect(asked.every((u) => u.includes(`waiting for ${broken}`))).toBe(true);
+    // the AI saw the code: the file was found in the repository
+    expect(asked.every((u) => u.includes("page.goto('/pay')"))).toBe(true);
+
+    const d = await firstEvent(c);
+    expect(d).toMatchObject({ brokenLocator: broken, line: 5 });
+    await post(c, `/${d.id}/approve`, {
+      candidateId: d.candidates[0].id,
+    }).expect(200);
+    expect(github.commits[0].path).toBe('tests/pay.spec.ts');
+    expect(github.commits[0].content).toBe(
+      SPEC.replace(
+        "getByTestId('pay-button')",
+        'getByRole("button", { name: "Pay now" })',
+      ),
+    );
+    expect(github.pulls[0].body).toContain(
+      '- getByRole("button", {\n-     name: "Pay",\n-   })\n+ getByRole("button", { name: "Pay now" })',
+    );
+  });
+
+  it('knows a missing element from one that was there', () => {
+    const wait = "Call log:\n  - waiting for getByRole('button')\n";
+    const there = '    - locator resolved to <button disabled>Pay</button>\n';
+    const click = 'Error: locator.click: Timeout 5000ms exceeded.\n';
+    expect(brokenLocator(click + wait)).toBe("getByRole('button')");
+    // disabled, covered, still visible: a bug or a slow page, never the locator
+    expect(brokenLocator(click + wait + there)).toBeNull();
+    expect(
+      brokenLocator(
+        `Error: expect(locator).toBeHidden() failed\nLocator: getByRole('button')\nReceived: visible\nTimeout: 1000ms\n${wait}${there}`,
+      ),
+    ).toBeNull();
+    expect(
+      brokenLocator(
+        `Error: locator.click: Error: strict mode violation: getByRole('button') resolved to 2 elements:\n${wait}`,
+      ),
+    ).toBe("getByRole('button')");
+
+    const path = 'web/tests/pay.spec.ts';
+    for (const [reported, inRepo] of [
+      [`/home/runner/work/shop/shop/${path}`, path],
+      [`/Users/runner/work/shop/shop/${path}`, path],
+      [`/__w/shop/shop/${path}`, path],
+      ['D:\\a\\shop\\shop\\web\\tests\\pay.spec.ts', path],
+      [path, path],
+      ['/builds/x/tests/pay.spec.ts', '/builds/x/tests/pay.spec.ts'],
+    ])
+      expect(repoPath(reported)).toBe(inRepo);
+  });
+
+  it('finds the locator however the file writes it', () => {
+    const to = "getByRole('button', { name: 'Go' })";
+    const swap = (source: string, broken: string, by = to) =>
+      swapLocator(source, broken, by, null)?.content;
+    const broken = "getByRole('button', { name: 'Send', exact: true })";
+    for (const [source, expected] of [
+      [`page.${broken}.click()`, `page.${to}.click()`],
+      [
+        'page.getByRole("button", {name:"Send",exact:true}).click()',
+        'page.getByRole("button", { name: "Go" }).click()',
+      ],
+      [
+        "page\n  .getByRole('button', {\n    name: 'Send',\n    exact: true,\n  })\n  .click()",
+        `page\n  .${to}\n  .click()`,
+      ],
+      ['page.getByRole(`button`, { name: `Send`, exact: true })', `page.${to}`],
+    ])
+      expect(swap(source, broken)).toBe(expected);
+    // quotes inside, on either side
+    expect(swap('getByText("Don\'t save")', "getByText('Don\\'t save')")).toBe(
+      'getByRole("button", { name: "Go" })',
+    );
+    expect(
+      swap('locator("#a")', "locator('#a')", 'locator(\'[data-test="b"]\')'),
+    ).toBe('locator(\'[data-test="b"]\')');
+    expect(swap("getByText(/don't/i)", "getByText(/don't/i)", 'x')).toBe('x');
+    // another locator, or a part of another name
+    expect(swap("getByText('Send now')", "getByText('Send')")).toBeUndefined();
+    expect(swap("myLocator('a')", "Locator('a')")).toBeUndefined();
+    expect(swap('getByText("Send\')', "getByText('Send')")).toBeUndefined();
   });
 
   it('pages the list and counts every status, whatever the page or filter', async () => {

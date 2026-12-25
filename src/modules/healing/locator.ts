@@ -6,6 +6,18 @@ const MAX_LOCATOR = 300;
 
 export const stripAnsi = (s: string) => s.replace(ANSI, '');
 
+/** Where GitHub's machines check a repository out (Linux, macOS, in a container, Windows). */
+const CHECKOUT =
+  /^(?:\/(?:home|Users)\/runner\/work|\/__w|[A-Za-z]:\/a)\/[^/]+\/[^/]+\//;
+
+/** Playwright reports the whole path on the CI machine; the repository only knows the part after the checkout. */
+export const repoPath = (reported: string) =>
+  reported.replace(/\\/g, '/').replace(CHECKOUT, '');
+
+/** The test ran out of time as a whole: the error does not say on what, the step it was in does. */
+export const ranOutOfTime = (message: string | null) =>
+  /^\s*Test timeout of \d+ms exceeded/.test(stripAnsi(message ?? ''));
+
 /** Is this error "the element was not found / not unique" rather than a failed assertion on a found element? */
 export function brokenLocator(message: string | null): string | null {
   if (!message) return null;
@@ -17,9 +29,12 @@ export function brokenLocator(message: string | null): string | null {
   const named = /Locator:\s*((?:getBy\w+|locator|frameLocator)\(.+)/.exec(text);
   const found = (waiting ?? named)?.[1];
   if (!found) return null;
-  const timedOut = /Timeout \d+ms exceeded/.test(text);
   const strict = /strict mode violation/.test(text);
-  if (!timedOut && !strict) return null;
+  const missing =
+    /timeout (?:of )?\d+ms exceeded|element\(s\) not found/i.test(text) &&
+    // found, but disabled or covered: that is not the locator's fault and may be a real bug
+    !/locator resolved to/.test(text);
+  if (!missing && !strict) return null;
   const line = found
     .split('\n')[0]
     .trim()
@@ -102,33 +117,63 @@ export function matchingLines(locator: string, snapshot: string): number[] {
     .flatMap((line, i) => (line.toLowerCase().includes(needle) ? [i + 1] : []));
 }
 
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
 /**
- * Replaces the broken locator with the new one in the occurrence nearest to `line` (1-based).
- * Null when the broken text is not in the file.
+ * Finds a locator the way people write it: Playwright prints it with single quotes and its own spacing, the
+ * file may have double quotes, line breaks and a trailing comma. The first group is the first quote.
+ */
+function asWritten(locator: string): RegExp {
+  let quotes = 0;
+  const parts = [
+    ...locator.matchAll(/(['"])((?:\\.|(?!\1).)*)\1|[\w$]+|[^\s\w$]/g),
+  ].map(([part, quote, inner]) => {
+    if (quote) {
+      const text = [...inner.replace(/\\(['"`])/g, '$1')]
+        // a quote may need a backslash in one style and not in the other
+        .map((ch) => (/['"`]/.test(ch) ? `\\\\?${ch}` : literal(ch)))
+        .join('');
+      return `(['"\`])${text}\\${++quotes}`;
+    }
+    return /[)}\]]/.test(part) ? `,?\\s*${literal(part)}` : literal(part);
+  });
+  return new RegExp(`(?<![\\w$])${parts.join('\\s*')}`, 'g');
+}
+
+/**
+ * Replaces the broken locator with the new one in the occurrence nearest to `line` (1-based), keeping the
+ * file's quotes. Null when the broken locator is not in the file.
  */
 export function swapLocator(
   source: string,
   broken: string,
   replacement: string,
   line: number | null,
-): { content: string; line: number } | null {
-  const at: number[] = [];
-  for (
-    let i = source.indexOf(broken);
-    i !== -1;
-    i = source.indexOf(broken, i + 1)
-  )
-    at.push(i);
-  if (!at.length) return null;
+): { content: string; line: number; from: string; to: string } | null {
   const lineOf = (index: number) => source.slice(0, index).split('\n').length;
-  const target = line ?? lineOf(at[0]);
-  const best = at.reduce((a, b) =>
-    Math.abs(lineOf(b) - target) < Math.abs(lineOf(a) - target) ? b : a,
+  let all = [...source.matchAll(asWritten(broken))];
+  if (!all.length)
+    all = [
+      ...source.matchAll(new RegExp(`(?<![\\w$])${literal(broken)}`, 'g')),
+    ];
+  if (!all.length) return null;
+  const target = line ?? lineOf(all[0].index);
+  const best = all.reduce((a, b) =>
+    Math.abs(lineOf(b.index) - target) < Math.abs(lineOf(a.index) - target)
+      ? b
+      : a,
   );
+  const from = best[0];
+  const to =
+    best[1] === '"'
+      ? replacement.replace(/'((?:[^'"\\])*)'/g, '"$1"')
+      : replacement;
   return {
     content:
-      source.slice(0, best) + replacement + source.slice(best + broken.length),
-    line: lineOf(best),
+      source.slice(0, best.index) + to + source.slice(best.index + from.length),
+    line: lineOf(best.index),
+    from,
+    to,
   };
 }
 

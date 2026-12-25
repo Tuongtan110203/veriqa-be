@@ -199,6 +199,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **Self-Healing works with real CI results** (it never did: the reporter sends `/home/runner/work/<repo>/<repo>/…`, which `SPEC_PATH` refused without a
+  word). `healing/locator.ts`: `repoPath` cuts the checkout folder of GitHub's machines (laptop paths are still skipped); "element(s) not found" and a whole-test timeout
+  (locator read from the failed step) count as a broken locator, "locator resolved to" (found, but disabled or covered) no longer does; `swapLocator` finds the locator
+  with any quotes/spacing and keeps the file's quotes. Not supported: locators in page objects (only the spec file is edited → `HEAL_LOCATOR_NOT_IN_FILE`).
+  FE `self-healing/healing-policy.tsx`: the policy is three visible choices with one line of explanation. Demo: `veriqa-ci-demo/tests/e2e/auth/show-password.spec.ts`.
 - 2026-12-25 — **AI Explorer with Qwen (vcodex)**: it sometimes answers with the next action alone (`{"type":"click",…}`), and the same prompt gets the same answer.
   `explorer-agent.ts` wraps such a reply, drops items that do not fit, and asks again (3 times at most) with a note about the shape. After an action the explorer
   waits for the calls that action started (≤ 5 s): it used to see "Signing in…", press again and report a hanging button. `aria-hidden` controls are not reported

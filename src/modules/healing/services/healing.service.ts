@@ -19,6 +19,8 @@ import {
   safeLocator,
   swapLocator,
   matchingLines,
+  ranOutOfTime,
+  repoPath,
 } from '../locator';
 import {
   HealingRepository,
@@ -42,6 +44,15 @@ export const POLICY_DEFAULTS: Required<PolicyPatch> = {
   openPullRequest: true,
   autoScan: false,
 };
+
+/** What went wrong in a test, from the step it was in when the error itself does not say. */
+const reason = (r: {
+  errorMessage: string | null;
+  failedSteps: string | null;
+}) =>
+  ranOutOfTime(r.errorMessage)
+    ? `${r.errorMessage}\n${r.failedSteps ?? ''}`
+    : r.errorMessage;
 
 export type PolicyPatch = {
   mode?: 'off' | 'suggest' | 'auto_apply';
@@ -180,16 +191,16 @@ export class HealingService {
     let autoApplied = 0;
     let note: string | null = null;
     for (const f of failures) {
-      const broken = brokenLocator(f.errorMessage);
-      if (!broken || !f.filePath || !SPEC_PATH.test(f.filePath)) continue;
+      const broken = brokenLocator(reason(f));
+      const filePath = repoPath(f.filePath ?? '');
+      if (!broken || !SPEC_PATH.test(filePath)) continue;
       const id = await this.repo.insert({
         projectId,
         resultId: f.id,
         testCaseId: f.testCaseId,
-        scriptId:
-          (await this.repo.scriptIdOfPath(projectId, f.filePath)) ?? null,
-        filePath: f.filePath,
-        line: failingLine(f.stackTrace, f.filePath),
+        scriptId: (await this.repo.scriptIdOfPath(projectId, filePath)) ?? null,
+        filePath,
+        line: failingLine(f.stackTrace, filePath),
         brokenLocator: broken,
       });
       created++;
@@ -226,7 +237,7 @@ export class HealingService {
     const out = await this.analysis.run(m, projectId, {
       eventId: id,
       broken: event.brokenLocator,
-      message: result?.errorMessage ?? null,
+      message: result ? reason(result) : null,
       source,
       snapshot,
     });
@@ -456,8 +467,8 @@ export class HealingService {
         '',
         `\`${file.path}\` line ${swapped.line}`,
         '```diff',
-        `- ${event.brokenLocator}`,
-        `+ ${replacement}`,
+        swapped.from.replace(/^/gm, '- '),
+        `+ ${swapped.to}`,
         '```',
         `Confidence ${Math.round(chosen.confidence * 100)}%. ${chosen.rationale}`,
         event.cause ? `\n**Why it broke:** ${event.cause}` : '',

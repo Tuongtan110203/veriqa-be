@@ -21,6 +21,7 @@ import {
   healingPolicies,
   pullRequests,
   resultAttachments,
+  resultSteps,
   scripts,
   testResults,
   testRuns,
@@ -30,6 +31,9 @@ import {
 import { effectiveRole } from '../../projects/effective-role';
 
 const e = healEvents;
+const failedSteps = sql<
+  string | null
+>`(select string_agg(s.actual, E'\\n' order by s.position) from ${resultSteps} s where s.result_id = "test_results"."id" and s.status = 'failed')`;
 
 export type HealStatus = (typeof healEvents.$inferSelect)['status'];
 
@@ -231,6 +235,7 @@ export class HealingRepository {
         testCaseId: testResults.testCaseId,
         filePath: testResults.filePath,
         errorMessage: testResults.errorMessage,
+        failedSteps,
         stackTrace: testResults.stackTrace,
       })
       .from(testResults)
@@ -263,6 +268,7 @@ export class HealingRepository {
         testCaseId: testResults.testCaseId,
         filePath: testResults.filePath,
         errorMessage: testResults.errorMessage,
+        failedSteps,
         stackTrace: testResults.stackTrace,
         status: testResults.status,
       })
