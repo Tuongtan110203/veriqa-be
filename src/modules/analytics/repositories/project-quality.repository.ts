@@ -19,6 +19,15 @@ const EXECUTED = ['passed', 'failed', 'flaky', 'blocked'] as const;
 const countOf = (status: (typeof EXECUTED)[number]) =>
   sql<number>`count(*) filter (where ${testResults.status} = ${status})::int`;
 
+/**
+ * The test file from its repository on. Playwright reports absolute paths, so the same test has one path on GitHub
+ * and another on a laptop: cut the runner's checkout folder, else everything before the first usual test folder.
+ * The `??` comes first on purpose: Postgres takes the whole pattern as shortest-match from it.
+ */
+const repoPath = sql`regexp_replace(
+  regexp_replace(translate(${testResults.filePath}, chr(92), '/'), '^/home/runner/work/[^/]+/[^/]+/', ''),
+  '^(?:[A-Za-z]:)??/(?:[^/]+/)*?(tests?|e2e|specs?|__tests__|cypress|playwright|src|apps|packages)/', '\\1/')`;
+
 /** Read-only queries behind one project's Reports & Analytics page. Windows go by the run's start, as the overview. */
 @Injectable()
 export class ProjectQualityRepository {
@@ -84,7 +93,7 @@ export class ProjectQualityRepository {
     const looseTitle = sql`case when ${testCases.id} is null then ${testResults.title} end`;
     const looseFile = sql<
       string | null
-    >`case when ${testCases.id} is null then ${testResults.filePath} end`;
+    >`case when ${testCases.id} is null then ${repoPath} end`;
     return db
       .select({
         testCaseId: testCases.id,

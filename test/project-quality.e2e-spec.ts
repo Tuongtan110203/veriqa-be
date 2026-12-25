@@ -211,6 +211,52 @@ describe('Project quality (e2e)', () => {
     expect(more.topFailing).toHaveLength(5);
   });
 
+  it('counts a test once, wherever it ran', async () => {
+    const { get, pid, run } = await setup();
+    const rel = 'tests/e2e/auth/login.spec.ts';
+    await run(pid, 1, [
+      [null, 'failed', 'okta', `/home/runner/work/demo/demo/${rel}`],
+      [null, 'failed', 'okta', `D:\\Work\\Demo\\${rel.replaceAll('/', '\\')}`],
+      [null, 'passed', 'okta', `/Users/lan/demo/${rel}`],
+      [null, 'failed', 'okta', rel],
+      // two packages of one repository stay apart
+      [
+        null,
+        'failed',
+        'home',
+        '/home/runner/work/demo/demo/web/tests/home.spec.ts',
+      ],
+      [
+        null,
+        'failed',
+        'home',
+        '/home/runner/work/demo/demo/shop/tests/home.spec.ts',
+      ],
+      [null, 'failed', 'odd', '/opt/checks/odd.spec.ts'], // no usual folder: kept as it is
+      [null, 'failed', 'no file'],
+    ]);
+    const { topFailing } = (await get(`/projects/${pid}/quality`).expect(200))
+      .body.data as Quality;
+    expect(topFailing[0]).toMatchObject({
+      title: 'okta',
+      filePath: rel,
+      failures: 3,
+      executed: 4,
+      failRate: 75,
+    });
+    expect(
+      topFailing
+        .slice(1)
+        .map((f) => f.filePath ?? '-')
+        .sort(),
+    ).toEqual([
+      '-',
+      '/opt/checks/odd.spec.ts',
+      'shop/tests/home.spec.ts',
+      'web/tests/home.spec.ts',
+    ]);
+  });
+
   it('refuses a window outside 1–90 days, strangers and signed-out callers', async () => {
     const { get, pid } = await setup();
     for (const days of ['0', '91', 'x', '1.5']) {
