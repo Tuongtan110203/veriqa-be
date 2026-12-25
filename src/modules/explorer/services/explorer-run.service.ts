@@ -1,8 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { LlmError } from '../../ai/llm-client';
+import { LlmError, LlmShapeError } from '../../ai/llm-client';
 import type { AiTarget } from '../../ai/services/ai-settings.service';
-import { AiJobsService, type JobCall } from '../../ai/services/ai-jobs.service';
+import {
+  AiJobsService,
+  type JobCall,
+  type JobRequest,
+} from '../../ai/services/ai-jobs.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { FileStorage } from '../../storage/file-storage';
 import { shortError } from '../../visual/browser';
@@ -27,8 +31,11 @@ import {
   prompt,
   SCHEMA,
   SYSTEM,
+  WRONG_SHAPE,
 } from './explorer-agent';
 
+/** A reply in the wrong shape is usually a one-off: the same screen is asked again. */
+const MAX_ASKS = 3;
 const MAX_FINDINGS = 50;
 const MAX_CASES = 10;
 /** Steps that only show a problem; they are not something a person has to repeat. */
@@ -119,6 +126,21 @@ export function permitted(
       element: element.id,
     }
   );
+}
+
+async function ask(call: JobCall, request: JobRequest) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await call(
+        tries === 1
+          ? request
+          : { ...request, user: request.user + WRONG_SHAPE },
+        Decision,
+      );
+    } catch (e) {
+      if (!(e instanceof LlmShapeError) || tries >= MAX_ASKS) throw e;
+    }
+  }
 }
 
 /** Drives one exploration from start to end. Everything is saved as it happens. */
@@ -277,25 +299,23 @@ export class ExplorerRunService {
         if (out.stopReason) return;
 
         const current = await page.shot();
-        const decision = await call(
-          {
-            system: SYSTEM,
-            user: prompt({
-              goal: plan.goal,
-              history,
-              reported: [...seenFindings.values()],
-              observation: seen,
-              stepsLeft: plan.maxSteps - used,
-            }),
-            images: [
-              { label: 'Current screen', data: current.png.toString('base64') },
-            ],
-            schema: SCHEMA,
-            effort: 'low',
-            maxTokens: 4_000,
-          },
-          Decision,
-        );
+        const request: JobRequest = {
+          system: SYSTEM,
+          user: prompt({
+            goal: plan.goal,
+            history,
+            reported: [...seenFindings.values()],
+            observation: seen,
+            stepsLeft: plan.maxSteps - used,
+          }),
+          images: [
+            { label: 'Current screen', data: current.png.toString('base64') },
+          ],
+          schema: SCHEMA,
+          effort: 'low',
+          maxTokens: 4_000,
+        };
+        const decision = await ask(call, request);
         out.summary = decision.summary || out.summary;
         await keep(
           decision.findings.map((f) => ({ ...f, page: seen.url })),

@@ -7,15 +7,16 @@ const MAX_HISTORY = 30;
 
 export const SYSTEM = `You are an experienced QA tester exploring a web application through a browser, looking for defects a user would hit.
 
-Each turn you get the goal, what was done so far, and the current screen: its address, its visible text, a numbered list of the elements you can use, and a screenshot. Answer with the next actions and what you noticed.
+Each turn you get the goal, what was done so far, and the current screen: its address, its visible text, a numbered list of the elements you can use, and a screenshot. Answer with the next actions and what you noticed, always as this one object with all five keys:
+{"done":false,"summary":"...","actions":[...],"findings":[...],"testCases":[...]}
 
-Actions (at most ${MAX_ACTIONS_PER_TURN} per turn, carried out in order):
+Items of "actions" (at most ${MAX_ACTIONS_PER_TURN} per turn, carried out in order; never an action on its own outside this list):
 - {"type":"fill","element":n,"value":"..."} type into a field
 - {"type":"select","element":n,"value":"option label"}
 - {"type":"click","element":n}
 - {"type":"goto","url":"/path"} only an address of this site
 - {"type":"back"}
-After a click, goto or back the screen changes, so put it last. Element numbers are only valid for this turn. Fill in every other field of the object with 0 or "".
+After a click, goto or back the screen changes, so put it last. Element numbers are only valid for this turn. Fill in every other field of the action with 0 or "".
 
 How to explore:
 - Follow the goal. Without a goal, visit the main areas and try the forms.
@@ -92,32 +93,43 @@ const text = (max: number) =>
     .string()
     .transform((s) => s.trim().slice(0, max))
     .default('');
+/** Not every model keeps to the schema: an item that does not fit is left out, the rest is used. */
+const fitting = <S extends z.ZodType>(item: S, list: unknown[]) =>
+  list.flatMap((x): z.infer<S>[] => {
+    const parsed = item.safeParse(x);
+    return parsed.success ? [parsed.data] : [];
+  });
+const items = <S extends z.ZodType>(item: S) =>
+  z
+    .array(z.unknown())
+    .default([])
+    .transform((list) => fitting(item, list));
 
-export const Decision = z.object({
-  done: z.boolean(),
-  summary: text(1000),
-  actions: z
-    .array(
-      z.object({
-        type: z.enum(['click', 'fill', 'select', 'goto', 'back']),
-        element: z.number().int().default(0),
-        value: text(500),
-        url: text(500),
-      }),
-    )
-    .default([]),
-  findings: z
-    .array(
+const Action = z.object({
+  type: z.enum(['click', 'fill', 'select', 'goto', 'back']),
+  element: z.number().int().default(0),
+  value: text(500),
+  url: text(500),
+});
+
+/** Some models answer with the next action alone instead of the whole object. */
+const wrapped = (reply: unknown) =>
+  Action.safeParse(reply).success ? { actions: [reply] } : reply;
+
+const Reply = z
+  .object({
+    done: z.boolean().optional(),
+    summary: text(1000),
+    actions: z.array(z.unknown()).default([]),
+    findings: items(
       z.object({
         severity: priority,
         kind: z.enum(['bug', 'ux', 'accessibility', 'performance']),
         title: text(200),
         evidence: text(1500),
       }),
-    )
-    .default([]),
-  testCases: z
-    .array(
+    ),
+    testCases: items(
       z.object({
         title: text(300),
         preconditions: text(2000),
@@ -126,9 +138,27 @@ export const Decision = z.object({
           .array(z.object({ action: text(1000), expected: text(1000) }))
           .default([]),
       }),
-    )
-    .default([]),
-});
+    ),
+  })
+  .transform((d, ctx) => {
+    const actions = fitting(Action, d.actions);
+    // "done" may be forgotten while there is something to do next. Without a next step the exploration
+    // would end here, so that must be what the AI said, not what was lost from its reply.
+    const lost = d.done === undefined || d.actions.length > 0;
+    if (!d.done && !actions.length && lost)
+      ctx.addIssue({
+        code: 'custom',
+        path: [d.done === undefined ? 'done' : 'actions'],
+        message: 'nothing usable to do next',
+      });
+    return { ...d, done: d.done ?? false, actions };
+  });
+
+export const Decision = z.preprocess(wrapped, Reply);
+
+/** Added when the same screen is asked again; the same words would get the same answer. */
+export const WRONG_SHAPE =
+  '\n\nYour last answer to this screen was not usable. Answer with one JSON object that has the keys "done", "summary", "actions", "findings" and "testCases"; actions go inside the "actions" list.';
 
 export type AiAction = z.infer<typeof Decision>['actions'][number];
 

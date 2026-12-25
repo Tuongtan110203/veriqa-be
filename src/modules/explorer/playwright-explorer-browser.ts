@@ -25,6 +25,8 @@ import { redact, safeUrl, sameOrigin } from './guardrails';
 const VIEWPORT = { width: 1280, height: 800 };
 const ACTION_TIMEOUT = 8_000;
 const SETTLE = 5_000;
+/** The longest an action waits for the server's answers. */
+const ANSWER_TIMEOUT = 5_000;
 const MAX_ELEMENTS = 80;
 const MAX_TEXT = 3_000;
 /** Pictures for people who watch: small, and at most about four a second. */
@@ -61,6 +63,10 @@ function collect({ attr, max }: { attr: string; max: number }) {
     const box = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     if (!box.width || !box.height || style.visibility === 'hidden') continue;
+    // the invisible twin of a styled checkbox, or the page behind an open dialog: nobody can use it
+    const ariaHidden = !!el.closest('[aria-hidden=true]');
+    if (ariaHidden && (style.pointerEvents === 'none' || style.opacity === '0'))
+      continue;
 
     const labelledBy = clean(
       (el.getAttribute('aria-labelledby') ?? '')
@@ -104,7 +110,7 @@ function collect({ attr, max }: { attr: string; max: number }) {
 
     const id = found.length + 1;
     el.setAttribute(attr, String(id));
-    if (!name && unnamed.length < 5)
+    if (!name && !ariaHidden && unnamed.length < 5)
       unnamed.push(el.outerHTML.replace(/\s+/g, ' ').slice(0, 160));
     found.push({
       id,
@@ -139,6 +145,8 @@ function collect({ attr, max }: { attr: string; max: number }) {
 class Session implements ExplorerPage {
   private signals: BrowserSignal[] = [];
   private blocked: string | null = null;
+  /** calls to a server that the last action started and that are not answered yet */
+  private readonly waiting = new Set<Request>();
 
   constructor(
     private readonly page: Page,
@@ -176,6 +184,11 @@ class Session implements ExplorerPage {
         return route.abort('failed').catch(() => undefined);
       }
     });
+    this.page.on('request', (r) => {
+      if (['xhr', 'fetch'].includes(r.resourceType())) this.waiting.add(r);
+    });
+    this.page.on('requestfinished', (r) => this.waiting.delete(r));
+    this.page.on('requestfailed', (r) => this.waiting.delete(r));
     // "Are you sure?" is always answered with no
     this.page.on('dialog', (d) => void d.dismiss().catch(() => undefined));
     context.on('page', (p) => {
@@ -218,6 +231,19 @@ class Session implements ExplorerPage {
         evidence: `${request.method()} ${safeUrl(r.url())} → HTTP ${status}`,
       });
     });
+  }
+
+  /** Without this the AI sees "Signing in…", takes it for a button that hangs and sends the form again. */
+  private async answered() {
+    const until = Date.now() + ANSWER_TIMEOUT;
+    while (Date.now() < until) {
+      if (this.waiting.size) await this.page.waitForTimeout(100);
+      else {
+        // the page shows the answer, or asks for more because of it
+        await this.page.waitForTimeout(200);
+        if (!this.waiting.size) return;
+      }
+    }
   }
 
   /** True for a new tab, and for the main page leaving the website. */
@@ -308,6 +334,8 @@ class Session implements ExplorerPage {
 
   async act(action: BrowserAction) {
     this.blocked = null;
+    // what the page was already waiting for (a poll that stays open) is not about this action
+    this.waiting.clear();
     let problem: string | null = null;
     try {
       const timeout = ACTION_TIMEOUT;
@@ -330,6 +358,7 @@ class Session implements ExplorerPage {
       // let a click that navigates or calls the server finish before looking again
       await this.page.waitForTimeout(400);
       await settle(this.page, SETTLE);
+      await this.answered();
     } catch (e) {
       problem = shortError(e);
     }

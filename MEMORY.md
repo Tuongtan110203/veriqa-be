@@ -199,6 +199,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-25 — **AI Explorer with Qwen (vcodex)**: it sometimes answers with the next action alone (`{"type":"click",…}`), and the same prompt gets the same answer.
+  `explorer-agent.ts` wraps such a reply, drops items that do not fit, and asks again (3 times at most) with a note about the shape. After an action the explorer
+  waits for the calls that action started (≤ 5 s): it used to see "Signing in…", press again and report a hanging button. `aria-hidden` controls are not reported
+  as unnamed. Cloudflare Turnstile on Veriqa's own forgot-password form did not load in the explorer's browser and is reported as a finding (likely the bot check).
 - 2026-12-25 — **AI Explorer is shown live** (user's call, instead of a spinner). `GET …/explorer/:id/live?after=<seq>` waits ≤ 10 s for something newer: JPEG frame
   (base64), address, what the AI does, where it presses (`explorer/live-screens.ts`, newest picture only, in memory). Frames come from the CDP screencast
   (`ExplorerPage.cast`), ≤ 4–5 a second and only while someone watches; the sign-in is never shown; 409 `EXPLORER_NOT_RUNNING` = it ended. FE

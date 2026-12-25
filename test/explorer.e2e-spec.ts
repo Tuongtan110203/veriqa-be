@@ -15,6 +15,7 @@ import {
   safeUrl,
 } from '../src/modules/explorer/guardrails';
 import { LiveScreen } from '../src/modules/explorer/live-screens';
+import { Decision } from '../src/modules/explorer/services/explorer-agent';
 import { permitted } from '../src/modules/explorer/services/explorer-run.service';
 import { CaptureError } from '../src/modules/visual/page-capturer';
 import { createTestApp, type ErrorBody } from './test-app';
@@ -477,6 +478,74 @@ describe('AI Explorer (e2e)', () => {
       error: 'Sign-in failed: wrong password.',
       steps: [],
     });
+  });
+
+  it('asks again when the AI answers in the wrong shape, and gives up after three times', async () => {
+    const c = await setup();
+    const bad = { ...reply({}), json: { summary: 'Looking around.' } };
+    const click = reply({ actions: [{ type: 'click', element: 3 }] });
+    t.llm.queue.push(bad, bad, click, bad, reply({ done: true }));
+    expect(await explore(c)).toMatchObject({
+      status: 'succeeded',
+      stopReason: 'done',
+      error: null,
+    });
+    expect(browser.acted).toHaveLength(1);
+    expect(t.llm.queue).toHaveLength(0);
+    // the same question would get the same answer
+    const asked = t.llm.calls.slice(-5).map((r) => /not usable/.test(r.user));
+    expect(asked).toEqual([false, true, true, false, true]);
+
+    t.llm.queue.push(bad, bad, bad, reply({ done: true }));
+    const failed = await explore(c);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('expected shape (done)');
+    expect(t.llm.queue).toHaveLength(1);
+    t.llm.queue.length = 0;
+
+    // other errors (quota, network) are not asked again
+    t.llm.queue.push(new LlmError('No quota.'), reply({ done: true }));
+    expect((await explore(c)).error).toBe('No quota.');
+    expect(t.llm.queue).toHaveLength(1);
+  });
+
+  it('uses what fits of a reply that does not keep to the schema', () => {
+    const click = { type: 'click', element: 3 };
+    const read = (json: unknown) => Decision.safeParse(json);
+    expect(read({ actions: [click] }).data).toMatchObject({
+      done: false,
+      actions: [{ ...click, value: '', url: '' }],
+      findings: [],
+    });
+    expect(
+      read({
+        done: false,
+        actions: [{ type: 'hover', element: 1 }, click],
+        findings: [{ ...FINDING, severity: 'blocker' }, FINDING],
+        testCases: [{ title: 'No priority' }, CASE],
+      }).data,
+    ).toMatchObject({
+      actions: [click],
+      findings: [FINDING],
+      testCases: [CASE],
+    });
+    // the next action alone, as Qwen answers now and then
+    expect(read(click).data).toMatchObject({ done: false, actions: [click] });
+    // it ends only when the AI says so
+    expect(read({ done: true, actions: [{ type: 'none' }] }).success).toBe(
+      true,
+    );
+    expect(read({ done: false, actions: [] }).success).toBe(true);
+    for (const lost of [
+      {},
+      { actions: [] },
+      { done: false, actions: [{ type: 'none' }] },
+      { done: 'no', actions: [click] },
+      { type: 'none' },
+      [],
+      null,
+    ])
+      expect(read(lost).success).toBe(false);
   });
 
   it('shows the browser live to people who watch', async () => {
