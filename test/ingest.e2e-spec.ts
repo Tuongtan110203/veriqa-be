@@ -258,4 +258,120 @@ describe('CI Ingest (e2e)', () => {
       .expect(409);
     expect((notAutoRes.body as ErrorBody).error.code).toBe('RUN_NOT_AUTOMATED');
   });
+
+  describe('retries of CI', () => {
+    let owner: Awaited<ReturnType<typeof signUp>>;
+    let projectId: string;
+    let runId: string;
+    let bearer: string;
+    const attempt = (over: Record<string, unknown> = {}) => ({
+      title: 'Voucher is applied',
+      suiteName: 'Checkout',
+      filePath: 'tests/voucher.spec.ts',
+      browser: 'chromium',
+      status: 'failed',
+      retries: 0,
+      errorMessage: 'first try',
+      ...over,
+    });
+    const send = async (results: object[]) => {
+      const res = await http
+        .post(`/ingest/projects/${projectId}/runs/${runId}/results`)
+        .set('Authorization', bearer)
+        .send({ results })
+        .expect(201);
+      return res.body.data as {
+        inserted: Array<{ id: string }>;
+        run: Record<string, number>;
+      };
+    };
+    const detail = async (id: string) =>
+      (
+        await http
+          .get(`/projects/${projectId}/runs/${runId}/results/${id}`)
+          .set('Cookie', owner.cookie)
+          .expect(200)
+      ).body.data as Record<string, unknown>;
+
+    beforeEach(async () => {
+      owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
+      const project = await http
+        .post(`/workspaces/${owner.workspaceId}/projects`)
+        .set('Cookie', owner.cookie)
+        .send({ key: 'PAY', name: 'Payments' })
+        .expect(201);
+      projectId = project.body.data.id as string;
+      const token = await http
+        .post(`/workspaces/${owner.workspaceId}/api-tokens`)
+        .set('Cookie', owner.cookie)
+        .send({ name: 'CI', projectId, scopes: ['results:write'] })
+        .expect(201);
+      bearer = `Bearer ${token.body.data.token as string}`;
+      const run = await http
+        .post(`/ingest/projects/${projectId}/runs`)
+        .set('Authorization', bearer)
+        .send({ name: 'Playwright Run #22' })
+        .expect(201);
+      runId = run.body.data.id as string;
+    });
+
+    it('counts a test that failed twice once, sent together or one by one', async () => {
+      const other = attempt({ title: 'Login', status: 'passed' });
+      const { inserted, run } = await send([
+        attempt(),
+        other,
+        attempt({ retries: 1, errorMessage: 'second try' }),
+      ]);
+      expect(run).toMatchObject({ total: 2, passed: 1, failed: 1 });
+      // one id per line sent, in the same order: files are attached by it
+      expect(inserted).toHaveLength(3);
+      expect(inserted[2].id).toBe(inserted[0].id);
+      expect(inserted[1].id).not.toBe(inserted[0].id);
+      expect((await detail(inserted[1].id)).title).toBe('Login');
+
+      const late = await send([
+        attempt({ title: 'Logout', status: 'passed' }),
+        attempt({ retries: 2, errorMessage: 'third try' }),
+      ]);
+      expect(late.run).toMatchObject({ total: 3, passed: 2, failed: 1 });
+      expect(late.inserted[1].id).toBe(inserted[0].id);
+      expect((await detail(late.inserted[0].id)).title).toBe('Logout');
+      expect(await detail(inserted[0].id)).toMatchObject({
+        retries: 2,
+        errorMessage: 'third try',
+      });
+    });
+
+    it('is flaky, not failed, when a retry passes, and keeps the error', async () => {
+      const passed = { status: 'flaky', retries: 1, errorMessage: undefined };
+      const { inserted, run } = await send([attempt(), attempt(passed)]);
+      expect(run).toMatchObject({ total: 1, failed: 0, flaky: 1 });
+      expect(await detail(inserted[0].id)).toMatchObject({
+        status: 'flaky',
+        errorMessage: 'first try',
+      });
+      const b = attempt({ title: 'B' });
+      const [first] = (await send([b])).inserted;
+      const after = await send([{ ...b, ...passed }]);
+      expect(after.inserted[0].id).toBe(first.id);
+      expect(after.run).toMatchObject({ total: 2, failed: 0, flaky: 2 });
+      expect((await detail(first.id)).errorMessage).toBe('first try');
+    });
+
+    it.each([
+      ['browser', { browser: 'firefox' }],
+      ['file', { filePath: 'tests/other.spec.ts' }],
+      ['suite', { suiteName: 'Cart' }],
+    ])('keeps tests of the same name apart by %s', async (_name, over) => {
+      const { run } = await send([
+        attempt(),
+        attempt({ ...over, retries: 1, status: 'passed' }),
+      ]);
+      expect(run).toMatchObject({ total: 2, passed: 1, failed: 1 });
+      const later = await send([
+        attempt({ ...over, retries: 2, status: 'passed' }),
+      ]);
+      expect(later.run).toMatchObject({ total: 2, passed: 1, failed: 1 });
+    });
+  });
 });

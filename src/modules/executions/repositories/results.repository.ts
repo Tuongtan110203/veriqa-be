@@ -456,9 +456,13 @@ export class ResultsRepository {
 
   async findRetryTarget(
     runId: string,
-    title: string,
-    browser: string | null,
-    retries: number,
+    of: {
+      title: string;
+      suiteName: string | null;
+      filePath: string | null;
+      browser: string | null;
+      retries: number;
+    },
     db: Executor = this.db,
   ) {
     const [row] = await db
@@ -467,9 +471,11 @@ export class ResultsRepository {
       .where(
         and(
           eq(t.runId, runId),
-          eq(t.title, title),
-          browser ? eq(t.browser, browser) : isNull(t.browser),
-          lt(t.retries, retries),
+          eq(t.title, of.title),
+          of.suiteName ? eq(t.suiteName, of.suiteName) : isNull(t.suiteName),
+          of.filePath ? eq(t.filePath, of.filePath) : isNull(t.filePath),
+          of.browser ? eq(t.browser, of.browser) : isNull(t.browser),
+          lt(t.retries, of.retries),
         ),
       )
       .orderBy(desc(t.retries))
@@ -483,8 +489,8 @@ export class ResultsRepository {
       status: ResultStatus;
       retries: number;
       durationMs: number;
-      errorMessage: string | null;
-      stackTrace: string | null;
+      errorMessage?: string | null;
+      stackTrace?: string | null;
       stdout: string | null;
       executedAt: string | null;
     },

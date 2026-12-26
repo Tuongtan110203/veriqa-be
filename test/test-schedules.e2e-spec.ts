@@ -5,6 +5,9 @@ import { ScheduleClockService } from '../src/modules/test-schedules/services/sch
 import { nextAt } from '../src/modules/test-schedules/when';
 import { PlanLimitsService } from '../src/modules/workspaces/services/plan-limits.service';
 import { createTestApp, type ErrorBody } from './test-app';
+import { reportText } from '../src/modules/test-schedules/report-text';
+import type { Report } from '../src/modules/test-schedules/services/test-report.service';
+import { MailTemplates } from '../src/modules/mail/mail-templates';
 
 jest.setTimeout(60_000);
 
@@ -752,5 +755,157 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     expect(
       (await as(c.dev).get(c.report)).body.data.report.lastSentAt,
     ).toBeNull();
+  });
+});
+
+describe('The words of the test report', () => {
+  const none = { count: 0, items: [] };
+  const report = (over: Partial<Report> = {}): Report => ({
+    project: { id: 'p1', key: 'PAY', name: 'Payments' },
+    from: '2026-12-24T00:00:00Z',
+    to: '2026-12-25T00:00:00Z',
+    timezone: 'Asia/Ho_Chi_Minh',
+    branch: null,
+    totals: { tests: 6, passed: 4, failed: 1, flaky: 0, passRate: 80 },
+    newFailures: none,
+    stillFailing: none,
+    fixed: none,
+    problems: [],
+    runs: none,
+    ...over,
+  });
+  const failing = (filePath: string | null, error: string | null) =>
+    reportText(
+      report({
+        newFailures: {
+          count: 1,
+          items: [
+            {
+              key: 'k',
+              code: null,
+              title: 'pay',
+              suiteName: 'Checkout',
+              filePath,
+              browsers: ['chromium'],
+              error,
+              runId: 'r1',
+            } as Report['newFailures']['items'][number],
+          ],
+        },
+      }),
+      'en',
+      'https://app.test',
+    ).sections[0].items[0];
+
+  it.each([
+    [
+      'GitHub machine',
+      '/home/runner/work/shop/shop/tests/pay.spec.ts',
+      'tests/pay.spec.ts · chromium',
+    ],
+    [
+      "somebody's laptop",
+      'C:\\Users\\me\\shop\\tests\\e2e\\pay.spec.ts',
+      'tests/e2e/pay.spec.ts · chromium',
+    ],
+    ['in the repository', 'tests/pay.spec.ts', 'tests/pay.spec.ts · chromium'],
+    ['no file', null, 'Checkout · chromium'],
+  ])('shows a short path: %s', (_name, path, meta) => {
+    expect(failing(path, null).meta).toBe(meta);
+  });
+
+  it('shows the lines of an error that matter, without colour codes', () => {
+    const e = '\u001b[2mexpect(\u001b[22mlocator).toHaveText()\u001b[2m failed';
+    expect(
+      failing(
+        null,
+        `Error: ${e}\n\nLocator:  getByRole('alert')\nExpected: "Paid"\nReceived: "Pending"\nTimeout: 5000ms\n    at pay.spec.ts:4`,
+      ).error,
+    ).toEqual([
+      'expect(locator).toHaveText() failed',
+      'Expected: "Paid"',
+      'Received: "Pending"',
+    ]);
+    expect(failing(null, null).error).toEqual([]);
+    expect(failing(null, 'Error:').error).toEqual(['Error:']);
+  });
+
+  it('gives a run one number, and says how it went', () => {
+    const run = (name: string, failed: number) => ({
+      id: 'r1',
+      number: 20,
+      name,
+      passed: 5 - failed,
+      failed,
+      total: 5,
+      finishedAt: '2026-12-25T00:30:00Z',
+    });
+    const text = reportText(
+      report({
+        runs: {
+          count: 3,
+          items: [
+            run('Playwright Run #22', 2),
+            run('Nightly', 0),
+            run('#7', 0),
+          ],
+        } as Report['runs'],
+      }),
+      'vi',
+      'https://app.test',
+    );
+    expect(text.sections[0].items).toMatchObject([
+      {
+        title: 'Playwright Run #20',
+        meta: '25/12 07:30 · 3/5 pass',
+        side: { text: '2 lỗi', tone: 'bad' },
+      },
+      { title: 'Nightly #20', side: { text: '5/5 pass', tone: 'good' } },
+      { title: '#7 #20' },
+    ]);
+    expect(text.period).toBe('24/12 07:00 → 25/12 07:00 · mọi nhánh');
+    // skipped tests keep their share of the bar
+    expect(text.bar.map((p) => p.value)).toEqual([4, 0, 1, 1]);
+  });
+
+  it.each([
+    ['failures', {}, 'bad'],
+    [
+      'a scheduled run without results',
+      {
+        totals: { tests: 0, passed: 0, failed: 0, flaky: 0, passRate: null },
+        problems: [
+          { name: 'Nightly', kind: 'no_results', at: '2026-12-24T18:00:00Z' },
+        ],
+      },
+      'warn',
+    ],
+    [
+      'only passes',
+      { totals: { tests: 2, passed: 2, failed: 0, flaky: 0, passRate: 100 } },
+      'good',
+    ],
+    [
+      'nothing',
+      { totals: { tests: 0, passed: 0, failed: 0, flaky: 0, passRate: null } },
+      'plain',
+    ],
+  ])('has the colour of what happened: %s', (_name, over, tone) => {
+    const text = reportText(
+      report(over as Partial<Report>),
+      'en',
+      'https://app.test',
+    );
+    expect(text.tone).toBe(tone);
+    const mail = MailTemplates.testReport({
+      to: 'a@veriqa.test',
+      lang: 'en',
+      text,
+      url: 'https://app.test/executions',
+      appUrl: 'https://app.test',
+    });
+    expect(mail.html).toContain('cid:veriqa-logo');
+    expect(mail.html).not.toMatch(/undefined|NaN|null/);
+    expect(mail.text).not.toMatch(/undefined|NaN|null/);
   });
 });

@@ -1,32 +1,40 @@
+import { repoPath, stripAnsi } from '../healing/locator';
+import type { Row, Tone } from '../mail/mail-layout';
 import type { Report, ReportTest } from './services/test-report.service';
 
 /** The words of the report in the language of whoever reads it. Pure: a report in, texts out. */
 
-export type ReportItem = { text: string; detail?: string; url?: string };
 export type ReportSection = {
   title: string;
-  tone: 'bad' | 'good' | 'plain';
-  items: ReportItem[];
+  count: number;
+  tone: Tone;
+  items: Row[];
   /** "and 4 more" */
   more: string | null;
 };
 export type ReportText = {
   subject: string;
+  /** a word for the kind of email */
+  label: string;
+  tone: Tone;
   headline: string;
+  project: string;
   period: string;
-  stats: { label: string; value: string; flag?: boolean }[];
+  numbers: { label: string; value: string; tone?: Tone }[];
+  /** the results as shares of one bar */
+  bar: { value: number; tone: Tone }[];
   sections: ReportSection[];
   button: string;
-  buttonHint: string;
   reason: string;
-  eyebrow: string;
 };
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
+type Counts = { passed: number; failed: number; total: number };
+
 const EN = {
-  eyebrow: 'Test report',
+  label: 'Test report',
   allPassed: (n: number) =>
     n === 1 ? 'The only test passed' : `All ${n} tests passed`,
   newFailures: (n: number) => plural(n, 'new failure', 'new failures'),
@@ -46,8 +54,8 @@ const EN = {
   look: 'Needs a look',
   runs: 'Test runs',
   more: (n: number) => `and ${n} more`,
-  counts: (r: { passed: number; failed: number; total: number }) =>
-    `${r.failed} failed · ${r.passed} passed · ${r.total} total`,
+  passedOf: (r: Counts) => `${r.passed} of ${r.total} passed`,
+  failed: (r: Counts) => `${r.failed} failed`,
   problem: {
     not_started: (reason: string) => `Could not start: ${reason}`,
     no_results:
@@ -56,13 +64,12 @@ const EN = {
     running: 'Still running.',
   },
   button: 'Open test executions',
-  buttonHint: 'Button not working? Paste this link into your browser:',
   reason: (project: string) =>
     `You get this because someone on your team added you to the test report of ${project}. Change it in Test Executions → Schedules & report.`,
 };
 
 const VI: typeof EN = {
-  eyebrow: 'Báo cáo test',
+  label: 'Báo cáo test',
   allPassed: (n) => `Tất cả ${n} test đều pass`,
   newFailures: (n) => `${n} lỗi mới`,
   still: (n) => `${n} test vẫn đang lỗi`,
@@ -81,7 +88,8 @@ const VI: typeof EN = {
   look: 'Cần xem',
   runs: 'Các lần chạy',
   more: (n) => `và ${n} mục nữa`,
-  counts: (r) => `${r.failed} lỗi · ${r.passed} pass · ${r.total} tổng`,
+  passedOf: (r) => `${r.passed}/${r.total} pass`,
+  failed: (r) => `${r.failed} lỗi`,
   problem: {
     not_started: (reason) => `Không chạy được: ${reason}`,
     no_results:
@@ -90,17 +98,33 @@ const VI: typeof EN = {
     running: 'Vẫn đang chạy.',
   },
   button: 'Mở trang Lần chạy test',
-  buttonHint: 'Không bấm được nút? Dán địa chỉ này vào trình duyệt:',
   reason: (project) =>
     `Bạn nhận email này vì có người trong nhóm thêm bạn vào báo cáo test của ${project}. Thay đổi trong Lần chạy test → Hẹn giờ & báo cáo.`,
 };
 
-const firstLine = (s: string | null) =>
-  (s ?? '')
+/** The file as the repository knows it, not where it sat on the machine that ran it. */
+function shortPath(reported: string) {
+  const path = repoPath(reported);
+  return /^(\/|[A-Za-z]:)/.test(path)
+    ? path.split('/').filter(Boolean).slice(-3).join('/')
+    : path;
+}
+
+/** "Playwright Run #22" carries GitHub's number; the reader needs one number, the one in Veriqa. */
+const runTitle = (name: string, number: number) =>
+  `${name.replace(/\s*#\d+$/, '') || name} #${number}`;
+
+/** What broke, and what was expected instead: the rest of a Playwright error is for the run's page. */
+function errorLines(message: string | null) {
+  const lines = stripAnsi(message ?? '')
     .split('\n')
-    .map((l) => l.trim())
-    .find(Boolean)
-    ?.slice(0, 180);
+    .map((l) => l.trim().replace(/\s+/g, ' ').slice(0, 180))
+    .filter(Boolean);
+  return [
+    ...lines.slice(0, 1).map((l) => l.replace(/^Error: (?=.)/, '')),
+    ...lines.slice(1).filter((l) => /^(Expected|Received)\b/.test(l)),
+  ].slice(0, 3);
+}
 
 export function reportText(
   report: Report,
@@ -110,15 +134,18 @@ export function reportText(
   const vi = locale === 'vi';
   const w = vi ? VI : EN;
   const { project, totals, newFailures, stillFailing, fixed } = report;
+  // day first in both languages: 24/12 07:00
   const at = (iso: string) =>
-    new Date(iso).toLocaleString(vi ? 'vi-VN' : 'en-GB', {
-      timeZone: report.timezone,
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
+    new Date(iso)
+      .toLocaleString('en-GB', {
+        timeZone: report.timezone,
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
+      .replace(', ', ' ');
   const headline = newFailures.count
     ? [
         w.newFailures(newFailures.count),
@@ -135,23 +162,28 @@ export function reportText(
           : w.noRuns;
   const run = (id: string) =>
     `${appUrl}/executions/${id}?project=${project.id}`;
-  const test = (t: ReportTest): ReportItem => ({
-    text: [t.code, t.title].filter(Boolean).join(' · '),
-    detail:
-      [t.filePath ?? t.suiteName, t.browsers.join(', '), firstLine(t.error)]
-        .filter(Boolean)
-        .join(' · ') || undefined,
+  const test = (t: ReportTest): Row => ({
+    title: t.title,
+    meta: [
+      t.code,
+      t.filePath ? shortPath(t.filePath) : t.suiteName,
+      t.browsers.join(', '),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    error: errorLines(t.error),
     url: run(t.runId),
   });
   const section = (
     title: string,
-    tone: ReportSection['tone'],
-    list: { count: number; items: ReportItem[] },
+    tone: Tone,
+    list: { count: number; items: Row[] },
   ): ReportSection[] =>
     list.items.length
       ? [
           {
-            title: `${title} (${list.count})`,
+            title,
+            count: list.count,
             tone,
             items: list.items,
             more:
@@ -167,31 +199,49 @@ export function reportText(
   });
 
   return {
-    eyebrow: `${w.eyebrow} · ${project.name}`,
+    label: w.label,
+    tone: totals.failed
+      ? 'bad'
+      : report.problems.length
+        ? 'warn'
+        : totals.tests
+          ? 'good'
+          : 'plain',
+    project: project.name,
     subject: `[${project.key}] ${headline}`,
     headline,
     period: `${at(report.from)} → ${at(report.to)} · ${report.branch ? w.branch(report.branch) : w.allBranches}`,
-    stats: totals.tests
+    bar: [
+      { value: totals.passed, tone: 'good' },
+      { value: totals.flaky, tone: 'warn' },
+      { value: totals.failed, tone: 'bad' },
+      {
+        value: totals.tests - totals.passed - totals.flaky - totals.failed,
+        tone: 'plain',
+      },
+    ],
+    numbers: totals.tests
       ? [
           { label: w.tests, value: String(totals.tests) },
           { label: w.passRate, value: `${totals.passRate}%` },
           {
             label: w.failing,
             value: String(totals.failed),
-            flag: totals.failed > 0,
+            tone: totals.failed ? 'bad' : undefined,
           },
           { label: w.flaky, value: String(totals.flaky) },
         ]
       : [],
     sections: [
-      ...section(w.look, 'bad', {
+      ...section(w.look, 'warn', {
         count: report.problems.length,
         items: report.problems.map((p) => ({
-          text: `${p.name} · ${at(p.at)}`,
-          detail:
+          title: p.name,
+          meta: `${at(p.at)} · ${
             p.kind === 'not_started'
               ? w.problem.not_started(p.reason ?? '')
-              : w.problem[p.kind],
+              : w.problem[p.kind]
+          }`,
         })),
       }),
       ...section(w.newOnes, 'bad', tests(newFailures)),
@@ -200,17 +250,28 @@ export function reportText(
       ...section(w.runs, 'plain', {
         count: report.runs.count,
         items: report.runs.items.map((r) => ({
-          text: `#${r.number} ${r.name}`,
-          detail: `${w.counts(r)} · ${at(r.finishedAt)}`,
+          title: runTitle(r.name, r.number),
+          meta: [at(r.finishedAt), r.failed ? w.passedOf(r) : '']
+            .filter(Boolean)
+            .join(' · '),
+          side: r.failed
+            ? { text: w.failed(r), tone: 'bad' as const }
+            : { text: w.passedOf(r), tone: 'good' as const },
           url: run(r.id),
         })),
       }),
     ],
     button: w.button,
-    buttonHint: w.buttonHint,
     reason: w.reason(project.name),
   };
 }
+
+const ICON: Record<Tone, string> = {
+  bad: ':red_circle:',
+  warn: ':large_yellow_circle:',
+  good: ':large_green_circle:',
+  plain: ':white_circle:',
+};
 
 /** The same report for a Slack channel, shorter. `escape` makes names harmless in Slack's markup. */
 export function slackText(
@@ -218,17 +279,16 @@ export function slackText(
   url: string,
   escape: (s: string) => string,
 ): string {
-  const bad = text.sections.some((s) => s.tone === 'bad');
   const lines = [
-    `${bad ? ':red_circle:' : ':large_green_circle:'} *${escape(text.subject)}*`,
+    `${ICON[text.tone]} *${escape(text.subject)}*`,
     escape(text.period),
-    text.stats.map((s) => `${s.label}: *${escape(s.value)}*`).join(' · '),
+    text.numbers.map((s) => `${s.label}: *${escape(s.value)}*`).join(' · '),
   ];
   for (const s of text.sections.filter((x) => x.tone !== 'plain')) {
-    lines.push('', `*${escape(s.title)}*`);
+    lines.push('', `*${escape(s.title)} (${s.count})*`);
     for (const i of s.items.slice(0, 5))
       lines.push(
-        `• ${i.url ? `<${i.url}|${escape(i.text)}>` : escape(i.text)}`,
+        `• ${i.url ? `<${i.url}|${escape(i.title)}>` : escape(i.title)}`,
       );
   }
   lines.push('', `<${url}|${escape(text.button)}>`);

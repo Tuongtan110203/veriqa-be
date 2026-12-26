@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { reportSystemEvent } from '../../common/system-events';
+import { MAIL_LOGO } from './mail-logo';
 import { Mailer, type MailMessage } from './mailer';
 
 export type SmtpConfig = {
@@ -93,6 +94,10 @@ export class SmtpMailer extends Mailer {
         text: message.text,
         html: message.html,
         replyTo: message.replyTo,
+        // shown inside the message by the <img> of the layout
+        attachments: message.html?.includes(`cid:${MAIL_LOGO.cid}`)
+          ? [{ ...MAIL_LOGO, contentDisposition: 'inline' }]
+          : undefined,
       });
     } catch (e) {
       reportSystemEvent({

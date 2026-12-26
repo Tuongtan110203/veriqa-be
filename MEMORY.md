@@ -199,6 +199,18 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-26 — **UI redesigned** (user's brief: enterprise look like Linear/Vercel/GitHub; FE only, no API change). Inter, white page, neutral sidebar, one blue, no purple or gradients;
+  rules in FE `CLAUDE.md`. Settings = one page per section in the same frame (`settings/sections.ts`). Project pages in a workspace without a project show `NoProject` (Executions and the
+  AI Test Generator used to load for ever). Locked features show a lock in the sidebar, the plan on their page. The admin site only took over the colours. `public/docs/*.jpg` still show the old look.
+- 2026-12-26 — **Sign-in panel = a bright 3D stage** (user: three dark versions — app picture, wall of squares, neon lights — were ugly; also "add every tool Veriqa works with"). `auth/tool-stage.tsx` (React) +
+  `tool-stage-gl.ts` (three.js, 147 KB gzipped, loaded only on computers): the Veriqa mark, 19 tools around it (name on hover, drag to turn), their results flying in. Reduced motion, no graphics
+  card and browsers driven by a test (`navigator.webdriver`) get `public/auth/stage-{light,dark}.webp` — take new pictures when the scene changes. Real logos (CC0) are in
+  `shared/brand-logos.ts`, shown through `BRANDS` (landing, Settings, sign-in). A new integration goes into both `brand-marks.tsx` and the lists in `tool-stage-gl.ts`.
+- 2026-12-26 — **Test plans**: the status badge is a menu; completing a plan that is not Go asks first (`test-plans/plan-status.tsx`).
+- 2026-12-26 — **Retries of one CI test count once**: when several attempts of a test come in one upload, `IngestService` keeps the last attempt (failed then passed = flaky, first error kept). Runs stored before keep their old numbers.
+- 2026-12-25 — **Emails redesigned** (user's call: the test report looked bad). `mail/mail-layout.ts` holds the parts (layout, verdict, bar, numbers, rows, facts, quote, code); `mail-templates.ts`
+  only puts them together. The logo travels inside the email as a CID PNG (`mail-logo.ts`): veriqa.xyz is behind Cloudflare and mail programs do not show SVG. The raw link is only in reset and
+  invitation. Report: path from the repository on, one run number (Veriqa's), no colour codes, the first line of an error + Expected/Received. Tests read codes and links from the plain text.
 - 2026-12-25 — **UI pass over every client page** (user's call, free hand; FE only). Shared pieces to reuse: `executions/run-summary` (RunHeader, RunSummary: also the public
   `/share/run/<token>` page, now `shared-run-report.tsx`), `shared/brand-marks` (logos of GitHub, Slack, …), `landing/product-window` (the product drawn in code: landing hero and the
   sign-in panel). Sidebar: project switcher on top, no user block (account menu in the top bar), starts as an icon rail below 1280 px. PageHeader: text left, buttons right, below when

@@ -21,7 +21,10 @@ import type {
   StartIngestRunDto,
 } from '../dto/ingest.dto';
 import { ExecutionErrors } from '../executions.errors';
-import { ResultsRepository } from '../repositories/results.repository';
+import {
+  ResultsRepository,
+  type ResultStatus,
+} from '../repositories/results.repository';
 import { RunGroupsRepository } from '../repositories/run-groups.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { EvidenceService, type UploadedFile } from './evidence.service';
@@ -36,6 +39,41 @@ type AttachmentKind = (typeof resultAttachments.$inferSelect)['kind'];
 const CLAIM_WITHIN_MS = 30 * 60_000;
 
 /** CI/Reporter ingest use cases for automated runs. */
+interface Attempt {
+  title: string;
+  suiteName: string | null;
+  filePath: string | null;
+  browser: string | null;
+  status: ResultStatus;
+  retries: number;
+  durationMs: number;
+  errorMessage: string | null;
+  stackTrace: string | null;
+  stdout: string | null;
+  executedAt: string | null;
+}
+
+const isSameTest = (a: Attempt, b: Attempt) =>
+  a.title === b.title &&
+  a.suiteName === b.suiteName &&
+  a.filePath === b.filePath &&
+  a.browser === b.browser;
+
+/** What a retry replaces of the attempt before it. */
+const lastAttempt = <T extends Attempt>(row: T) => ({
+  status: row.status as T['status'],
+  retries: row.retries,
+  durationMs: row.durationMs,
+  errorMessage: row.errorMessage,
+  stackTrace: row.stackTrace,
+  stdout: row.stdout,
+  executedAt: row.executedAt,
+});
+
+/** A test that passed on a retry keeps the error of the attempt that failed: it says why the test is flaky. */
+const keepsFirstError = (row: Attempt) =>
+  row.status === 'flaky' && !row.errorMessage;
+
 @Injectable()
 export class IngestService {
   constructor(
@@ -215,33 +253,42 @@ export class IngestService {
         };
       });
 
+      // the answer names one result per line sent, in the same order: the reporter attaches files by it
       const inserted: Array<{ id: string; testCaseId: string | null }> = [];
       const toInsertRows: typeof rows = [];
       const toInsertIndexes: number[] = [];
+      const placeOf = new Map<number, number>();
 
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const dtoItem = dto.results[i];
         if (mergeRetries && row.retries > 0) {
-          const prev = await this.results.findRetryTarget(
-            runId,
-            row.title,
-            row.browser,
-            row.retries,
-            tx,
+          // CI sends every attempt of a retried test, often all of them at once: they are one test
+          const place = toInsertRows.findIndex(
+            (r) => isSameTest(r, row) && r.retries < row.retries,
           );
+          if (place >= 0) {
+            const first = toInsertRows[place];
+            toInsertRows[place] = {
+              ...first,
+              ...lastAttempt(row),
+              ...(keepsFirstError(row) && {
+                errorMessage: first.errorMessage,
+                stackTrace: first.stackTrace,
+              }),
+            };
+            toInsertIndexes[place] = i;
+            placeOf.set(i, place);
+            continue;
+          }
+          const prev = await this.results.findRetryTarget(runId, row, tx);
           if (prev) {
-            const updated = await this.results.replaceRetryResult(
+            const { errorMessage, stackTrace, ...rest } = lastAttempt(row);
+            inserted[i] = await this.results.replaceRetryResult(
               prev.id,
-              {
-                status: row.status,
-                retries: row.retries,
-                durationMs: row.durationMs,
-                errorMessage: row.errorMessage,
-                stackTrace: row.stackTrace,
-                stdout: row.stdout,
-                executedAt: row.executedAt,
-              },
+              keepsFirstError(row)
+                ? rest
+                : { ...rest, errorMessage, stackTrace },
               (dtoItem.steps ?? []).map((s, sIdx) => ({
                 position: sIdx + 1,
                 action: s.action,
@@ -250,17 +297,17 @@ export class IngestService {
               })),
               tx,
             );
-            inserted.push(updated);
             continue;
           }
         }
+        placeOf.set(i, toInsertRows.length);
         toInsertRows.push(row);
         toInsertIndexes.push(i);
       }
 
       if (toInsertRows.length > 0) {
         const created = await this.results.insertMany(toInsertRows, tx);
-        inserted.push(...created);
+        for (const [i, place] of placeOf) inserted[i] = created[place];
         const stepRows = created.flatMap((ins, idx) =>
           (dto.results[toInsertIndexes[idx]].steps ?? []).map((s, sIdx) => ({
             resultId: ins.id,
