@@ -1,0 +1,102 @@
+import { Injectable } from '@nestjs/common';
+import { TestomatImportService } from '../../test-management/services/testomat-import.service';
+import type { Executor } from '../../../db/database.module';
+import type { Membership } from '../../workspaces/roles';
+import { grepFor, MAX_GREP, testomatIdIn, withoutTags } from '../ci-selection';
+import type { TriggerCiDto } from '../dto/ci-connection.dto';
+import { ExecutionErrors } from '../executions.errors';
+import { CiSelectionRepository } from '../repositories/ci-selection.repository';
+import { RunsRepository } from '../repositories/runs.repository';
+import { CiConnectionsService } from './ci-connections.service';
+
+const NAMES_SHOWN = 3;
+
+/** Runs chosen suites in CI, and finds the test cases of results that come back. */
+@Injectable()
+export class CiSelectionService {
+  constructor(
+    private readonly ci: CiConnectionsService,
+    private readonly runs: RunsRepository,
+    private readonly repo: CiSelectionRepository,
+    private readonly testomat: TestomatImportService,
+  ) {}
+
+  /** Without suites: the workflow as it is, with whatever it runs by default. */
+  async trigger(m: Membership, projectId: string, dto: TriggerCiDto) {
+    if (!dto.suiteIds?.length) return this.ci.trigger(projectId, dto, m.userId);
+
+    // says so before Testomat.io is asked
+    if (!(await this.ci.get(projectId))) throw ExecutionErrors.ciNotConnected();
+    const picked = await this.runs.pickCases(projectId, {
+      suiteIds: dto.suiteIds,
+    });
+    const ids = picked.map((c) => c.id);
+    const automated = ids.length
+      ? (await this.repo.casesByIds(projectId, ids)).filter((c) => c.automated)
+      : [];
+    if (!automated.length) throw ExecutionErrors.ciSelectionEmpty();
+
+    // cases imported before Veriqa kept test ids learn them now: the code often has no other name for them
+    const automatedIds = automated.map((c) => c.id);
+    const learned = await this.testomat.identifyTests(
+      m.workspaceId,
+      projectId,
+      automatedIds,
+    );
+    const tests = learned
+      ? await this.repo.casesByIds(projectId, automatedIds)
+      : automated;
+    const grep = grepFor(tests);
+    if (grep.length > MAX_GREP) throw ExecutionErrors.ciSelectionTooLarge();
+
+    const names = await this.repo.suiteNames(projectId, dto.suiteIds);
+    const more = names.length - NAMES_SHOWN;
+    const started = await this.ci.trigger(
+      projectId,
+      dto,
+      m.userId,
+      { grep },
+      {
+        trigger: 'ci',
+        name: `${names.slice(0, NAMES_SHOWN).join(', ')}${more > 0 ? ` +${more}` : ''}`.slice(
+          0,
+          200,
+        ),
+        description: `Suites: ${names.join(', ')}`.slice(0, 5000),
+      },
+    );
+    return {
+      ...started,
+      tests: tests.length,
+      manual: picked.length - tests.length,
+    };
+  }
+
+  /** The case of each result title that names a Testomat.io test; a title two cases share finds none. */
+  async casesOfTitles(projectId: string, titles: string[], db?: Executor) {
+    const wanted = [...new Set(titles)].map((title) => ({
+      title,
+      id: testomatIdIn(title),
+      plain: withoutTags(title).slice(0, 300),
+    }));
+    if (!wanted.length) return new Map<string, never>();
+    const cases = await this.repo.testomatCases(
+      projectId,
+      wanted.flatMap((w) => (w.id ? [w.id] : [])),
+      wanted.map((w) => w.plain),
+      db,
+    );
+    const byId = new Map(
+      cases.map((c) => [c.testomatId?.replace(/^t(?=.{8}$)/, ''), c]),
+    );
+    const found = new Map<string, (typeof cases)[number]>();
+    for (const w of wanted) {
+      const sameTitle = cases.filter((c) => c.title === w.plain);
+      const match =
+        (w.id ? byId.get(w.id) : undefined) ??
+        (sameTitle.length === 1 ? sameTitle[0] : undefined);
+      if (match) found.set(w.title, match);
+    }
+    return found;
+  }
+}

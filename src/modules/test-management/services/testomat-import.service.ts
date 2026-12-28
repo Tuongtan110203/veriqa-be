@@ -334,6 +334,51 @@ export class TestomatImportService {
     return result;
   }
 
+  /**
+   * Finds the Testomat.io test of cases imported before Veriqa kept it. False: there was nothing to find, or
+   * the project is not connected to Testomat.io any more.
+   */
+  async identifyTests(
+    workspaceId: string,
+    projectId: string,
+    caseIds: string[],
+  ): Promise<boolean> {
+    let missing = await this.links.unidentified(projectId, caseIds);
+    if (!missing.length) return false;
+    const saved = await this.connectionRepo.get(workspaceId, projectId);
+    if (!saved) return false;
+    const auth: TestomatAuth = {
+      apiToken: saved.apiToken,
+      projectId: saved.testomatProjectId,
+      baseUrl: saved.baseUrl,
+      branch: saved.branch,
+    };
+
+    if (missing.some((c) => !c.testomatSuiteId)) {
+      const tree = await this.client.listSuites(auth);
+      await this.uow.run(async (tx) => {
+        await this.links.lock(projectId, tx);
+        await this.linkEarlierImports(projectId, tree, tx);
+      });
+      missing = await this.links.unidentified(projectId, caseIds);
+    }
+    const suiteIds = [
+      ...new Set(missing.flatMap((c) => c.testomatSuiteId ?? [])),
+    ];
+    const testsBySuite = await this.fetchTestsInBatches(
+      auth,
+      suiteIds.map((id) => ({ id })),
+    );
+    const tests = [...testsBySuite].flatMap(([suiteId, items]) =>
+      items.map((test) => ({ suiteId: test.suiteId ?? suiteId, test })),
+    );
+    await this.uow.run(async (tx) => {
+      await this.links.lock(projectId, tx);
+      await this.notImportedYet(projectId, tests, tx);
+    });
+    return true;
+  }
+
   /** Leaves out the tests that have a case, binding the cases of earlier imports to their test by title. */
   private async notImportedYet(
     projectId: string,
@@ -445,7 +490,7 @@ export class TestomatImportService {
 
   private async fetchTestsInBatches(
     auth: TestomatAuth,
-    nodes: TestomatSuiteNode[],
+    nodes: Pick<TestomatSuiteNode, 'id'>[],
   ): Promise<Map<string, TestomatTestItem[]>> {
     const result = new Map<string, TestomatTestItem[]>();
     for (let i = 0; i < nodes.length; i += FETCH_CONCURRENCY) {

@@ -25,6 +25,7 @@ import {
 } from '../../workspaces/roles';
 import { TriggerCiDto, UpsertCiConnectionDto } from '../dto/ci-connection.dto';
 import { CiRunSyncService } from '../services/ci-run-sync.service';
+import { CiSelectionService } from '../services/ci-selection.service';
 import { CiConnectionsService } from '../services/ci-connections.service';
 import { RequireFeature } from '../../workspaces/plan-features';
 
@@ -41,6 +42,7 @@ export class CiConnectionsController {
   constructor(
     private readonly service: CiConnectionsService,
     private readonly sync: CiRunSyncService,
+    private readonly selection: CiSelectionService,
   ) {}
 
   @Get()
@@ -100,7 +102,17 @@ export class CiConnectionsController {
   @HttpCode(HttpStatus.OK)
   @RequireRole('member')
   @ApiOperation({
-    summary: 'Dispatch the GitHub Actions Playwright workflow (member+)',
+    summary:
+      'Dispatch the GitHub Actions Playwright workflow, for chosen suites or as it is (member+)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'CI_SELECTION_EMPTY (no automated case) · CI_SELECTION_TOO_LARGE · TESTOMAT_AUTH_FAILED',
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'WORKFLOW_INPUT_MISSING (the workflow has no grep input)',
   })
   @ApiResponse({ status: 404, description: 'CI_NOT_CONNECTED' })
   @ApiResponse({ status: 502, description: 'GITHUB_API_ERROR' })
@@ -109,7 +121,7 @@ export class CiConnectionsController {
     @Param('projectId') projectId: string,
     @Body() dto: TriggerCiDto,
   ) {
-    return this.service.trigger(projectId, dto, m.userId);
+    return this.selection.trigger(m, projectId, dto);
   }
 
   @Post('setup-workflow')

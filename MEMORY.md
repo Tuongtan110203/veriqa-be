@@ -199,6 +199,13 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **Wide screens show everything 10 % larger** (user's call): from a 1680 px window the root font is 110 % (FE `globals.css`). So FE sizes must be rem, also in brackets
+  (`text-[0.8125rem]`, not `text-[13px]`); inline sizes use `rem()` / `rootScale()` of `lib/root-scale.ts`.
+- 2026-12-28 — **Run on GitHub CI for chosen suites** (user's call; no migration). `POST …/ci-connection/trigger` takes `suiteIds` (sub-suites included, automated cases only) and sends one `grep` input;
+  without suites nothing is sent, so the workflow runs its default (Savoy: smoke). `executions/ci-selection.ts` (pure): a test is found by `@CODE`, by its Testomat.io tag `@T<id>`, or by its whole imported title
+  (Savoy: 838 tests have the tag, 228 only the title; titles in Testomat.io differ from the code, so a title alone is not enough). Above 60,000 characters titles keep both ends (80–30 characters) and their length (GitHub takes 65,535).
+  Cases imported before 0049 learn their test id at the first run of their suite (`TestomatImportService.identifyTests`). CI results are linked to cases by the same tag or title. A workflow without the input → 409
+  `WORKFLOW_INPUT_MISSING`. FE `executions/ci-run-dialog.tsx`, also in the "…" menu of a suite. Both offer only suites with automated cases (`suites[].automatedCount`). Not tried against real GitHub or Testomat.io. No automatic sync from Testomat.io.
 - 2026-12-28 — **Testomat import knows what is already here** (`0049`, dev + test). `suites.testomat_id`, `test_cases.testomat_suite_id` + `external_source/key` (`testomatio` + test id).
   `POST …/testomat/suites` returns `importedCount` per suite; an import skips known tests (`casesSkipped`) and reuses their suites. Imports made before are recognised when the suites are
   listed: suite by place/name/file, cases by the creation time they share with it, the test by title at the next import. Not recognised: old imports without folder hierarchy.

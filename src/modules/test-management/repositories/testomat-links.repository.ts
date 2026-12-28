@@ -1,5 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -136,6 +145,35 @@ export class TestomatLinksRepository {
         ),
       )
       .orderBy(c.createdAt, c.id);
+  }
+
+  /** Which of these cases an import made without keeping their test. */
+  async unidentified(
+    projectId: string,
+    caseIds: string[],
+    db: Executor = this.db,
+  ) {
+    const rows = await db
+      .select({ id: c.id, testomatSuiteId: c.testomatSuiteId })
+      .from(c)
+      .leftJoin(s, eq(s.id, c.suiteId))
+      .where(
+        and(
+          eq(c.projectId, projectId),
+          inArray(c.id, caseIds),
+          isNull(c.externalSource),
+          or(
+            isNotNull(c.testomatSuiteId),
+            // its suite was not matched yet either
+            and(
+              isNull(s.testomatId),
+              like(s.description, 'Imported from Testomat.io%'),
+              eq(c.createdAt, s.createdAt),
+            ),
+          ),
+        ),
+      );
+    return rows;
   }
 
   /** Binds a case to its test. A deleted case lets go of the test first: it was imported again on purpose. */

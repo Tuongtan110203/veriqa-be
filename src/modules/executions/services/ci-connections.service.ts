@@ -103,26 +103,32 @@ export class CiConnectionsService {
     dto: TriggerCiDto,
     userId?: string,
     inputs?: Record<string, string>,
-    /** a schedule starts it, and gives the run its name */
-    as?: { trigger: 'schedule'; name: string },
+    /** a schedule or a choice of suites gives the run its name */
+    as?: { trigger: 'schedule' | 'ci'; name: string; description?: string },
   ) {
     const { row, token } = await this.requireSecretAndToken(projectId);
     const ref = dto.branch || row.defaultBranch;
-    await this.github.dispatchWorkflow({
-      repoOwner: row.repoOwner,
-      repoName: row.repoName,
-      workflowId: row.workflowId,
-      ref,
-      token,
-      inputs,
-    });
+    try {
+      await this.github.dispatchWorkflow({
+        repoOwner: row.repoOwner,
+        repoName: row.repoName,
+        workflowId: row.workflowId,
+        ref,
+        token,
+        inputs,
+      });
+    } catch (e) {
+      if (inputs?.grep && /unexpected inputs/i.test((e as Error).message))
+        throw ExecutionErrors.workflowInputMissing(row.workflowId);
+      throw e;
+    }
     const project = await this.projects.findById(projectId);
     const actionsUrl = `https://github.com/${row.repoOwner}/${row.repoName}/actions`;
     const runId = await this.runs.create({
       projectId,
       kind: 'automated',
       name: as?.name ?? `${row.workflowId || 'GitHub CI'} (${ref})`,
-      description: '',
+      description: as?.description ?? '',
       status: 'queued',
       trigger: as?.trigger ?? 'ci',
       environment: project?.defaultEnvironment ?? 'staging',

@@ -172,6 +172,24 @@ export const ExecutionErrors = {
         : `${path} already exists and has everything Veriqa needs.`,
       { path, missing },
     ),
+  workflowInputMissing: (workflow: string) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'WORKFLOW_INPUT_MISSING',
+      `${workflow} cannot run chosen tests yet: it has no grep input. Add it to the workflow first (CI settings → Setup workflow PR shows the lines).`,
+    ),
+  ciSelectionEmpty: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CI_SELECTION_EMPTY',
+      'These suites have no automated test cases.',
+    ),
+  ciSelectionTooLarge: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CI_SELECTION_TOO_LARGE',
+      'Too many tests for one selection. Choose fewer suites, or run the whole workflow.',
+    ),
   githubError: (message: string) =>
     new AppException(HttpStatus.BAD_GATEWAY, 'GITHUB_API_ERROR', message),
   notYourAttachment: () =>

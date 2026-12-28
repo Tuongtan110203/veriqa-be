@@ -1,0 +1,388 @@
+import { sql } from 'drizzle-orm';
+import {
+  grepFor,
+  MAX_GREP,
+  testomatIdIn,
+  withoutTags,
+} from '../src/modules/executions/ci-selection';
+import { ExecutionErrors } from '../src/modules/executions/executions.errors';
+import { GithubCiClient } from '../src/modules/executions/github-ci-client';
+import {
+  TestomatClient,
+  type TestomatTestItem,
+} from '../src/modules/test-management/testomat-client';
+import { createTestApp } from './test-app';
+
+const item = (
+  id: string,
+  title: string,
+  suiteId: string,
+  state = 'automated',
+): TestomatTestItem => ({
+  id,
+  title,
+  cleanTitle: null,
+  description: null,
+  state,
+  priority: 'normal',
+  suiteId,
+  tags: [],
+  labels: [],
+  code: null,
+});
+
+describe('grepFor', () => {
+  // as Playwright reads --grep
+  const picks = (grep: string, title: string) =>
+    new RegExp(grep, 'gi').test(`authenticated e2e/a.spec.ts Login ${title}`);
+  const only = (testomatTitle: string | null, testomatId: string | null) =>
+    grepFor([{ code: 'SD12', testomatId, testomatTitle }]);
+
+  it('finds a test by the code of its case, not by a longer one', () => {
+    const grep = only(null, null);
+    expect(picks(grep, 'Signs in @SD12')).toBe(true);
+    expect(picks(grep, 'Signs in @SD12 @smoke')).toBe(true);
+    expect(picks(grep, 'Signs in @SD123')).toBe(false);
+    expect(picks(grep, 'Signs in SD12')).toBe(false);
+  });
+
+  it('finds a test by its Testomat.io tag, whatever its title', () => {
+    for (const id of ['b25fe401', 'Tb25fe401']) {
+      const grep = only('Fees - Verify Cards', id);
+      expect(picks(grep, 'TC05: cards equal the fees @Tb25fe401')).toBe(true);
+      expect(picks(grep, 'TC06: cards equal the fees @Tb25fe402')).toBe(false);
+    }
+  });
+
+  it('finds a test without a tag by its whole title', () => {
+    const grep = only('TC1: pays (USD) + fee?', 'aaaaaaaa');
+    expect(picks(grep, 'TC1: pays (USD) + fee?')).toBe(true);
+    expect(picks(grep, 'TC1: pays (USD) + fee? @smoke')).toBe(true);
+    expect(picks(grep, 'TC1: pays (USD) + fee? twice')).toBe(false);
+    expect(picks(grep, 'TC11: pays (USD) + fee?')).toBe(false);
+  });
+
+  it('shares the beginning of titles without mixing them up', () => {
+    const grep = grepFor(
+      ['A - B - one', 'A - B - two', 'A - C - three', 'four'].map(
+        (testomatTitle, i) => ({
+          code: `SD${i + 1}`,
+          testomatId: null,
+          testomatTitle,
+        }),
+      ),
+    );
+    for (const t of ['A - B - one', 'A - B - two', 'A - C - three', 'four'])
+      expect(picks(grep, t)).toBe(true);
+    for (const t of ['A - C - one', 'A - B - three', 'A - B - '])
+      expect(picks(grep, t)).toBe(false);
+    expect(grep.split('A - B - ')).toHaveLength(2);
+  });
+
+  it('still fits in a GitHub dispatch with a thousand tests', () => {
+    const title = (i: number) =>
+      `Security - Page ${i} - Verify A Rather Long Sentence About What Has To Happen ${i}`;
+    const grep = grepFor(
+      Array.from({ length: 1000 }, (_, i) => ({
+        code: `SD${100_000 + i}`,
+        testomatId: String(10_000_000 + i),
+        testomatTitle: title(i),
+      })),
+    );
+    expect(grep.length).toBeLessThan(MAX_GREP);
+    expect(picks(grep, title(999))).toBe(true);
+    expect(picks(grep, 'renamed @T10000999')).toBe(true);
+    expect(picks(grep, title(1000))).toBe(false);
+    expect(picks(grep, 'renamed @T10001000')).toBe(false);
+  });
+
+  it('reads the tag and the title of a result', () => {
+    expect(testomatIdIn('TC05: cards @TB25FE401 @regression')).toBe('b25fe401');
+    expect(testomatIdIn('TC05: cards @Tuesday')).toBeNull();
+    expect(withoutTags('Mail a@b.c works @smoke @Tb25fe401')).toBe(
+      'Mail a@b.c works',
+    );
+  });
+});
+
+describe('Running chosen suites in CI (e2e)', () => {
+  let ctx: Awaited<ReturnType<typeof createTestApp>>;
+  const github = {
+    sent: [] as { ref: string; inputs?: Record<string, string> }[],
+    refuse: null as string | null,
+    listWorkflows: () => Promise.resolve([]),
+    dispatchWorkflow(o: {
+      ref: string;
+      inputs?: Record<string, string>;
+    }): Promise<void> {
+      if (github.refuse)
+        return Promise.reject(ExecutionErrors.githubError(github.refuse));
+      github.sent.push({ ref: o.ref, inputs: o.inputs });
+      return Promise.resolve();
+    },
+  };
+  const testomat = {
+    calls: 0 as number,
+    getProjectInfo: () =>
+      Promise.resolve({ id: 'p', title: 'P', framework: null, language: null }),
+    listSuites: () =>
+      Promise.resolve([
+        {
+          id: 'folder',
+          title: 'Client',
+          fileType: 'folder',
+          parentId: null,
+          testCount: 4,
+          file: null,
+          children: ['fees', 'login'].map((id) => ({
+            id,
+            title: id === 'fees' ? 'Fees' : 'Login',
+            fileType: 'file',
+            parentId: 'folder',
+            testCount: 2,
+            file: `tests/${id}.spec.ts`,
+            children: [],
+          })),
+        },
+      ]),
+    listTestsForSuite(
+      _: unknown,
+      suiteId: string,
+    ): Promise<TestomatTestItem[]> {
+      testomat.calls++;
+      return Promise.resolve(
+        suiteId === 'fees'
+          ? [
+              item('b25fe401', 'Fees - Verify Cards', 'fees'),
+              item('00000001', 'Fees - By hand', 'fees', 'manual'),
+              item('00000002', 'TC01: Signs in', 'fees', 'manual'),
+            ]
+          : [
+              item('b25fe402', 'TC01: Signs in', 'login'),
+              item('b25fe403', 'TC02: Signs out', 'login'),
+            ],
+      );
+    },
+  };
+
+  beforeAll(async () => {
+    ctx = await createTestApp((b) =>
+      b
+        .overrideProvider(GithubCiClient)
+        .useValue(github)
+        .overrideProvider(TestomatClient)
+        .useValue(testomat),
+    );
+  });
+  afterAll(() => ctx.app.close());
+  beforeEach(async () => {
+    await ctx.reset();
+    github.sent = [];
+    github.refuse = null;
+    testomat.calls = 0;
+  });
+
+  async function start({ ci = true } = {}) {
+    const owner = await ctx.signUp('Owner', 'owner@veriqa.test');
+    const post = (path: string, body: object = {}) =>
+      ctx.http().post(path).set('Cookie', owner.cookie).send(body);
+    const project = await post(`/workspaces/${owner.workspaceId}/projects`, {
+      name: 'Savoy',
+      key: 'SD',
+    }).expect(201);
+    const at = `/projects/${project.body.data.id as string}`;
+    const projectId = project.body.data.id as string;
+    if (ci)
+      await ctx
+        .http()
+        .put(`${at}/ci-connection`)
+        .set('Cookie', owner.cookie)
+        .send({
+          repoOwner: 'acme',
+          repoName: 'web',
+          githubToken: 'github_pat_1234567890',
+        })
+        .expect(200);
+    await post(`${at}/testomat/import`, {
+      apiToken: 'tstmt_token',
+      testomatProjectId: 'p',
+      suiteIds: ['folder'],
+    }).expect(200);
+    const get = async <T>(path: string) =>
+      (await ctx.http().get(path).set('Cookie', owner.cookie).expect(200)).body
+        .data as T;
+    const suites = await get<{ id: string; name: string }[]>(`${at}/suites`);
+    const suite = (name: string) => suites.find((s) => s.name === name)!.id;
+    const trigger = (body: object) => post(`${at}/ci-connection/trigger`, body);
+    testomat.calls = 0;
+    return { owner, projectId, at, post, get, suite, trigger };
+  }
+
+  const picks = (title: string) =>
+    new RegExp(github.sent[0].inputs!.grep, 'gi').test(
+      `p f.spec.ts S ${title}`,
+    );
+
+  it('sends only the automated tests of the suite and names the run after it', async () => {
+    const { trigger, suite, get, at } = await start();
+    const res = await trigger({
+      suiteIds: [suite('Fees')],
+      branch: 'develop',
+    }).expect(200);
+    expect(res.body.data).toMatchObject({
+      triggered: true,
+      branch: 'develop',
+      tests: 1,
+      manual: 2,
+    });
+    expect(github.sent).toHaveLength(1);
+    expect(github.sent[0].ref).toBe('develop');
+    expect(Object.keys(github.sent[0].inputs!)).toEqual(['grep']);
+    expect(picks('TC05: other words @Tb25fe401')).toBe(true);
+    expect(picks('Fees - By hand')).toBe(false);
+    expect(picks('TC01: Signs in')).toBe(false);
+    expect(testomat.calls).toBe(0);
+
+    const run = await get<{ name: string; description: string }>(
+      `${at}/runs/${res.body.data.runId as string}`,
+    );
+    expect(run).toMatchObject({ name: 'Fees', description: 'Suites: Fees' });
+  });
+
+  it('tells how many automated test cases a suite has', async () => {
+    const { at, post, get, suite } = await start();
+    await post(`${at}/suites`, { name: 'Manual' }).expect(201);
+    const counts = async () =>
+      Object.fromEntries(
+        (
+          await get<
+            { name: string; caseCount: number; automatedCount: number }[]
+          >(`${at}/suites`)
+        ).map((s) => [s.name, [s.caseCount, s.automatedCount]]),
+      );
+    expect(await counts()).toEqual({
+      Client: [0, 0],
+      Fees: [3, 1],
+      Login: [2, 2],
+      Manual: [0, 0],
+    });
+    // a deleted case is not counted
+    await ctx.db.execute(
+      sql`update test_cases set deleted_at = now() where automated and suite_id = ${suite('Fees')}`,
+    );
+    expect((await counts()).Fees).toEqual([2, 0]);
+  });
+
+  it('includes the suites below a folder', async () => {
+    const { trigger, suite } = await start();
+    const res = await trigger({ suiteIds: [suite('Client')] }).expect(200);
+    expect(res.body.data).toMatchObject({ tests: 3, manual: 2 });
+    for (const t of [
+      'x @Tb25fe401',
+      'TC01: Signs in',
+      'TC02: Signs out @smoke',
+    ])
+      expect(picks(t)).toBe(true);
+  });
+
+  it('learns the test ids of an import made before Veriqa kept them, once', async () => {
+    const { trigger, suite } = await start();
+    await ctx.db.execute(sql`update suites set testomat_id = null`);
+    await ctx.db.execute(
+      sql`update test_cases set external_source = null, external_key = null, testomat_suite_id = null`,
+    );
+    await trigger({ suiteIds: [suite('Fees')] }).expect(200);
+    expect(picks('TC05: other words @Tb25fe401')).toBe(true);
+    // the chosen suite only
+    expect(testomat.calls).toBe(1);
+    await trigger({ suiteIds: [suite('Fees')] }).expect(200);
+    expect(testomat.calls).toBe(1);
+  });
+
+  it('links the results to the cases by Testomat.io tag or title, and keeps the name of the run', async () => {
+    const { owner, trigger, suite, post, get, at, projectId } = await start();
+    const { body } = await trigger({ suiteIds: [suite('Client')] }).expect(200);
+    const key = await post(`/workspaces/${owner.workspaceId}/api-tokens`, {
+      name: 'CI',
+      scopes: ['results:write'],
+      projectId,
+    }).expect(201);
+    const ci = (path: string, data: object) =>
+      ctx
+        .http()
+        .post(`/ingest/projects/${projectId}/runs${path}`)
+        .set('Authorization', `Bearer ${key.body.data.token as string}`)
+        .send(data);
+    const opened = await ci('', {
+      name: 'Playwright run',
+      branch: 'main',
+    }).expect(201);
+    expect(opened.body.data).toMatchObject({
+      id: body.data.runId,
+      name: 'Client',
+      description: 'Suites: Client',
+    });
+    await ci(`/${body.data.runId as string}/results`, {
+      results: [
+        { title: 'TC05: other words @Tb25fe401 @regression', status: 'passed' },
+        { title: 'TC01: Signs in @smoke', status: 'failed' },
+        { title: 'authenticate user', status: 'passed' },
+      ],
+    }).expect(201);
+    const cases = await get<
+      { title: string; lastResult: string; automated: boolean }[]
+    >(`${at}/test-cases`);
+    expect(
+      Object.fromEntries(
+        cases.map((c) => [
+          `${c.title}${c.automated ? '' : ' (manual)'}`,
+          c.lastResult,
+        ]),
+      ),
+    ).toEqual({
+      'Fees - Verify Cards': 'passed',
+      'Fees - By hand (manual)': 'not_run',
+      'TC01: Signs in (manual)': 'not_run',
+      'TC01: Signs in': 'failed',
+      'TC02: Signs out': 'not_run',
+    });
+  });
+
+  it('runs the workflow as it is without suites', async () => {
+    const { trigger } = await start();
+    for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
+    expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
+  });
+
+  it('refuses what cannot run, and leaves no run behind', async () => {
+    const { trigger, suite, post, at, get } = await start();
+    const code = (r: { body: { error: { code: string } } }) =>
+      r.body.error.code;
+    const manual = await post(`${at}/suites`, { name: 'Manual' }).expect(201);
+    expect(
+      code(await trigger({ suiteIds: [manual.body.data.id] }).expect(400)),
+    ).toBe('CI_SELECTION_EMPTY');
+    // a suite that is not in the project
+    expect(
+      code(
+        await trigger({
+          suiteIds: ['01a2bb99-62ab-7843-961d-85712b37b0fc'],
+        }).expect(400),
+      ),
+    ).toBe('CI_SELECTION_EMPTY');
+    expect(code(await trigger({ suiteIds: ['x'] }).expect(400))).toBe(
+      'VALIDATION_FAILED',
+    );
+    github.refuse = 'Unexpected inputs provided: ["grep"]';
+    expect(code(await trigger({ suiteIds: [suite('Fees')] }).expect(409))).toBe(
+      'WORKFLOW_INPUT_MISSING',
+    );
+    expect(await get(`${at}/runs`)).toEqual([]);
+  });
+
+  it('needs a connected repository', async () => {
+    const { trigger, suite } = await start({ ci: false });
+    const res = await trigger({ suiteIds: [suite('Fees')] }).expect(404);
+    expect(res.body.error.code).toBe('CI_NOT_CONNECTED');
+  });
+});

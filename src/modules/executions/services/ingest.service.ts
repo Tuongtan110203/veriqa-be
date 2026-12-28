@@ -27,6 +27,7 @@ import {
 } from '../repositories/results.repository';
 import { RunGroupsRepository } from '../repositories/run-groups.repository';
 import { RunsRepository } from '../repositories/runs.repository';
+import { CiSelectionService } from './ci-selection.service';
 import { EvidenceService, type UploadedFile } from './evidence.service';
 import { RunEvents } from '../run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
@@ -92,6 +93,7 @@ export class IngestService {
     private readonly realtime: RealtimeService,
     private readonly plans: PlanLimitsService,
     private readonly failureAuto: FailureAutoService,
+    private readonly selection: CiSelectionService,
   ) {}
 
   async startRun(
@@ -216,13 +218,22 @@ export class IngestService {
         tx,
       );
 
+      const byTitle = await this.selection.casesOfTitles(
+        projectId,
+        dto.results.map((r) => r.title),
+        tx,
+      );
+
       let pos = await this.results.nextPosition(runId, tx);
       const now = new Date().toISOString();
 
       const rows = dto.results.map((item) => {
         const matched =
           (item.testCaseId ? byId.get(item.testCaseId) : undefined) ??
-          (item.caseCode ? byCode.get(item.caseCode.toUpperCase()) : undefined);
+          (item.caseCode
+            ? byCode.get(item.caseCode.toUpperCase())
+            : undefined) ??
+          byTitle.get(item.title);
 
         return {
           runId,

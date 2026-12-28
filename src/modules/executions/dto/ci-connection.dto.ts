@@ -1,8 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
   MaxLength,
@@ -59,4 +63,16 @@ export class TriggerCiDto {
   @IsString()
   @MaxLength(100)
   branch?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Run only the automated tests of these suites and their sub-suites. Empty: whatever the workflow runs by default. Needs the grep input in the workflow.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  suiteIds?: string[];
 }

@@ -38,6 +38,7 @@ import { FetchTestomatClient, TestomatClient } from './testomat-client';
     { provide: TestomatClient, useClass: FetchTestomatClient },
   ],
   // Requirements (phase 2) creates cases from accepted AI suggestions and checks linked cases exist.
-  exports: [TestCasesService, SuitesService],
+  // Executions runs chosen cases in CI by their Testomat.io test id.
+  exports: [TestCasesService, SuitesService, TestomatImportService],
 })
 export class TestManagementModule {}

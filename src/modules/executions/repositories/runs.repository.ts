@@ -263,19 +263,24 @@ export class RunsRepository {
     ];
     if (branch) conds.push(eq(r.branch, branch));
     const [queued] = await db
-      .select({ id: r.id, trigger: r.trigger })
+      .select({
+        id: r.id,
+        trigger: r.trigger,
+        description: r.description,
+      })
       .from(r)
       .where(and(...conds))
       .orderBy(asc(r.createdAt))
       .limit(1);
     if (!queued) return null;
-    const { name, ...rest } = patch;
+    const { name, description, ...rest } = patch;
     await db
       .update(r)
       .set({
         ...rest,
-        // a scheduled run keeps the name its schedule gave it
-        ...(queued.trigger !== 'schedule' && { name }),
+        // a scheduled run keeps the name its schedule gave it, a run of chosen suites theirs
+        ...(queued.trigger !== 'schedule' && !queued.description && { name }),
+        ...(!queued.description && { description }),
         status: 'running',
       })
       .where(eq(r.id, queued.id));

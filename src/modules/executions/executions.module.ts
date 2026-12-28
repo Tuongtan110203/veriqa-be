@@ -5,6 +5,7 @@ import { IntegrationsModule } from '../integrations/integrations.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { SecurityModule } from '../security/security.module';
 import { StorageModule } from '../storage/storage.module';
+import { TestManagementModule } from '../test-management/test-management.module';
 import { VisualModule } from '../visual/visual.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { CiConnectionsController } from './controllers/ci-connections.controller';
@@ -24,6 +25,7 @@ import { FetchGithubCiClient, GithubCiClient } from './github-ci-client';
 import { RunEvents } from './run-events';
 import { AttachmentsRepository } from './repositories/attachments.repository';
 import { CiConnectionsRepository } from './repositories/ci-connections.repository';
+import { CiSelectionRepository } from './repositories/ci-selection.repository';
 import { CommentsRepository } from './repositories/comments.repository';
 import { ResultsRepository } from './repositories/results.repository';
 import { RunGroupsRepository } from './repositories/run-groups.repository';
@@ -31,6 +33,7 @@ import { RunActivityRepository } from './repositories/run-activity.repository';
 import { RunsRepository } from './repositories/runs.repository';
 import { WorkspaceGithubRepository } from './repositories/workspace-github.repository';
 import { CiConnectionsService } from './services/ci-connections.service';
+import { CiSelectionService } from './services/ci-selection.service';
 import { CaseCoverageRepository } from './repositories/case-coverage.repository';
 import { CaseCoverageService } from './services/case-coverage.service';
 import { EvidenceService } from './services/evidence.service';
@@ -54,6 +57,7 @@ import { RunsService } from './services/runs.service';
     FailureAnalysisModule,
     IntegrationsModule,
     VisualModule,
+    TestManagementModule,
   ],
   controllers: [
     RunsController,
@@ -87,6 +91,8 @@ import { RunsService } from './services/runs.service';
     CaseCoverageRepository,
     CaseCoverageService,
     CiConnectionsService,
+    CiSelectionRepository,
+    CiSelectionService,
     GithubConnectionService,
     { provide: GithubCiClient, useClass: FetchGithubCiClient },
   ],
