@@ -589,16 +589,23 @@ export const testCases = pgTable("test_cases", {
 	flakyAssigneeId: uuid("flaky_assignee_id"),
 	flakyAnalysis: jsonb("flaky_analysis"),
 	flakyAnalyzedAt: timestamp("flaky_analyzed_at", { withTimezone: true, mode: 'string' }),
+	testomatSuiteId: text("testomat_suite_id"),
 }, (table) => [
-	uniqueIndex("test_cases_external_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.externalSource.asc().nullsLast().op("text_ops"), table.externalKey.asc().nullsLast().op("text_ops")).where(sql`(external_source IS NOT NULL)`),
+	uniqueIndex("test_cases_external_uq").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.externalSource.asc().nullsLast().op("uuid_ops"), table.externalKey.asc().nullsLast().op("uuid_ops")).where(sql`(external_source IS NOT NULL)`),
 	index("test_cases_filter_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.status.asc().nullsLast().op("uuid_ops"), table.priority.asc().nullsLast().op("uuid_ops"), table.type.asc().nullsLast().op("uuid_ops")).where(sql`(deleted_at IS NULL)`),
 	index("test_cases_flaky_assignee_idx").using("btree", table.flakyAssigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(flaky_assignee_id IS NOT NULL)`),
 	index("test_cases_quarantined_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops")).where(sql`(quarantined_at IS NOT NULL)`),
 	index("test_cases_suite_idx").using("btree", table.suiteId.asc().nullsLast().op("uuid_ops")).where(sql`(deleted_at IS NULL)`),
+	index("test_cases_testomat_suite_idx").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.testomatSuiteId.asc().nullsLast().op("text_ops")).where(sql`(testomat_suite_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.createdBy],
 			foreignColumns: [users.id],
 			name: "test_cases_created_by_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.flakyAssigneeId],
+			foreignColumns: [users.id],
+			name: "test_cases_flaky_assignee_id_fkey"
 		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.ownerId],
@@ -614,11 +621,6 @@ export const testCases = pgTable("test_cases", {
 			columns: [table.quarantinedBy],
 			foreignColumns: [users.id],
 			name: "test_cases_quarantined_by_fkey"
-		}).onDelete("set null"),
-	foreignKey({
-			columns: [table.flakyAssigneeId],
-			foreignColumns: [users.id],
-			name: "test_cases_flaky_assignee_id_fkey"
 		}).onDelete("set null"),
 	foreignKey({
 			columns: [table.suiteId],
@@ -661,8 +663,10 @@ export const suites = pgTable("suites", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	kind: suiteKind().default('suite').notNull(),
+	testomatId: text("testomat_id"),
 }, (table) => [
 	index("suites_project_parent_idx").using("btree", table.projectId.asc().nullsLast().op("int4_ops"), table.parentId.asc().nullsLast().op("int4_ops"), table.position.asc().nullsLast().op("int4_ops")),
+	uniqueIndex("suites_testomat_uq").using("btree", table.projectId.asc().nullsLast().op("text_ops"), table.testomatId.asc().nullsLast().op("text_ops")).where(sql`(testomat_id IS NOT NULL)`),
 	foreignKey({
 			columns: [table.parentId],
 			foreignColumns: [table.id],

@@ -72,7 +72,7 @@ export class TestomatImportController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Fetch Testomat.io project info and suite tree (saves credentials for reuse, member+)',
+      'Fetch Testomat.io project info and suite tree with importedCount per suite (saves credentials for reuse, member+)',
   })
   @ApiResponse({
     status: 400,
@@ -94,7 +94,7 @@ export class TestomatImportController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Import selected Testomat.io suites and their test cases into this project (member+)',
+      'Import selected Testomat.io suites and their test cases into this project; tests imported before are skipped (casesSkipped, member+)',
   })
   @ApiResponse({
     status: 400,

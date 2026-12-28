@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { TestManagementErrors } from '../src/modules/test-management/test-management.errors';
 import {
@@ -328,6 +329,204 @@ describe('Testomat.io import (e2e)', () => {
       automated: true,
       body: 'Automated Playwright test verifying error banner.',
       tags: ['automated', 'regression'],
+    });
+  });
+
+  describe('what is already imported', () => {
+    type Node = { id: string; importedCount: number; children: Node[] };
+    const original = structuredClone(fakeClient.testsBySuite);
+    const originalTree = structuredClone(fakeClient.suitesTree);
+    afterEach(() => {
+      fakeClient.testsBySuite = structuredClone(original);
+      fakeClient.suitesTree = structuredClone(originalTree);
+    });
+
+    const start = async () => {
+      const owner = await ctx.signUp('Owner', 'again@veriqa.dev');
+      const projectId = await createProject(owner.cookie, owner.workspaceId);
+      const credentials = {
+        apiToken: 'tstmt_valid_token',
+        testomatProjectId: 'savoy-3e4f3',
+      };
+      const post = async (path: string, body: object = {}) =>
+        (
+          await ctx
+            .http()
+            .post(`/projects/${projectId}/testomat/${path}`)
+            .set('Cookie', owner.cookie)
+            .send({ ...credentials, ...body })
+            .expect(200)
+        ).body.data as unknown;
+      const counts = async () => {
+        const out: Record<string, number> = {};
+        const walk = (nodes: Node[]) =>
+          nodes.forEach((n) => {
+            out[n.id] = n.importedCount;
+            walk(n.children);
+          });
+        walk(((await post('suites')) as { suites: Node[] }).suites);
+        return out;
+      };
+      const get = async <T>(path: string) =>
+        (
+          await ctx
+            .http()
+            .get(`/projects/${projectId}/${path}`)
+            .set('Cookie', owner.cookie)
+            .expect(200)
+        ).body.data as T;
+      const run = (suiteIds: string[], more: object = {}) =>
+        post('import', { suiteIds, ...more }) as Promise<{
+          suitesCreated: number;
+          casesCreated: number;
+          casesSkipped: number;
+        }>;
+      return { owner, projectId, counts, get, run };
+    };
+    /** As an import made before links were kept left it. */
+    const forgetLinks = async () => {
+      await ctx.db.execute(sql`update suites set testomat_id = null`);
+      await ctx.db.execute(
+        sql`update test_cases set external_source = null, external_key = null, testomat_suite_id = null`,
+      );
+    };
+    const addTest = (suiteId: string, id: string, title: string) =>
+      fakeClient.testsBySuite[suiteId].push({
+        ...original['suite-forgot'][0],
+        id,
+        title,
+        cleanTitle: title,
+        suiteId,
+      });
+
+    it('is counted per suite, and only new tests come in, into the same suites', async () => {
+      const { counts, get, run } = await start();
+      expect(await counts()).toEqual({
+        'folder-auth': 0,
+        'suite-login': 0,
+        'suite-forgot': 0,
+        'suite-billing': 0,
+      });
+      await run(['suite-login']);
+      expect(await counts()).toEqual({
+        'folder-auth': 2,
+        'suite-login': 2,
+        'suite-forgot': 0,
+        'suite-billing': 0,
+      });
+
+      expect(await run(['folder-auth'])).toMatchObject({
+        casesCreated: 1,
+        casesSkipped: 2,
+        suitesCreated: 2,
+      });
+      expect(await run(['folder-auth'])).toMatchObject({
+        casesCreated: 0,
+        casesSkipped: 3,
+        suitesCreated: 0,
+      });
+
+      addTest('suite-login', 't-9', 'Locked account');
+      expect(await run(['folder-auth'])).toMatchObject({
+        casesCreated: 1,
+        casesSkipped: 3,
+        suitesCreated: 0,
+      });
+      const suites = await get<{ name: string; caseCount: number }[]>('suites');
+      expect(suites.map((s) => [s.name, s.caseCount]).sort()).toEqual([
+        ['Auth', 0],
+        ['Forgot password', 1],
+        ['Login', 3],
+      ]);
+    });
+
+    it('recognises an import made before links were kept, but not cases added by hand', async () => {
+      const { owner, projectId, counts, get, run } = await start();
+      await run(['folder-auth']);
+      await forgetLinks();
+      const suites = await get<{ id: string; name: string }[]>('suites');
+      const forgot = suites.find((s) => s.name === 'Forgot password')!;
+      await ctx
+        .http()
+        .post(`/projects/${projectId}/test-cases`)
+        .set('Cookie', owner.cookie)
+        .send({ title: 'Written by hand', suiteId: forgot.id })
+        .expect(201);
+      const cases = await get<{ id: string; title: string }[]>('test-cases');
+      await ctx
+        .http()
+        .patch(
+          `/projects/${projectId}/test-cases/${cases.find((c) => c.title === 'Invalid password shows error')!.id}`,
+        )
+        .set('Cookie', owner.cookie)
+        .send({ title: 'Renamed in Veriqa' })
+        .expect(200);
+
+      addTest('suite-forgot', 't-9', 'Expired link');
+      fakeClient.suitesTree[0].children[1].testCount = 2;
+      fakeClient.suitesTree[0].testCount = 4;
+      expect(await counts()).toMatchObject({
+        'folder-auth': 3,
+        'suite-login': 2,
+        'suite-forgot': 1,
+      });
+      expect(await run(['folder-auth'])).toMatchObject({
+        casesCreated: 1,
+        casesSkipped: 3,
+        suitesCreated: 0,
+      });
+      expect(await counts()).toMatchObject({ 'folder-auth': 4 });
+    });
+
+    it('does not mix up suites that are called the same', async () => {
+      const { counts, run } = await start();
+      const twin = structuredClone(originalTree[0]);
+      twin.id = 'folder-admin';
+      twin.title = 'Admin';
+      twin.children = [
+        { ...twin.children[0], id: 'admin-login', parentId: 'folder-admin' },
+      ];
+      fakeClient.suitesTree = [twin, ...fakeClient.suitesTree];
+      fakeClient.testsBySuite['admin-login'] = [];
+      await run(['folder-auth']);
+      await forgetLinks();
+      expect(await counts()).toMatchObject({
+        'admin-login': 0,
+        'suite-login': 2,
+      });
+    });
+
+    it('lets a deleted case come back, and a moved one stays imported', async () => {
+      const { owner, projectId, counts, get, run } = await start();
+      await run(['suite-login']);
+      const [first, second] =
+        await get<{ id: string; title: string }[]>('test-cases');
+      await ctx
+        .http()
+        .patch(`/projects/${projectId}/test-cases/${first.id}`)
+        .set('Cookie', owner.cookie)
+        .send({ suiteId: null })
+        .expect(200);
+      expect(await counts()).toMatchObject({ 'suite-login': 2 });
+
+      await ctx.db.execute(
+        sql`update test_cases set deleted_at = now() where id = ${second.id}`,
+      );
+      expect(await counts()).toMatchObject({ 'suite-login': 1 });
+      expect(await run(['suite-login'])).toMatchObject({
+        casesCreated: 1,
+        casesSkipped: 1,
+      });
+    });
+
+    it('two imports at the same time bring each test in once', async () => {
+      const { get, run } = await start();
+      const both = await Promise.all([
+        run(['folder-auth']),
+        run(['folder-auth']),
+      ]);
+      expect(both.map((r) => r.casesCreated).sort()).toEqual([0, 3]);
+      expect(await get<unknown[]>('test-cases')).toHaveLength(3);
     });
   });
 

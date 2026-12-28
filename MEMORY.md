@@ -199,6 +199,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **Testomat import knows what is already here** (`0049`, dev + test). `suites.testomat_id`, `test_cases.testomat_suite_id` + `external_source/key` (`testomatio` + test id).
+  `POST …/testomat/suites` returns `importedCount` per suite; an import skips known tests (`casesSkipped`) and reuses their suites. Imports made before are recognised when the suites are
+  listed: suite by place/name/file, cases by the creation time they share with it, the test by title at the next import. Not recognised: old imports without folder hierarchy.
+  A suite counts as imported by number, so a test swapped for another in Testomat shows only when its parent is imported. App pages are up to 2080 px wide (was 1680).
 - 2026-12-28 — **"Setup workflow PR" never changes an existing workflow** (it replaced a customer's 600-line file). The file is there → 409 `WORKFLOW_EXISTS` with
   `details.missing` = the lines to add by hand (`executions/workflow-setup.ts` reads the YAML as text); FE `workflow-lines-dialog.tsx` shows them. Executions has a Cancelled filter.
 - 2026-12-28 — **CI runs that GitHub ended without the reporter are closed** (cancelled in the queue or midway, broken install). `CiRunSyncService` runs inside
@@ -743,7 +747,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0048 (2026-12-25).
+  that lacks migrations the code already has. Dev and test both have 0000–0049 (2026-12-28).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which

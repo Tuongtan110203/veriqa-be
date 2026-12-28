@@ -17,7 +17,8 @@ export function mapTestomatPriority(raw: string | null | undefined): Priority {
   }
 }
 
-function cleanTitle(test: TestomatTestItem): string {
+/** The title the test gets in Veriqa. */
+export function cleanTitle(test: TestomatTestItem): string {
   const base = (test.cleanTitle ?? test.title ?? '')
     .replace(/\s+@[a-zA-Z0-9_-]+(?=\s|$)/g, '')
     .trim();

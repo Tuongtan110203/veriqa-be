@@ -9,6 +9,7 @@ import { RevisionsRepository } from './repositories/revisions.repository';
 import { SuitesRepository } from './repositories/suites.repository';
 import { TagsRepository } from './repositories/tags.repository';
 import { TestCasesRepository } from './repositories/test-cases.repository';
+import { TestomatLinksRepository } from './repositories/testomat-links.repository';
 import { TestomatConnectionRepository } from './repositories/testomat-connection.repository';
 import { SuitesService } from './services/suites.service';
 import { TestCasesService } from './services/test-cases.service';
@@ -30,6 +31,7 @@ import { FetchTestomatClient, TestomatClient } from './testomat-client';
     TagsRepository,
     RevisionsRepository,
     TestomatConnectionRepository,
+    TestomatLinksRepository,
     SuitesService,
     TestCasesService,
     TestomatImportService,

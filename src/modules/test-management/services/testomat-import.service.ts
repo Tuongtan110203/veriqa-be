@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UnitOfWork } from '../../../db/database.module';
+import { type Executor, UnitOfWork } from '../../../db/database.module';
 import { RealtimeService } from '../../realtime/realtime.service';
 import type { Membership } from '../../workspaces/roles';
 import { PlanLimitsService } from '../../workspaces/services/plan-limits.service';
@@ -8,6 +8,7 @@ import type {
   TestomatConnectionDto,
 } from '../dto/testomat.dto';
 import { SuitesRepository } from '../repositories/suites.repository';
+import { TestomatLinksRepository } from '../repositories/testomat-links.repository';
 import { TestomatConnectionRepository } from '../repositories/testomat-connection.repository';
 import { TestManagementErrors } from '../test-management.errors';
 import {
@@ -16,17 +17,31 @@ import {
   type TestomatSuiteNode,
   type TestomatTestItem,
 } from '../testomat-client';
-import { toVeriqaTestCaseDto } from '../testomat-parser';
+import { cleanTitle, toVeriqaTestCaseDto } from '../testomat-parser';
 import { SuitesService } from './suites.service';
 import { TestCasesService } from './test-cases.service';
 
 const FETCH_CONCURRENCY = 5;
+
+/** A Testomat.io suite with how many of its tests (sub-suites included, like testCount) are in Veriqa. */
+export type TestomatSuiteView = Omit<TestomatSuiteNode, 'children'> & {
+  importedCount: number;
+  children: TestomatSuiteView[];
+};
+
+const suiteName = (node: TestomatSuiteNode) =>
+  node.title.slice(0, 120) || 'Imported Suite';
+const suiteDescription = (node: TestomatSuiteNode) =>
+  node.file
+    ? `Imported from Testomat.io (${node.file})`
+    : 'Imported from Testomat.io';
 
 @Injectable()
 export class TestomatImportService {
   constructor(
     private readonly client: TestomatClient,
     private readonly connectionRepo: TestomatConnectionRepository,
+    private readonly links: TestomatLinksRepository,
     private readonly suitesRepo: SuitesRepository,
     private readonly suitesService: SuitesService,
     private readonly testCasesService: TestCasesService,
@@ -77,7 +92,83 @@ export class TestomatImportService {
         branch: auth.branch,
       });
     }
-    return { project, suites };
+    const imported = await this.uow.run(async (tx) => {
+      await this.links.lock(projectId, tx);
+      await this.linkEarlierImports(projectId, suites, tx);
+      return this.links.importedCounts(projectId, tx);
+    });
+    return { project, suites: this.withImported(suites, imported) };
+  }
+
+  private withImported(
+    nodes: TestomatSuiteNode[],
+    imported: Map<string, number>,
+  ): TestomatSuiteView[] {
+    return nodes.map((node) => {
+      const children = this.withImported(node.children, imported);
+      const count = children.reduce(
+        (sum, child) => sum + child.importedCount,
+        imported.get(node.id) ?? 0,
+      );
+      return {
+        ...node,
+        children,
+        // tests deleted in Testomat.io may still be here
+        importedCount: Math.min(count, node.testCount),
+      };
+    });
+  }
+
+  /** Imports made before Veriqa kept links: finds their suites by place, name and file, parents first. */
+  private async linkEarlierImports(
+    projectId: string,
+    tree: TestomatSuiteNode[],
+    tx: Executor,
+  ) {
+    const unlinked = await this.links.unlinkedImports(projectId, tx);
+    if (!unlinked.length) return;
+    const linked = await this.links.linkedSuites(projectId, tx);
+    const free = new Set(unlinked);
+    const found: string[] = [];
+
+    const label = (name: string, description: string) =>
+      `${name}\n${description}`;
+    const inTree = new Map<string, number>();
+    for (const node of this.indexTree(tree).values()) {
+      const key = label(suiteName(node), suiteDescription(node));
+      inTree.set(key, (inTree.get(key) ?? 0) + 1);
+    }
+
+    // parent: null at the top, undefined below a suite that is not in Veriqa
+    const visit = async (
+      nodes: TestomatSuiteNode[],
+      parent: string | null | undefined,
+    ) => {
+      for (const node of nodes) {
+        if (!linked.has(node.id)) {
+          const same = [...free].filter(
+            (s) =>
+              s.name === suiteName(node) &&
+              s.description === suiteDescription(node),
+          );
+          const match =
+            same.find((s) => s.parentId === parent) ??
+            // moved in Veriqa, or imported without its parent: only when no other suite is called the same
+            (inTree.get(label(suiteName(node), suiteDescription(node))) === 1
+              ? same[0]
+              : undefined);
+          if (match) {
+            free.delete(match);
+            await this.links.linkSuite(match.id, node.id, tx);
+            linked.set(node.id, match.id);
+            found.push(match.id);
+          }
+        }
+        await visit(node.children, linked.get(node.id));
+      }
+    };
+    await visit(tree, null);
+    await this.links.linkCasesOf(found, tx);
   }
 
   async importSuites(m: Membership, projectId: string, dto: ImportTestomatDto) {
@@ -135,15 +226,26 @@ export class TestomatImportService {
       }
     }
 
-    if (orderedTests.length > 0) {
-      await this.planLimits.assertTestCaseSlots(
-        m.workspaceId,
-        orderedTests.length,
-      );
-    }
-
     const result = await this.uow.run(async (tx) => {
-      const veriqaSuiteByTestomatId = new Map<string, string>();
+      await this.links.lock(projectId, tx);
+      await this.linkEarlierImports(projectId, tree, tx);
+      const newTests = await this.notImportedYet(projectId, orderedTests, tx);
+      if (newTests.length > 0)
+        await this.planLimits.assertTestCaseSlots(
+          m.workspaceId,
+          newTests.length,
+        );
+
+      // a suite whose tests are all here already is not made again, even if somebody removed it
+      const withNew = new Set(newTests.map((t) => t.suiteId));
+      const withAny = new Set(orderedTests.map((t) => t.suiteId));
+      const holds = (node: TestomatSuiteNode, ids: Set<string>): boolean =>
+        ids.has(node.id) || node.children.some((child) => holds(child, ids));
+
+      const veriqaSuiteByTestomatId = await this.links.linkedSuites(
+        projectId,
+        tx,
+      );
       const createdSuiteIds: string[] = [];
 
       if (preserveHierarchy) {
@@ -166,31 +268,35 @@ export class TestomatImportService {
 
         // selectedNodes is already in top-down (pre-order) order, so parents are created before children.
         for (const node of selectedNodes) {
+          if (veriqaSuiteByTestomatId.has(node.id)) continue;
+          if (holds(node, withAny) && !holds(node, withNew)) continue;
+          const parentLink = node.parentId
+            ? veriqaSuiteByTestomatId.get(node.parentId)
+            : undefined;
           const parentVeriqaId =
-            node.parentId && veriqaSuiteByTestomatId.has(node.parentId)
-              ? veriqaSuiteByTestomatId.get(node.parentId)!
-              : (dto.targetSuiteId ?? null);
+            node.parentId && selectedIdSet.has(node.parentId) && parentLink
+              ? parentLink
+              : (dto.targetSuiteId ?? parentLink ?? null);
 
           const created = await this.suitesRepo.create(
             projectId,
             {
-              name: node.title.slice(0, 120) || 'Imported Suite',
-              description: node.file
-                ? `Imported from Testomat.io (${node.file})`
-                : 'Imported from Testomat.io',
+              name: suiteName(node),
+              description: suiteDescription(node),
               parentId: parentVeriqaId,
               kind: node.fileType === 'folder' ? 'folder' : 'suite',
               position: await nextPos(parentVeriqaId),
             },
             tx,
           );
+          await this.links.linkSuite(created.id, node.id, tx);
           veriqaSuiteByTestomatId.set(node.id, created.id);
           createdSuiteIds.push(created.id);
         }
       }
 
       const createdCaseIds: string[] = [];
-      for (const { suiteId, test } of orderedTests) {
+      for (const { suiteId, test } of newTests) {
         const targetVeriqaSuiteId = preserveHierarchy
           ? (veriqaSuiteByTestomatId.get(suiteId) ?? dto.targetSuiteId ?? null)
           : (dto.targetSuiteId ?? null);
@@ -206,12 +312,19 @@ export class TestomatImportService {
           caseDto,
           tx,
         );
+        await this.links.linkCase(
+          projectId,
+          createdId,
+          { id: test.id, suiteId },
+          tx,
+        );
         createdCaseIds.push(createdId);
       }
 
       return {
         suitesCreated: createdSuiteIds.length,
         casesCreated: createdCaseIds.length,
+        casesSkipped: orderedTests.length - createdCaseIds.length,
         suiteIds: createdSuiteIds,
         caseIds: createdCaseIds,
       };
@@ -219,6 +332,38 @@ export class TestomatImportService {
 
     this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return result;
+  }
+
+  /** Leaves out the tests that have a case, binding the cases of earlier imports to their test by title. */
+  private async notImportedYet(
+    projectId: string,
+    tests: { suiteId: string; test: TestomatTestItem }[],
+    tx: Executor,
+  ) {
+    const known = await this.links.importedTestIds(projectId, tx);
+    const unbound = await this.links.casesWithoutTest(projectId, tx);
+    const fresh: typeof tests = [];
+    for (const item of tests) {
+      if (known.has(item.test.id)) continue;
+      const title = cleanTitle(item.test);
+      const at = unbound.findIndex(
+        (c) =>
+          c.testomatSuiteId === item.suiteId &&
+          (c.importedTitle === title || c.title === title),
+      );
+      if (at < 0) {
+        fresh.push(item);
+        continue;
+      }
+      const [found] = unbound.splice(at, 1);
+      await this.links.linkCase(
+        projectId,
+        found.id,
+        { id: item.test.id, suiteId: item.suiteId },
+        tx,
+      );
+    }
+    return fresh;
   }
 
   private async resolveAuth(

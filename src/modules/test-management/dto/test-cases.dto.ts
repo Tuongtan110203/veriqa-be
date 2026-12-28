@@ -447,7 +447,10 @@ export class UpdateTagDto {
 }
 
 export class ExportTestCasesDto {
-  @ApiPropertyOptional({ type: [String], description: 'Optional subset of case UUIDs to export' })
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Optional subset of case UUIDs to export',
+  })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(5000)
