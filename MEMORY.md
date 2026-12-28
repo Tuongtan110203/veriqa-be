@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **"Setup workflow PR" never changes an existing workflow** (it replaced a customer's 600-line file). The file is there → 409 `WORKFLOW_EXISTS` with
+  `details.missing` = the lines to add by hand (`executions/workflow-setup.ts` reads the YAML as text); FE `workflow-lines-dialog.tsx` shows them. Executions has a Cancelled filter.
 - 2026-12-28 — **CI runs that GitHub ended without the reporter are closed** (cancelled in the queue or midway, broken install). `CiRunSyncService` runs inside
   `GET …/ci-connection/runs`, which the Executions page asks every 5 s while a run is open; nothing happens while nobody looks (queued ones still end after 3 h).
   GitHub does not say which run a dispatch started: a queued run is paired by branch and time (`ci-run-match.ts`), a running one by `ciUrl`. Green without any result = cancelled.

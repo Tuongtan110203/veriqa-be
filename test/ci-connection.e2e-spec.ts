@@ -114,12 +114,20 @@ class FakeGithubCiClient extends GithubCiClient {
     return Promise.resolve(this.runs);
   }
 
+  files: Record<string, string> = {};
+  readonly setupPulls: string[] = [];
+
+  readFile(opts: { path: string; ref: string }): Promise<string | null> {
+    return Promise.resolve(this.files[`${opts.ref}:${opts.path}`] ?? null);
+  }
+
   createWorkflowPullRequest(opts: {
     repoOwner: string;
     repoName: string;
     baseBranch: string;
     workflowFile: string;
   }) {
+    this.setupPulls.push(opts.workflowFile);
     return Promise.resolve({
       number: 1,
       url: `https://github.com/${opts.repoOwner}/${opts.repoName}/pull/1`,
@@ -293,6 +301,48 @@ describe('GitHub CI Connection (e2e)', () => {
       .delete(`/projects/${projectId}/ci-connection`)
       .set('Cookie', owner.cookie)
       .expect(204);
+  });
+
+  it('sets up a workflow only when the repository has none', async () => {
+    const owner = await signUp('Setup', 'setup@veriqa.test');
+    const proj = await http()
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'SET', name: 'Setup' })
+      .expect(201);
+    const base = `/projects/${proj.body.data.id}/ci-connection`;
+    await http()
+      .put(base)
+      .set('Cookie', owner.cookie)
+      .send({
+        repoOwner: 'acme',
+        repoName: 'web',
+        workflowId: 'playwright.yml',
+        defaultBranch: 'main',
+        githubToken: 'github_pat_secret_1234',
+      })
+      .expect(200);
+    const setup = () =>
+      http().post(`${base}/setup-workflow`).set('Cookie', owner.cookie);
+
+    const opened = await setup().expect(200);
+    expect(opened.body.data).toMatchObject({ number: 1 });
+    expect(gh.setupPulls).toEqual(['playwright.yml']);
+
+    const path = '.github/workflows/playwright.yml';
+    gh.files = { [`main:${path}`]: 'on: push\njobs: {}\n' };
+    try {
+      const refused = await setup().expect(409);
+      const { error } = refused.body as ErrorBody;
+      expect(error.code).toBe('WORKFLOW_EXISTS');
+      expect(error.details).toMatchObject({
+        path,
+        missing: [{ part: 'inputs' }, { part: 'command' }, { part: 'secrets' }],
+      });
+      expect(gh.setupPulls).toHaveLength(1);
+    } finally {
+      gh.files = {};
+    }
   });
 
   it('closes runs whose GitHub run ended without the reporter', async () => {

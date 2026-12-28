@@ -118,7 +118,12 @@ export class CiConnectionsController {
   @RequireRole('admin')
   @ApiOperation({
     summary:
-      'Open a GitHub Pull Request adding/updating the Veriqa Playwright workflow (admin+)',
+      'Open a GitHub Pull Request that adds the Veriqa Playwright workflow; an existing workflow is never changed (admin+)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'WORKFLOW_EXISTS (details: path, missing[{ part, code }] = lines to add by hand)',
   })
   @ApiResponse({ status: 404, description: 'CI_NOT_CONNECTED' })
   @ApiResponse({ status: 502, description: 'GITHUB_API_ERROR' })

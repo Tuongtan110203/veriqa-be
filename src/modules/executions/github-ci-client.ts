@@ -82,6 +82,16 @@ export abstract class GithubCiClient {
     token: string,
   ): Promise<GithubWorkflowRun[]>;
 
+  /** The text of a file, or null when the branch does not have it. */
+  abstract readFile(opts: {
+    repoOwner: string;
+    repoName: string;
+    ref: string;
+    path: string;
+    token: string;
+  }): Promise<string | null>;
+
+  /** Adds a workflow file that is not there yet. */
   abstract createWorkflowPullRequest(opts: {
     repoOwner: string;
     repoName: string;
@@ -276,6 +286,22 @@ export class FetchGithubCiClient extends GithubCiClient {
     }));
   }
 
+  async readFile(opts: {
+    repoOwner: string;
+    repoName: string;
+    ref: string;
+    path: string;
+    token: string;
+  }): Promise<string | null> {
+    const file = await this.gh<{ content?: string } | null>(
+      `/repos/${encodeURIComponent(opts.repoOwner)}/${encodeURIComponent(opts.repoName)}/contents/${opts.path}?ref=${encodeURIComponent(opts.ref)}`,
+      opts.token,
+      {},
+      { nullOn404: true },
+    );
+    return file && Buffer.from(file.content ?? '', 'base64').toString('utf8');
+  }
+
   async createWorkflowPullRequest(opts: {
     repoOwner: string;
     repoName: string;
@@ -293,17 +319,6 @@ export class FetchGithubCiClient extends GithubCiClient {
       opts.token,
     );
 
-    let existingSha: string | undefined;
-    try {
-      const existing = await this.gh<{ sha?: string }>(
-        `/repos/${owner}/${repo}/contents/${filePath}?ref=${encodeURIComponent(opts.baseBranch)}`,
-        opts.token,
-      );
-      existingSha = existing.sha;
-    } catch {
-      existingSha = undefined;
-    }
-
     const branch = `veriqa/setup-workflow-${randomBytes(3).toString('hex')}`;
     await this.gh(`/repos/${owner}/${repo}/git/refs`, opts.token, {
       method: 'POST',
@@ -316,12 +331,10 @@ export class FetchGithubCiClient extends GithubCiClient {
     await this.gh(`/repos/${owner}/${repo}/contents/${filePath}`, opts.token, {
       method: 'PUT',
       body: JSON.stringify({
-        message: existingSha
-          ? `ci: update ${filePath} for Veriqa CI`
-          : `ci: add ${filePath} for Veriqa CI`,
+        // without the sha of a file GitHub refuses to replace one
+        message: `ci: add ${filePath} for Veriqa CI`,
         content: Buffer.from(opts.content, 'utf8').toString('base64'),
         branch,
-        ...(existingSha ? { sha: existingSha } : {}),
       }),
     });
 
@@ -331,9 +344,7 @@ export class FetchGithubCiClient extends GithubCiClient {
       {
         method: 'POST',
         body: JSON.stringify({
-          title: existingSha
-            ? `ci: update ${opts.workflowFile} for Veriqa CI`
-            : `ci: setup ${opts.workflowFile} for Veriqa CI`,
+          title: `ci: setup ${opts.workflowFile} for Veriqa CI`,
           head: branch,
           base: opts.baseBranch,
           body: [
@@ -360,6 +371,7 @@ export class FetchGithubCiClient extends GithubCiClient {
     path: string,
     token: string,
     init: RequestInit = {},
+    { nullOn404 = false }: { nullOn404?: boolean } = {},
   ): Promise<T> {
     let res: Response;
     try {
@@ -379,6 +391,7 @@ export class FetchGithubCiClient extends GithubCiClient {
     }
 
     if (res.status === 204) return undefined as T;
+    if (res.status === 404 && nullOn404) return null as T;
 
     let body: { message?: string } | null = null;
     try {

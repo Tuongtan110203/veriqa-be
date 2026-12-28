@@ -1,5 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/app.exception';
+import type { WorkflowPart } from './workflow-setup';
 
 export const ExecutionErrors = {
   /** Also used when the run belongs to another project. */
@@ -161,6 +162,15 @@ export const ExecutionErrors = {
       HttpStatus.BAD_REQUEST,
       'INVALID_OAUTH_STATE',
       'GitHub authorization state is invalid or expired. Please try again.',
+    ),
+  workflowExists: (path: string, missing: WorkflowPart[]) =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'WORKFLOW_EXISTS',
+      missing.length
+        ? `${path} already exists and was not changed. Add the missing lines to it yourself.`
+        : `${path} already exists and has everything Veriqa needs.`,
+      { path, missing },
     ),
   githubError: (message: string) =>
     new AppException(HttpStatus.BAD_GATEWAY, 'GITHUB_API_ERROR', message),
