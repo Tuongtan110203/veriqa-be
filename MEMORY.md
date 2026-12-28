@@ -205,8 +205,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - 2026-12-28 — **Run by tag** (user's call; Testomat's "Launch"): `tags` on `POST …/runs` and `POST …/ci-connection/trigger` (automated cases only, same `grep` input). Never tried against real GitHub.
 - 2026-12-28 — **The chat has two sides: Ask AI | Veriqa experts** (user's call; `0050`, dev + test). `assistant_conversations.channel` ai|expert. The AI never answers on the experts' side and it costs no AI turns; a conversation
   moves from AI to experts and never back (this replaces "handed back" of 2026-12-23); writing in a closed one makes it wait again and emails the admins. FE `layout/expert-chat.tsx`. Deploy BE before FE.
-- 2026-12-28 — **Wide screens show everything 10 % larger** (user's call): from a 1680 px window the root font is 110 % (FE `globals.css`). So FE sizes must be rem, also in brackets
-  (`text-[0.8125rem]`, not `text-[13px]`); inline sizes use `rem()` / `rootScale()` of `lib/root-scale.ts`.
+- 2026-12-28 — **One size on every screen** (user's call; the 110 % for windows from 1680 px was tried the same day and dropped). FE sizes stay in rem, also in brackets (`text-[0.8125rem]`, not `text-[13px]`);
+  inline sizes use `rem()` / `rootScale()` of `lib/root-scale.ts`. Automated ↔ Manual is changed from the label in the test's header, or in bulk in Table ("Automation").
 - 2026-12-28 — **Run on GitHub CI for chosen suites** (user's call; no migration). `POST …/ci-connection/trigger` takes `suiteIds` (sub-suites included, automated cases only) and sends one `grep` input;
   without suites nothing is sent, so the workflow runs its default (Savoy: smoke). `executions/ci-selection.ts` (pure): a test is found by `@CODE`, by its Testomat.io tag `@T<id>`, or by its whole imported title
   (Savoy: 838 tests have the tag, 228 only the title; titles in Testomat.io differ from the code, so a title alone is not enough). Above 60,000 characters titles keep both ends (80–30 characters) and their length (GitHub takes 65,535).
