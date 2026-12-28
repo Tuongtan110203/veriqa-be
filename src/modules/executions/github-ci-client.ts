@@ -30,6 +30,8 @@ export type GithubWorkflow = {
 
 export type GithubWorkflowRun = {
   id: number;
+  /** what started it: workflow_dispatch, push, pull_request… */
+  event?: string;
   runNumber: number;
   name: string;
   status: string;
@@ -248,6 +250,7 @@ export class FetchGithubCiClient extends GithubCiClient {
         name: string | null;
         status: string;
         conclusion: string | null;
+        event: string;
         head_branch: string;
         head_sha: string;
         html_url: string;
@@ -255,11 +258,12 @@ export class FetchGithubCiClient extends GithubCiClient {
         updated_at: string;
       }>;
     }>(
-      `/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/actions/workflows/${encodeURIComponent(workflowId)}/runs?per_page=5`,
+      `/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/actions/workflows/${encodeURIComponent(workflowId)}/runs?per_page=30`,
       token,
     );
     return data.workflow_runs.map((r) => ({
       id: r.id,
+      event: r.event,
       runNumber: r.run_number,
       name: r.name ?? workflowId,
       status: r.status,
@@ -309,21 +313,17 @@ export class FetchGithubCiClient extends GithubCiClient {
       }),
     });
 
-    await this.gh(
-      `/repos/${owner}/${repo}/contents/${filePath}`,
-      opts.token,
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          message: existingSha
-            ? `ci: update ${filePath} for Veriqa CI`
-            : `ci: add ${filePath} for Veriqa CI`,
-          content: Buffer.from(opts.content, 'utf8').toString('base64'),
-          branch,
-          ...(existingSha ? { sha: existingSha } : {}),
-        }),
-      },
-    );
+    await this.gh(`/repos/${owner}/${repo}/contents/${filePath}`, opts.token, {
+      method: 'PUT',
+      body: JSON.stringify({
+        message: existingSha
+          ? `ci: update ${filePath} for Veriqa CI`
+          : `ci: add ${filePath} for Veriqa CI`,
+        content: Buffer.from(opts.content, 'utf8').toString('base64'),
+        branch,
+        ...(existingSha ? { sha: existingSha } : {}),
+      }),
+    });
 
     const pr = await this.gh<{ number: number; html_url: string }>(
       `/repos/${owner}/${repo}/pulls`,

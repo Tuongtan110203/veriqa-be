@@ -295,6 +295,89 @@ describe('GitHub CI Connection (e2e)', () => {
       .expect(204);
   });
 
+  it('closes runs whose GitHub run ended without the reporter', async () => {
+    const owner = await signUp('Sync', 'sync@veriqa.test');
+    const proj = await http()
+      .post(`/workspaces/${owner.workspaceId}/projects`)
+      .set('Cookie', owner.cookie)
+      .send({ key: 'SYN', name: 'Sync', defaultEnvironment: 'staging' })
+      .expect(201);
+    const base = `/projects/${proj.body.data.id}`;
+    await http()
+      .put(`${base}/ci-connection`)
+      .set('Cookie', owner.cookie)
+      .send({
+        repoOwner: 'acme',
+        repoName: 'web',
+        githubToken: 'github_pat_secret_1234',
+      })
+      .expect(200);
+    const trigger = async () => {
+      const res = await http()
+        .post(`${base}/ci-connection/trigger`)
+        .set('Cookie', owner.cookie)
+        .send({})
+        .expect(200);
+      return res.body.data.runId as string;
+    };
+    const sync = () =>
+      http()
+        .get(`${base}/ci-connection/runs`)
+        .set('Cookie', owner.cookie)
+        .expect(200);
+    const run = async (id: string) =>
+      (
+        await http()
+          .get(`${base}/runs/${id}`)
+          .set('Cookie', owner.cookie)
+          .expect(200)
+      ).body.data as { status: string; ciUrl: string; finishedAt: string };
+    const github = (over: Partial<GithubWorkflowRun>): GithubWorkflowRun => ({
+      ...before[0],
+      event: 'workflow_dispatch',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ...over,
+    });
+    const before = gh.runs;
+    try {
+      const id = await trigger();
+      const mine = { id: 77, url: 'https://github.com/acme/web/runs/77' };
+      gh.runs = [
+        github({ ...mine, status: 'in_progress', conclusion: null }),
+        ...before,
+      ];
+      await sync();
+      expect((await run(id)).status).toBe('queued');
+
+      gh.runs = [github({ ...mine, conclusion: 'cancelled' }), ...before];
+      await sync();
+      expect(await run(id)).toMatchObject({
+        status: 'cancelled',
+        ciUrl: mine.url,
+      });
+
+      // that GitHub run is spoken for: a new request does not end with it
+      const next = await trigger();
+      await sync();
+      expect((await run(next)).status).toBe('queued');
+
+      gh.runs = [
+        github({
+          id: 78,
+          url: 'https://github.com/acme/web/runs/78',
+          conclusion: 'failure',
+        }),
+        ...gh.runs,
+      ];
+      await sync();
+      expect((await run(next)).status).toBe('failed');
+      expect((await run(id)).status).toBe('cancelled');
+    } finally {
+      gh.runs = before;
+    }
+  });
+
   it('is the tests repository only: code repositories are project services now', async () => {
     const owner = await signUp('Owner', 'owner@veriqa.test');
     const proj = await http()

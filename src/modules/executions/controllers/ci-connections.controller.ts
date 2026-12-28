@@ -24,6 +24,7 @@ import {
   RequireRole,
 } from '../../workspaces/roles';
 import { TriggerCiDto, UpsertCiConnectionDto } from '../dto/ci-connection.dto';
+import { CiRunSyncService } from '../services/ci-run-sync.service';
 import { CiConnectionsService } from '../services/ci-connections.service';
 import { RequireFeature } from '../../workspaces/plan-features';
 
@@ -37,7 +38,10 @@ import { RequireFeature } from '../../workspaces/plan-features';
 @UseGuards(ProjectAccessGuard)
 @Controller('projects/:projectId/ci-connection')
 export class CiConnectionsController {
-  constructor(private readonly service: CiConnectionsService) {}
+  constructor(
+    private readonly service: CiConnectionsService,
+    private readonly sync: CiRunSyncService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -85,10 +89,10 @@ export class CiConnectionsController {
   @RequireFeature('integrations')
   @ApiOperation({
     summary:
-      'List recent GitHub Actions workflow runs for the connected workflow',
+      'List recent GitHub Actions workflow runs for the connected workflow; closes Veriqa runs whose GitHub run is over',
   })
   listRuns(@Param('projectId') projectId: string) {
-    return this.service.listRuns(projectId);
+    return this.sync.listRuns(projectId);
   }
 
   @Post('trigger')

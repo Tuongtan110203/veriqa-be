@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **CI runs that GitHub ended without the reporter are closed** (cancelled in the queue or midway, broken install). `CiRunSyncService` runs inside
+  `GET …/ci-connection/runs`, which the Executions page asks every 5 s while a run is open; nothing happens while nobody looks (queued ones still end after 3 h).
+  GitHub does not say which run a dispatch started: a queued run is paired by branch and time (`ci-run-match.ts`), a running one by `ciUrl`. Green without any result = cancelled.
 - 2026-12-26 — **UI redesigned** (user's brief: enterprise look like Linear/Vercel/GitHub; FE only, no API change). Inter, white page, neutral sidebar, one blue, no purple or gradients;
   rules in FE `CLAUDE.md`. Settings = one page per section in the same frame (`settings/sections.ts`). Project pages in a workspace without a project show `NoProject` (Executions and the
   AI Test Generator used to load for ever). Locked features show a lock in the sidebar, the plan on their page. The admin site only took over the colours. `public/docs/*.jpg` still show the old look.
@@ -306,7 +309,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   explorer findings neither reported nor dismissed; failure groups new; screenshots new|changed. One red look for all (user's
   call), none on sections the plan locks. FE `lib/inbox.tsx` drops late answers (they used to blank the sidebar and the bell when a
   link opened another project) and reloads after any own write (`veriqa:changed` from `lib/api/client.ts`) and on `data.changed`.
-  Known, not fixed: a CI run cancelled midway stays `running` and is counted until someone deletes it.
+  A CI run cancelled midway is closed when someone opens Executions (2026-12-28).
 
 - 2026-12-24 — **Visual Regression screen redesigned** (user left the layout to us): queue with thumbnails grouped by run, status
   chips, Side by side / Overlay / Diff, a Changes panel whose rows highlight their area. The AI label `regression` is shown as

@@ -61,6 +61,7 @@ export type RunPatch = Partial<
     | 'status'
     | 'finishedAt'
     | 'durationMs'
+    | 'ciUrl'
   >
 >;
 export type RunFilters = {
@@ -279,6 +280,41 @@ export class RunsRepository {
       })
       .where(eq(r.id, queued.id));
     return queued.id;
+  }
+
+  /** Automated runs still open that GitHub Actions is (or will be) filling. */
+  openCiRuns(projectId: string, db: Executor = this.db) {
+    return db
+      .select({
+        id: r.id,
+        status: r.status,
+        branch: r.branch,
+        ciUrl: r.ciUrl,
+        createdAt: r.createdAt,
+      })
+      .from(r)
+      .where(
+        and(
+          eq(r.projectId, projectId),
+          eq(r.kind, 'automated'),
+          eq(r.ciProvider, 'github_actions'),
+          inArray(r.status, ['queued', 'running']),
+        ),
+      );
+  }
+
+  /** Which of these CI addresses already belong to a run of the project. */
+  async knownCiUrls(
+    projectId: string,
+    urls: string[],
+    db: Executor = this.db,
+  ): Promise<string[]> {
+    if (!urls.length) return [];
+    const rows = await db
+      .selectDistinct({ url: r.ciUrl })
+      .from(r)
+      .where(and(eq(r.projectId, projectId), inArray(r.ciUrl, urls)));
+    return rows.flatMap((row) => row.url ?? []);
   }
 
   /** Runs Veriqa asked CI for that nobody answered: nothing can fill them any more. */

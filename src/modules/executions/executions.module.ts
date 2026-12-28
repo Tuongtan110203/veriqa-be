@@ -35,6 +35,7 @@ import { CaseCoverageRepository } from './repositories/case-coverage.repository'
 import { CaseCoverageService } from './services/case-coverage.service';
 import { EvidenceService } from './services/evidence.service';
 import { GithubConnectionService } from './services/github-connection.service';
+import { CiRunSyncService } from './services/ci-run-sync.service';
 import { IngestService } from './services/ingest.service';
 import { JunitImportService } from './services/junit-import.service';
 import { ReportService } from './services/report.service';
@@ -81,6 +82,7 @@ import { RunsService } from './services/runs.service';
     EvidenceService,
     ReportService,
     IngestService,
+    CiRunSyncService,
     JunitImportService,
     CaseCoverageRepository,
     CaseCoverageService,
