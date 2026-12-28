@@ -390,7 +390,7 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     await Promise.all([clock.tick(), clock.tick()]);
     await clock.tick();
     expect(github.dispatches).toEqual([
-      { ref: 'develop', inputs: { grep: '@smoke' } },
+      { ref: 'develop', inputs: { grep: '@smoke', run_name: NIGHTLY.name } },
     ]);
     const [s] = (await as(c.dev).get(c.schedules)).body.data;
     expect(Date.parse(s.nextRunAt)).toBeGreaterThan(Date.now());
@@ -493,7 +493,9 @@ describe('Scheduled test runs and the test report (e2e)', () => {
       lastError: null,
       lastRun: { status: 'queued' },
     });
-    expect(github.dispatches).toEqual([{ ref: 'main', inputs: undefined }]);
+    expect(github.dispatches).toEqual([
+      { ref: 'main', inputs: { run_name: NIGHTLY.name } },
+    ]);
   });
 
   it('gives up on runs CI never answered, and on no others', async () => {

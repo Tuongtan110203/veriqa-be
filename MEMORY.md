@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **A run started from Veriqa has the same name on GitHub** (user's call): `CiConnectionsService.trigger` sends the input `run_name` for chosen suites, tags and schedules; a workflow without it
+  refuses (422) and is started again without the name. Savoy: Playwright 1.59 needs Ubuntu 24.04 and Node ≤ 24.15 (its browser install hangs on Node 24.16+ and 26). The user means to drop Savoy's own E2E dashboard for Veriqa.
 - 2026-12-28 — **Run on GitHub CI: the branch is picked from a list** (user's call). `GET /projects/:id/ci-connection/branches` (any member, default first, ≤ 500) reads with the project's own token,
   which the workspace route `…/github/repos/:owner/:repo/branches` cannot. FE `shared/branch-picker.tsx`, also in Schedules & report; when GitHub does not answer the name is typed.
 - 2026-12-28 — **Test Cases = one tree** (user's call, after Testomat.io; replaces "opens the first test by itself"). Folders and suites open on click, a test opens beside the tree. Search and tag filter work on the

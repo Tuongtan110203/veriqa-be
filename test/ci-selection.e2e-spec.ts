@@ -110,6 +110,8 @@ describe('Running chosen suites in CI (e2e)', () => {
   const github = {
     sent: [] as { ref: string; inputs?: Record<string, string> }[],
     refuse: null as string | null,
+    /** an older workflow: it does not declare the run_name input */
+    nameless: false,
     listWorkflows: () => Promise.resolve([]),
     dispatchWorkflow(o: {
       ref: string;
@@ -117,6 +119,12 @@ describe('Running chosen suites in CI (e2e)', () => {
     }): Promise<void> {
       if (github.refuse)
         return Promise.reject(ExecutionErrors.githubError(github.refuse));
+      if (github.nameless && o.inputs?.run_name)
+        return Promise.reject(
+          ExecutionErrors.githubError(
+            'GitHub API error 422: Unexpected inputs provided: ["run_name"]',
+          ),
+        );
       github.sent.push({ ref: o.ref, inputs: o.inputs });
       return Promise.resolve();
     },
@@ -237,7 +245,8 @@ describe('Running chosen suites in CI (e2e)', () => {
     });
     expect(github.sent).toHaveLength(1);
     expect(github.sent[0].ref).toBe('develop');
-    expect(Object.keys(github.sent[0].inputs!)).toEqual(['grep']);
+    expect(Object.keys(github.sent[0].inputs!)).toEqual(['grep', 'run_name']);
+    expect(github.sent[0].inputs!.run_name).toBe('Fees');
     expect(picks('TC05: other words @Tb25fe401')).toBe(true);
     expect(picks('Fees - By hand')).toBe(false);
     expect(picks('TC01: Signs in')).toBe(false);
@@ -408,6 +417,18 @@ describe('Running chosen suites in CI (e2e)', () => {
     const { trigger } = await start();
     for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
     expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
+  });
+
+  it('starts a workflow that cannot take the name of the run', async () => {
+    const { trigger, suite, at, get } = await start();
+    github.nameless = true;
+    try {
+      await trigger({ suiteIds: [suite('Fees')] }).expect(200);
+    } finally {
+      github.nameless = false;
+    }
+    expect(github.sent.map((s) => Object.keys(s.inputs!))).toEqual([['grep']]);
+    expect(await get(`${at}/runs`)).toHaveLength(1);
   });
 
   it('refuses what cannot run, and leaves no run behind', async () => {

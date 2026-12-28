@@ -121,17 +121,27 @@ export class CiConnectionsService {
   ) {
     const { row, token } = await this.requireSecretAndToken(projectId);
     const ref = dto.branch || row.defaultBranch;
-    try {
-      await this.github.dispatchWorkflow({
+    const dispatch = (sent?: Record<string, string>) =>
+      this.github.dispatchWorkflow({
         repoOwner: row.repoOwner,
         repoName: row.repoName,
         workflowId: row.workflowId,
         ref,
         token,
-        inputs,
+        inputs: sent,
       });
+    const refused = (e: unknown) =>
+      /unexpected inputs/i.test((e as Error).message);
+    try {
+      if (as?.name)
+        // the name is a nicety: a workflow that cannot take it still runs
+        await dispatch({ ...inputs, run_name: as.name }).catch((e) => {
+          if (!refused(e)) throw e;
+          return dispatch(inputs);
+        });
+      else await dispatch(inputs);
     } catch (e) {
-      if (inputs?.grep && /unexpected inputs/i.test((e as Error).message))
+      if (inputs?.grep && refused(e))
         throw ExecutionErrors.workflowInputMissing(row.workflowId);
       throw e;
     }

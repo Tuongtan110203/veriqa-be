@@ -2,6 +2,8 @@
 export const workflowTemplate = (
   defaultBranch: string,
 ) => `name: Playwright Tests
+# the name the run has in Veriqa; empty = GitHub's own
+run-name: \${{ inputs.run_name }}
 
 on:
   push:
@@ -19,6 +21,10 @@ on:
         default: ""
       project:
         description: "Run only this Playwright project (browser)"
+        required: false
+        default: ""
+      run_name:
+        description: "Name of the run"
         required: false
         default: ""
 
