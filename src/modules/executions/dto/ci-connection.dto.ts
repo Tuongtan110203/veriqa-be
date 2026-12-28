@@ -61,7 +61,7 @@ export class TriggerCiDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
-  @MaxLength(100)
+  @MaxLength(200)
   branch?: string;
 
   @ApiPropertyOptional({

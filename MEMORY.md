@@ -200,7 +200,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 ## Decisions
 
 - 2026-12-28 — **Run on GitHub CI: the branch is picked from a list** (user's call). `GET /projects/:id/ci-connection/branches` (any member, default first, ≤ 500) reads with the project's own token,
-  which the workspace route `…/github/repos/:owner/:repo/branches` cannot. FE `shared/branch-picker.tsx`; when GitHub does not answer the name is typed.
+  which the workspace route `…/github/repos/:owner/:repo/branches` cannot. FE `shared/branch-picker.tsx`, also in Schedules & report; when GitHub does not answer the name is typed.
 - 2026-12-28 — **Test Cases = one tree** (user's call, after Testomat.io; replaces "opens the first test by itself"). Folders and suites open on click, a test opens beside the tree. Search and tag filter work on the
   whole project: `GET …/test-cases/per-suite` (counts per suite, same filters as the list), `direct=true` = only the suite itself. FE `test-cases/test-tree.tsx`, `suites-workspace.tsx`, `tags-panel.tsx` (replaced the
   Manage tags dialog). A menu item that opens an inline form needs `onCloseAutoFocus`, or the menu takes the focus back.
