@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { ExecutionErrors } from './executions.errors';
 
+/** 100 branches each: enough for a busy repository without asking for ever */
+const MAX_BRANCH_PAGES = 5;
+
 export type GithubViewer = {
   login: string;
   name: string | null;
@@ -153,11 +156,16 @@ export class FetchGithubCiClient extends GithubCiClient {
     repoName: string,
     token: string,
   ): Promise<GithubBranch[]> {
-    const data = await this.gh<Array<{ name: string }>>(
-      `/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/branches?per_page=100`,
-      token,
-    );
-    return data.map((b) => ({ name: b.name }));
+    const all: GithubBranch[] = [];
+    for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
+      const data = await this.gh<Array<{ name: string }>>(
+        `/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/branches?per_page=100&page=${page}`,
+        token,
+      );
+      all.push(...data.map((b) => ({ name: b.name })));
+      if (data.length < 100) break;
+    }
+    return all;
   }
 
   async exchangeOAuthCode(

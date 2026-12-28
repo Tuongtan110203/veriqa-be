@@ -7,6 +7,7 @@ import { setupApp } from '../src/app.setup';
 import { DB, type Database } from '../src/db/database.module';
 import { LlmClient } from '../src/modules/ai/llm-client';
 import {
+  FetchGithubCiClient,
   type GithubBranch,
   GithubCiClient,
   type GithubRepo,
@@ -83,8 +84,15 @@ class FakeGithubCiClient extends GithubCiClient {
     return Promise.resolve(this.repos);
   }
 
-  listBranches(): Promise<GithubBranch[]> {
-    return Promise.resolve(this.branches);
+  readonly branchTokens: string[] = [];
+
+  listBranches(
+    _owner: string,
+    _repo: string,
+    token: string,
+  ): Promise<GithubBranch[]> {
+    this.branchTokens.push(token);
+    return Promise.resolve([...this.branches]);
   }
 
   exchangeOAuthCode(): Promise<string> {
@@ -218,6 +226,12 @@ describe('GitHub CI Connection (e2e)', () => {
       .expect(404);
     expect((notConn.body as ErrorBody).error.code).toBe('CI_NOT_CONNECTED');
 
+    const noBranches = await http()
+      .get(`/projects/${projectId}/ci-connection/branches`)
+      .set('Cookie', owner.cookie)
+      .expect(404);
+    expect((noBranches.body as ErrorBody).error.code).toBe('CI_NOT_CONNECTED');
+
     // Connecting without token on first connect -> 400 CI_TOKEN_REQUIRED
     const noTok = await http()
       .put(`/projects/${projectId}/ci-connection`)
@@ -287,6 +301,20 @@ describe('GitHub CI Connection (e2e)', () => {
       .expect(200);
     expect(runsRes.body.data[0].runNumber).toBe(42);
 
+    // a member picks a branch: the default one comes first, read with the project's own token
+    const branches = await http()
+      .get(`/projects/${projectId}/ci-connection/branches`)
+      .set('Cookie', memberCookie)
+      .expect(200);
+    expect(branches.body.data).toEqual([{ name: 'develop' }, { name: 'main' }]);
+    expect(gh.branchTokens.at(-1)).toBe('github_pat_secret_1234');
+
+    const outsider = await signUp('Outsider', 'outsider@veriqa.test');
+    await http()
+      .get(`/projects/${projectId}/ci-connection/branches`)
+      .set('Cookie', outsider.cookie)
+      .expect(404);
+
     const trigRes = await http()
       .post(`/projects/${projectId}/ci-connection/trigger`)
       .set('Cookie', memberCookie)
@@ -301,6 +329,43 @@ describe('GitHub CI Connection (e2e)', () => {
       .delete(`/projects/${projectId}/ci-connection`)
       .set('Cookie', owner.cookie)
       .expect(204);
+  });
+
+  it('reads every page of branches, up to a limit', async () => {
+    const asked: string[] = [];
+    let total = 0;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation((u) => {
+      const url = new URL(u as string);
+      asked.push(url.pathname + url.search);
+      const from = (Number(url.searchParams.get('page')) - 1) * 100;
+      const size = Math.max(0, Math.min(100, total - from));
+      return Promise.resolve(
+        Response.json(
+          Array.from({ length: size }, (_, i) => ({ name: `b${from + i}` })),
+        ),
+      );
+    });
+    try {
+      for (const [n, pages] of [
+        [0, 1],
+        [99, 1],
+        [100, 2],
+        [147, 2],
+        [900, 5],
+      ]) {
+        total = n;
+        asked.length = 0;
+        const list = await new FetchGithubCiClient().listBranches(
+          'acme',
+          'web',
+          'token',
+        );
+        expect(new Set(list.map((b) => b.name)).size).toBe(Math.min(n, 500));
+        expect(asked).toHaveLength(pages);
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('sets up a workflow only when the repository has none', async () => {

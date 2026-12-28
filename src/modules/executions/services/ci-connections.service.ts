@@ -88,6 +88,19 @@ export class CiConnectionsService {
     return this.github.listWorkflows(row.repoOwner, row.repoName, token);
   }
 
+  /** With the project's own token when it has one, which the workspace's GitHub account may not replace. */
+  async listBranches(projectId: string) {
+    const { row, token } = await this.requireSecretAndToken(projectId);
+    const branches = await this.github.listBranches(
+      row.repoOwner,
+      row.repoName,
+      token,
+    );
+    const isDefault = (b: { name: string }) =>
+      Number(b.name === row.defaultBranch);
+    return branches.sort((a, b) => isDefault(b) - isDefault(a));
+  }
+
   async listRuns(projectId: string) {
     const { row, token } = await this.requireSecretAndToken(projectId);
     return this.github.listRuns(

@@ -87,6 +87,17 @@ export class CiConnectionsController {
     return this.service.listWorkflows(projectId);
   }
 
+  @Get('branches')
+  @RequireFeature('integrations')
+  @ApiOperation({
+    summary: 'List the branches of the connected repository, default first',
+  })
+  @ApiResponse({ status: 404, description: 'CI_NOT_CONNECTED' })
+  @ApiResponse({ status: 502, description: 'GITHUB_API_ERROR' })
+  listBranches(@Param('projectId') projectId: string) {
+    return this.service.listBranches(projectId);
+  }
+
   @Get('runs')
   @RequireFeature('integrations')
   @ApiOperation({
