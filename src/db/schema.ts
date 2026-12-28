@@ -209,6 +209,7 @@ export const testRuns = pgTable("test_runs", {
 	testPlanId: uuid("test_plan_id"),
 	runGroupId: uuid("run_group_id"),
 	quarantined: integer().default(0).notNull(),
+	reportUrl: text("report_url"),
 }, (table) => [
 	index("test_runs_active_idx").using("btree", table.status.asc().nullsLast().op("enum_ops")).where(sql`(status = ANY (ARRAY['queued'::run_status, 'running'::run_status]))`),
 	index("test_runs_group_idx").using("btree", table.runGroupId.asc().nullsLast().op("uuid_ops")).where(sql`(run_group_id IS NOT NULL)`),
@@ -247,6 +248,7 @@ export const testRuns = pgTable("test_runs", {
 		}).onDelete("set null"),
 	unique("test_runs_project_id_number_key").on(table.number, table.projectId),
 	check("test_runs_progress_check", sql`(progress >= 0) AND (progress <= 100)`),
+	check("test_runs_report_url_check", sql`report_url ~ '^https?://'::text`),
 ]);
 
 export const requirements = pgTable("requirements", {

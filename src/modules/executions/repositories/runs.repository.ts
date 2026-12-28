@@ -112,6 +112,7 @@ export class RunsRepository {
       commitSha: r.commitSha,
       ciProvider: r.ciProvider,
       ciUrl: r.ciUrl,
+      reportUrl: r.reportUrl,
       browsers: r.browsers,
       rerunOfId: r.rerunOfId,
       runGroupId: r.runGroupId,
@@ -322,6 +323,27 @@ export class RunsRepository {
       .from(r)
       .where(and(eq(r.projectId, projectId), inArray(r.ciUrl, urls)));
     return rows.flatMap((row) => row.url ?? []);
+  }
+
+  /** Sets the report of every run one CI job sent; answers how many there are. */
+  async setReportUrl(
+    projectId: string,
+    ciUrl: string,
+    reportUrl: string,
+    db: Executor = this.db,
+  ) {
+    const rows = await db
+      .update(r)
+      .set({ reportUrl })
+      .where(
+        and(
+          eq(r.projectId, projectId),
+          eq(r.kind, 'automated'),
+          eq(r.ciUrl, ciUrl),
+        ),
+      )
+      .returning({ id: r.id });
+    return rows.length;
   }
 
   /** Runs Veriqa asked CI for that nobody answered: nothing can fill them any more. */

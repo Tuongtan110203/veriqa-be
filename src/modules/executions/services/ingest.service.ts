@@ -18,6 +18,7 @@ import type {
   FinishIngestRunDto,
   INGEST_TRIGGERS,
   IngestResultsBatchDto,
+  RunReportLinkDto,
   StartIngestRunDto,
 } from '../dto/ingest.dto';
 import { ExecutionErrors } from '../executions.errors';
@@ -393,6 +394,17 @@ export class IngestService {
     if (file && result.testCaseId && COVERAGE_FILE.test(name))
       await this.coverage.record(result.testCaseId, file.buffer);
     return stored;
+  }
+
+  /** Published after the tests, by a step that knows the CI job but not the run. */
+  async linkReport(projectId: string, dto: RunReportLinkDto) {
+    const runs = await this.runs.setReportUrl(
+      projectId,
+      dto.ciUrl,
+      dto.reportUrl,
+    );
+    if (!runs) throw ExecutionErrors.runNotFound();
+    return { runs };
   }
 
   async finishRun(

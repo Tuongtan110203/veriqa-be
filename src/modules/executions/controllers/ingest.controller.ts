@@ -5,6 +5,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -29,6 +30,7 @@ import type { AuthenticatedApiToken } from '../../api-tokens/services/api-tokens
 import {
   FinishIngestRunDto,
   IngestResultsBatchDto,
+  RunReportLinkDto,
   StartIngestRunDto,
   UploadIngestAttachmentDto,
 } from '../dto/ingest.dto';
@@ -65,6 +67,22 @@ export class IngestController {
     @Body() dto: StartIngestRunDto,
   ) {
     return this.ingest.startRun(token, projectId, dto);
+  }
+
+  @Put('report')
+  @ApiOperation({
+    summary:
+      'Link the Allure report of a CI job to the runs it sent (found by ciUrl)',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'RUN_NOT_FOUND (no run has this ciUrl) · PROJECT_NOT_FOUND',
+  })
+  linkReport(
+    @Param('projectId') projectId: string,
+    @Body() dto: RunReportLinkDto,
+  ) {
+    return this.ingest.linkReport(projectId, dto);
   }
 
   @Post(':runId/results')

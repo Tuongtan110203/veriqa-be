@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **Allure report as a link on the run** (user's call; `0051`, dev + test: `test_runs.report_url`). `PUT /ingest/projects/:id/runs/report {ciUrl, reportUrl}` (API token): a workflow step sends it after the
+  tests, runs are found by `ciUrl`. Only the address is kept, and it is not on the public share page. Savoy's workflow no longer posts to Slack: Veriqa does (failed runs, scheduled report).
 - 2026-12-28 — **A run started from Veriqa has the same name on GitHub** (user's call): `CiConnectionsService.trigger` sends the input `run_name` for chosen suites, tags and schedules; a workflow without it
   refuses (422) and is started again without the name. Savoy: Playwright 1.59 needs Ubuntu 24.04 and Node ≤ 24.15 (its browser install hangs on Node 24.16+ and 26). The user means to drop Savoy's own E2E dashboard for Veriqa.
 - 2026-12-28 — **Run on GitHub CI: the branch is picked from a list** (user's call). `GET /projects/:id/ci-connection/branches` (any member, default first, ≤ 500) reads with the project's own token,
@@ -764,7 +766,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0050 (2026-12-28).
+  that lacks migrations the code already has. Dev and test both have 0000–0051 (2026-12-28).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which

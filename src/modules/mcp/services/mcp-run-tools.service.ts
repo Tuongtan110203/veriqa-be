@@ -221,6 +221,7 @@ export class McpRunTools {
               ...runSummary(run),
               description: run.description || null,
               ci_url: run.ciUrl,
+              report_url: run.reportUrl,
               failed_total: meta?.total,
               failures,
             },

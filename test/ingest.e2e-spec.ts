@@ -29,6 +29,88 @@ describe('CI Ingest (e2e)', () => {
     await app.close();
   });
 
+  it('links the report of a CI job to the runs it sent', async () => {
+    const owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
+    const other = await signUp('Other', 'other@veriqa.test', 'Other');
+    const project = async (o: typeof owner, key: string) => {
+      const p = await http
+        .post(`/workspaces/${o.workspaceId}/projects`)
+        .set('Cookie', o.cookie)
+        .send({ key, name: key })
+        .expect(201);
+      const t = await http
+        .post(`/workspaces/${o.workspaceId}/api-tokens`)
+        .set('Cookie', o.cookie)
+        .send({ name: 'CI', scopes: ['results:write'] })
+        .expect(201);
+      const at = `/ingest/projects/${p.body.data.id as string}/runs`;
+      const auth = `Bearer ${t.body.data.token as string}`;
+      return {
+        id: p.body.data.id as string,
+        at,
+        auth,
+        start: async (ciUrl?: string) =>
+          (
+            await http
+              .post(at)
+              .set('Authorization', auth)
+              .send({ name: 'CI', ciUrl })
+              .expect(201)
+          ).body.data as { id: string; reportUrl: string | null },
+        link: (body: object, token = auth) =>
+          http.put(`${at}/report`).set('Authorization', token).send(body),
+      };
+    };
+    const a = await project(owner, 'PAY');
+    const b = await project(other, 'WEB');
+    const ciUrl = 'https://github.com/org/repo/actions/runs/7';
+    const reportUrl = 'https://report-7.example.com/index.html?x=1#suites';
+    const [one, two, later] = [
+      await a.start(ciUrl),
+      await a.start(ciUrl),
+      await a.start(`${ciUrl}1`),
+    ];
+    const foreign = await b.start(ciUrl);
+    expect(one.reportUrl).toBeNull();
+    // the tests are over by the time the report is published
+    await http
+      .patch(`${a.at}/${one.id}/finish`)
+      .set('Authorization', a.auth)
+      .send({ status: 'passed' })
+      .expect(200);
+
+    const res = await a.link({ ciUrl, reportUrl }).expect(200);
+    expect(res.body.data).toEqual({ runs: 2 });
+    const shown = async (o: typeof owner, projectId: string, id: string) =>
+      (
+        await http
+          .get(`/projects/${projectId}/runs/${id}`)
+          .set('Cookie', o.cookie)
+          .expect(200)
+      ).body.data.reportUrl as string | null;
+    expect(await shown(owner, a.id, one.id)).toBe(reportUrl);
+    expect(await shown(owner, a.id, two.id)).toBe(reportUrl);
+    expect(await shown(owner, a.id, later.id)).toBeNull();
+    expect(await shown(other, b.id, foreign.id)).toBeNull();
+
+    // the address ends up in a link: nothing but http(s)
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:text/html,x',
+      'report-7.example.com',
+      '',
+      `https://example.com/${'x'.repeat(1000)}`,
+    ])
+      await a.link({ ciUrl, reportUrl: bad }).expect(400);
+    await a.link({ reportUrl }).expect(400);
+    const none = await a.link({ ciUrl: 'https://ci/none', reportUrl });
+    expect(none.status).toBe(404);
+    expect((none.body as ErrorBody).error.code).toBe('RUN_NOT_FOUND');
+    // somebody else's token
+    await a.link({ ciUrl, reportUrl }, b.auth).expect(404);
+    await a.link({ ciUrl, reportUrl }, 'Bearer nope').expect(401);
+  });
+
   it('ingests an automated Playwright run end-to-end and links test cases', async () => {
     const owner = await signUp('Owner', 'owner@veriqa.test', 'Acme');
     const projRes = await http

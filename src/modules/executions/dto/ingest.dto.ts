@@ -9,6 +9,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   Length,
   Max,
@@ -268,6 +269,27 @@ export class IngestResultsBatchDto {
   @ValidateNested({ each: true })
   @Type(() => IngestResultItemDto)
   results!: IngestResultItemDto[];
+}
+
+export class RunReportLinkDto {
+  @ApiProperty({
+    example: 'https://github.com/org/repo/actions/runs/12345',
+    description: 'The CI address the run was sent with',
+  })
+  @Transform(trim)
+  @IsString()
+  @Length(1, 500)
+  ciUrl!: string;
+
+  @ApiProperty({ example: 'https://reports.example.com/12345' })
+  @Transform(trim)
+  @IsUrl({
+    protocols: ['http', 'https'],
+    require_protocol: true,
+    require_tld: false,
+  })
+  @MaxLength(1000)
+  reportUrl!: string;
 }
 
 export class FinishIngestRunDto {
