@@ -17,9 +17,10 @@ const REASON_TEXT: Record<SupportReason, string> = {
 };
 
 /**
- * People help where the assistant cannot: a conversation waits for a Veriqa platform admin (emailed), who joins
- * it from the admin site, answers in person and may teach the assistant the answer; the AI is quiet while an
- * admin is in the conversation and takes over again when it is handed back.
+ * People help where the assistant cannot: a conversation waits for a Veriqa platform admin (emailed), who
+ * answers from the admin site in person and may teach the assistant the answer. Once a person is asked for or
+ * has answered, the conversation is with the experts for good: the AI never answers in it again, and a message
+ * after it was closed makes it wait again.
  */
 @Injectable()
 export class AssistantSupportService {
@@ -80,9 +81,28 @@ export class AssistantSupportService {
         );
   }
 
-  /** The person wrote while an admin is in the conversation: the AI stays quiet, the admin's list moves. */
-  async heard(conversationId: string) {
-    await this.repo.touch(conversationId);
+  /** The person asks for people instead of the AI. */
+  async handToExperts(
+    conv: { id: string; workspaceId: string; userId: string },
+    question: string,
+  ) {
+    await this.repo.toExperts(conv.id);
+    await this.escalate(conv, 'asked_for_human', question);
+  }
+
+  /** The person wrote to the experts: an admin in the conversation sees it move up, else admins are asked. */
+  async heard(
+    conv: {
+      id: string;
+      workspaceId: string;
+      userId: string;
+    },
+    message: string,
+  ): Promise<'waiting' | 'active'> {
+    await this.escalate(conv, 'asked_for_human', message);
+    await this.repo.touch(conv.id);
+    const now = await this.repo.conversationBrief(conv.id);
+    return now?.status === 'active' ? 'active' : 'waiting';
   }
 
   list(status: string, q: string, page: { page: number; pageSize: number }) {
@@ -129,7 +149,7 @@ export class AssistantSupportService {
     return this.detail(id);
   }
 
-  /** The admin leaves: the assistant answers again. */
+  /** The question is dealt with; the person's next message makes the conversation wait again. */
   async resolve(id: string) {
     const conv = await this.repo.conversationBrief(id);
     if (!conv) throw FailureAnalysisErrors.conversationNotFound();

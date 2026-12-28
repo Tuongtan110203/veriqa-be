@@ -2286,6 +2286,7 @@ export const assistantConversations = pgTable("assistant_conversations", {
 	supportRequestedAt: timestamp("support_requested_at", { withTimezone: true, mode: 'string' }),
 	supportAdminId: uuid("support_admin_id"),
 	supportUpdatedAt: timestamp("support_updated_at", { withTimezone: true, mode: 'string' }),
+	channel: text().default('ai').notNull(),
 }, (table) => [
 	index("assistant_conversations_support_idx").using("btree", table.supportStatus.asc().nullsLast().op("text_ops"), table.supportUpdatedAt.desc().nullsFirst().op("timestamptz_ops")).where(sql`(support_status IS NOT NULL)`),
 	index("assistant_conversations_user_idx").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")),
@@ -2304,6 +2305,7 @@ export const assistantConversations = pgTable("assistant_conversations", {
 			foreignColumns: [workspaces.id],
 			name: "assistant_conversations_workspace_id_fkey"
 		}).onDelete("cascade"),
+	check("assistant_conversations_channel_check", sql`channel = ANY (ARRAY['ai'::text, 'expert'::text])`),
 	check("assistant_conversations_support_status_check", sql`support_status = ANY (ARRAY['waiting'::text, 'active'::text, 'resolved'::text])`),
 ]);
 

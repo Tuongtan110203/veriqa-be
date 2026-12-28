@@ -199,6 +199,12 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-28 — **Test Cases = one tree** (user's call, after Testomat.io; replaces "opens the first test by itself"). Folders and suites open on click, a test opens beside the tree. Search and tag filter work on the
+  whole project: `GET …/test-cases/per-suite` (counts per suite, same filters as the list), `direct=true` = only the suite itself. FE `test-cases/test-tree.tsx`, `suites-workspace.tsx`, `tags-panel.tsx` (replaced the
+  Manage tags dialog). A menu item that opens an inline form needs `onCloseAutoFocus`, or the menu takes the focus back.
+- 2026-12-28 — **Run by tag** (user's call; Testomat's "Launch"): `tags` on `POST …/runs` and `POST …/ci-connection/trigger` (automated cases only, same `grep` input). Never tried against real GitHub.
+- 2026-12-28 — **The chat has two sides: Ask AI | Veriqa experts** (user's call; `0050`, dev + test). `assistant_conversations.channel` ai|expert. The AI never answers on the experts' side and it costs no AI turns; a conversation
+  moves from AI to experts and never back (this replaces "handed back" of 2026-12-23); writing in a closed one makes it wait again and emails the admins. FE `layout/expert-chat.tsx`. Deploy BE before FE.
 - 2026-12-28 — **Wide screens show everything 10 % larger** (user's call): from a 1680 px window the root font is 110 % (FE `globals.css`). So FE sizes must be rem, also in brackets
   (`text-[0.8125rem]`, not `text-[13px]`); inline sizes use `rem()` / `rootScale()` of `lib/root-scale.ts`.
 - 2026-12-28 — **Run on GitHub CI for chosen suites** (user's call; no migration). `POST …/ci-connection/trigger` takes `suiteIds` (sub-suites included, automated cases only) and sends one `grep` input;
@@ -754,7 +760,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0049 (2026-12-28).
+  that lacks migrations the code already has. Dev and test both have 0000–0050 (2026-12-28).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which

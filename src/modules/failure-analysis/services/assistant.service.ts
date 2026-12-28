@@ -8,6 +8,7 @@ import { LlmError } from '../../ai/llm-client';
 import { AiJobsService } from '../../ai/services/ai-jobs.service';
 import { type Membership, Roles } from '../../workspaces/roles';
 import type {
+  AssistantChannel,
   AssistantChatDto,
   ListFeedbackQuery,
 } from '../dto/failure-analysis.dto';
@@ -114,8 +115,8 @@ export class AssistantService {
     return this.actions.cancel(m, actionId);
   }
 
-  listConversations(m: Membership) {
-    return this.assistant.listConversations(m.workspaceId, m.userId);
+  listConversations(m: Membership, channel?: AssistantChannel) {
+    return this.assistant.listConversations(m.workspaceId, m.userId, channel);
   }
 
   async getConversation(m: Membership, conversationId: string) {
@@ -132,7 +133,7 @@ export class AssistantService {
     return { conversation: conv, messages, actions };
   }
 
-  /** The person asks for a Veriqa admin in this conversation (the latest question is what they will see). */
+  /** The person wants a Veriqa expert: the conversation goes to them (the latest question is what they see first). */
   async askHuman(m: Membership, conversationId: string) {
     const conv = await this.assistant.findConversation(
       m.workspaceId,
@@ -145,9 +146,8 @@ export class AssistantService {
       [...messages].reverse().find((x) => x.role === 'user')?.content ??
       conv.title ??
       '';
-    await this.support.escalate(
+    await this.support.handToExperts(
       { id: conv.id, workspaceId: conv.workspaceId, userId: conv.userId },
-      'asked_for_human',
       question,
     );
     return this.getConversation(m, conversationId);
@@ -216,6 +216,8 @@ export class AssistantService {
 
   async chat(m: Membership, dto: AssistantChatDto) {
     let conversationId = dto.conversationId;
+    // an existing conversation stays with whoever it is with
+    let channel: string = dto.channel ?? 'ai';
     if (conversationId) {
       const conv = await this.assistant.findConversation(
         m.workspaceId,
@@ -223,11 +225,13 @@ export class AssistantService {
         conversationId,
       );
       if (!conv) throw FailureAnalysisErrors.conversationNotFound();
+      channel = conv.channel;
     } else {
       const created = await this.assistant.createConversation(
         m.workspaceId,
         m.userId,
         dto.message.slice(0, 80),
+        dto.channel,
       );
       conversationId = created.id;
     }
@@ -243,21 +247,16 @@ export class AssistantService {
       dto.message,
     );
 
-    // a Veriqa admin is in this conversation: they answer, the AI stays quiet
-    const current = await this.assistant.findConversation(
-      m.workspaceId,
-      m.userId,
-      conversationId,
-    );
-    if (current?.supportStatus === 'active') {
-      await this.support.heard(conversationId);
+    // with the Veriqa experts: people answer, the AI is not asked
+    if (channel === 'expert') {
+      const status = await this.support.heard(conv, dto.message);
       return {
         conversationId,
         userMessage: userMsg,
         assistantMessage: null,
         proposedActions: [],
         followUps: [],
-        support: { status: 'active' as const },
+        support: { status },
       };
     }
 
@@ -301,7 +300,7 @@ export class AssistantService {
       'Answer concisely in the SAME language as the user question (Vietnamese or English).',
       'Use ONLY facts from `workspaceData`, `toolResults`, `relevantDocs`, `plans`, `rolesSummary`, and `productSummary`. Do NOT invent workspace numbers, runs, failures, prices, or unavailable features.',
       'Format `answer` with short bullet points, **bold** emphasis, numbered steps for setup guides, and `code` spans where helpful.',
-      'If answering needs facts you do not have in any of those sources (a company policy, a refund or contract question, an unreleased feature, the cause of a problem only the Veriqa team can see), do NOT guess: say in one or two sentences that you have asked the Veriqa team and someone will reply in this chat, and set `"unanswered": true`. Greetings, how-to questions and anything you can answer from the sources are never unanswered.',
+      'If answering needs facts you do not have in any of those sources (a company policy, a refund or contract question, an unreleased feature, the cause of a problem only the Veriqa team can see), do NOT guess: say in one or two sentences that you have asked the Veriqa experts and that their reply will appear under the "Veriqa experts" tab of this chat, and set `"unanswered": true`. Greetings, how-to questions and anything you can answer from the sources are never unanswered.',
     ].join(' ');
 
     const basePayload = {

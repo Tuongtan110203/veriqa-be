@@ -11,7 +11,7 @@ import { CiConnectionsService } from './ci-connections.service';
 
 const NAMES_SHOWN = 3;
 
-/** Runs chosen suites in CI, and finds the test cases of results that come back. */
+/** Runs chosen suites and tags in CI, and finds the test cases of results that come back. */
 @Injectable()
 export class CiSelectionService {
   constructor(
@@ -21,14 +21,17 @@ export class CiSelectionService {
     private readonly testomat: TestomatImportService,
   ) {}
 
-  /** Without suites: the workflow as it is, with whatever it runs by default. */
+  /** Without suites or tags: the workflow as it is, with whatever it runs by default. */
   async trigger(m: Membership, projectId: string, dto: TriggerCiDto) {
-    if (!dto.suiteIds?.length) return this.ci.trigger(projectId, dto, m.userId);
+    const { suiteIds = [], tags = [] } = dto;
+    if (!suiteIds.length && !tags.length)
+      return this.ci.trigger(projectId, dto, m.userId);
 
     // says so before Testomat.io is asked
     if (!(await this.ci.get(projectId))) throw ExecutionErrors.ciNotConnected();
     const picked = await this.runs.pickCases(projectId, {
-      suiteIds: dto.suiteIds,
+      suiteIds,
+      tags,
     });
     const ids = picked.map((c) => c.id);
     const automated = ids.length
@@ -49,7 +52,10 @@ export class CiSelectionService {
     const grep = grepFor(tests);
     if (grep.length > MAX_GREP) throw ExecutionErrors.ciSelectionTooLarge();
 
-    const names = await this.repo.suiteNames(projectId, dto.suiteIds);
+    const suites = suiteIds.length
+      ? await this.repo.suiteNames(projectId, suiteIds)
+      : [];
+    const names = [...suites, ...tags.map((tag) => `@${tag}`)];
     const more = names.length - NAMES_SHOWN;
     const started = await this.ci.trigger(
       projectId,
@@ -62,7 +68,13 @@ export class CiSelectionService {
           0,
           200,
         ),
-        description: `Suites: ${names.join(', ')}`.slice(0, 5000),
+        description: [
+          suites.length && `Suites: ${suites.join(', ')}`,
+          tags.length && `Tags: ${tags.join(', ')}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 5000),
       },
     );
     return {

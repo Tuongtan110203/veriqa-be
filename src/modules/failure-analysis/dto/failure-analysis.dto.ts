@@ -266,6 +266,20 @@ export class QuarantineCaseDto {
   quarantined!: boolean;
 }
 
+/** ai: the assistant answers; expert: only the Veriqa team does. */
+export const ASSISTANT_CHANNELS = ['ai', 'expert'] as const;
+export type AssistantChannel = (typeof ASSISTANT_CHANNELS)[number];
+
+export class ListConversationsQuery {
+  @ApiPropertyOptional({
+    enum: ASSISTANT_CHANNELS,
+    description: 'Only these; empty: both',
+  })
+  @IsOptional()
+  @IsIn(ASSISTANT_CHANNELS)
+  channel?: AssistantChannel;
+}
+
 export class AssistantChatDto {
   @ApiProperty({ example: 'Why did the latest run fail?' })
   @IsString()
@@ -278,6 +292,16 @@ export class AssistantChatDto {
   @IsOptional()
   @IsUUID()
   conversationId?: string;
+
+  @ApiPropertyOptional({
+    enum: ASSISTANT_CHANNELS,
+    default: 'ai',
+    description:
+      'Who a new conversation is with: the AI, or the people of the Veriqa team (no AI, no AI budget)',
+  })
+  @IsOptional()
+  @IsIn(ASSISTANT_CHANNELS)
+  channel?: AssistantChannel;
 
   @ApiPropertyOptional({ example: '/failure-analysis' })
   @IsOptional()

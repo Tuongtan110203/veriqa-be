@@ -43,9 +43,16 @@ export class AssistantSupportRepository {
     );
   }
 
+  /** From now on only people answer here: the conversation is in the "Veriqa experts" side of the chat. */
+  async toExperts(conversationId: string) {
+    await this.db.execute(
+      sql`update assistant_conversations set channel = 'expert' where id = ${conversationId}`,
+    );
+  }
+
   async setActive(conversationId: string, adminId: string) {
     await this.db.execute(sql`
-      update assistant_conversations set support_status = 'active', support_admin_id = ${adminId},
+      update assistant_conversations set support_status = 'active', channel = 'expert', support_admin_id = ${adminId},
         support_updated_at = now()
       where id = ${conversationId}`);
   }

@@ -110,7 +110,12 @@ export class RunsService {
 
   /** A manual run: the picked cases (and their steps) are copied in, all Untested. */
   async create(m: Membership, projectId: string, dto: CreateRunDto) {
-    if (!dto.all && !dto.caseIds?.length && !dto.suiteIds?.length)
+    if (
+      !dto.all &&
+      !dto.caseIds?.length &&
+      !dto.suiteIds?.length &&
+      !dto.tags?.length
+    )
       throw ExecutionErrors.noCases();
     if (dto.runGroupId) {
       const grp = await this.runGroups.find(projectId, dto.runGroupId);

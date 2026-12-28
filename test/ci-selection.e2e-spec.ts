@@ -285,6 +285,62 @@ describe('Running chosen suites in CI (e2e)', () => {
       expect(picks(t)).toBe(true);
   });
 
+  it('runs the automated tests with a tag, wherever they are, and names the run after it', async () => {
+    const { trigger, suite, get, at, post } = await start();
+    const cases = await get<{ id: string; title: string }[]>(
+      `${at}/test-cases`,
+    );
+    const idOf = (title: string) => cases.find((c) => c.title === title)!.id;
+    await post(`${at}/test-cases/bulk`, {
+      ids: [idOf('Fees - Verify Cards'), idOf('Fees - By hand')],
+      patch: { addTags: ['wyden'] },
+    }).expect(200);
+    await post(`${at}/test-cases/bulk`, {
+      ids: [idOf('TC02: Signs out')],
+      patch: { addTags: ['wyden', 'smoke'] },
+    }).expect(200);
+    expect(
+      (
+        await get<
+          { name: string; caseCount: number; automatedCount: number }[]
+        >(`${at}/tags`)
+      ).filter((x) => ['smoke', 'wyden'].includes(x.name)),
+    ).toMatchObject([
+      { name: 'smoke', caseCount: 1, automatedCount: 1 },
+      { name: 'wyden', caseCount: 3, automatedCount: 2 },
+    ]);
+
+    // names are found in any case, as everywhere
+    const res = await trigger({ tags: ['Wyden'] }).expect(200);
+    expect(res.body.data).toMatchObject({ tests: 2, manual: 1 });
+    expect(picks('TC05: other words @Tb25fe401')).toBe(true);
+    expect(picks('TC02: Signs out')).toBe(true);
+    expect(picks('TC01: Signs in')).toBe(false);
+    expect(
+      await get(`${at}/runs/${res.body.data.runId as string}`),
+    ).toMatchObject({ name: '@Wyden', description: 'Tags: Wyden' });
+
+    // with suites: both
+    const both = await trigger({
+      tags: ['smoke'],
+      suiteIds: [suite('Fees')],
+    }).expect(200);
+    expect(both.body.data).toMatchObject({ tests: 2, manual: 2 });
+    expect(
+      await get(`${at}/runs/${both.body.data.runId as string}`),
+    ).toMatchObject({
+      name: 'Fees, @smoke',
+      description: 'Suites: Fees · Tags: smoke',
+    });
+
+    expect(
+      (await trigger({ tags: ['nothing'] }).expect(400)).body.error.code,
+    ).toBe('CI_SELECTION_EMPTY');
+    expect(
+      (await trigger({ tags: ['x'.repeat(41)] }).expect(400)).body.error.code,
+    ).toBe('VALIDATION_FAILED');
+  });
+
   it('learns the test ids of an import made before Veriqa kept them, once', async () => {
     const { trigger, suite } = await start();
     await ctx.db.execute(sql`update suites set testomat_id = null`);

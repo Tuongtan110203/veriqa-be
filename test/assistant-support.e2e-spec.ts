@@ -67,7 +67,7 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
     return { owner, admin, chat, as };
   }
 
-  it('asks a Veriqa admin when the AI cannot answer, lets them join, answer and hand back', async () => {
+  it('asks a Veriqa admin when the AI cannot answer, lets them answer, and leaves it with the experts', async () => {
     const { owner, chat, as } = await setup();
     t.mailer.sent.length = 0;
 
@@ -158,12 +158,18 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
       replied: 1,
     });
 
-    // handed back: the AI answers again
+    // closed: the next message asks the experts again, never the AI, and the admins are emailed again
     await as('post', `/support/${conversationId}/resolve`).expect(200);
-    t.llm.queue.push(reply({ action: 'answer', answer: 'Sure.' }));
-    const back = await chat('ok', conversationId);
-    expect(back.body.data.assistantMessage.content).toBe('Sure.');
-    expect(back.body.data.support).toBeNull();
+    t.mailer.sent.length = 0;
+    const back = await chat('One more thing', conversationId);
+    expect(back.body.data).toMatchObject({
+      assistantMessage: null,
+      support: { status: 'waiting' },
+    });
+    expect(t.llm.calls.length).toBe(calls);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.mailer.sent.map((m) => m.to)).toEqual(['boss@veriqa.test']);
+    expect(t.mailer.sent[0].text).toContain('One more thing');
 
     // taught: the assistant finds it next time (by its words when there is no embedding API)
     const known = await as('get', '/knowledge').expect(200);
@@ -232,13 +238,23 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
       t.mailer.sent.filter((m) => m.to === 'boss@veriqa.test'),
     ).toHaveLength(1);
     const row = await t.db.execute(
-      sql`select support_status, support_reason, support_question from assistant_conversations where id = ${conversationId}`,
+      sql`select channel, support_status, support_reason, support_question from assistant_conversations where id = ${conversationId}`,
     );
     expect(row.rows[0]).toMatchObject({
+      channel: 'expert',
       support_status: 'waiting',
       support_reason: 'asked_for_human',
       support_question: 'How do I create a test case?',
     });
+
+    // it is with the experts now: the AI is not asked while it waits
+    const calls = t.llm.calls.length;
+    const waiting = await chat('Are you there?', conversationId);
+    expect(waiting.body.data.support).toEqual({ status: 'waiting' });
+    expect(t.llm.calls.length).toBe(calls);
+    expect(
+      t.mailer.sent.filter((m) => m.to === 'boss@veriqa.test'),
+    ).toHaveLength(1);
 
     // another member of the workspace cannot ask on someone else's conversation
     const other = await t.signUp('Other', 'other@shop.test');
@@ -249,5 +265,74 @@ describe('Assistant support by Veriqa admins (e2e)', () => {
       )
       .set('Cookie', other.cookie)
       .expect(404);
+  });
+
+  it('opens a chat with the experts without the AI, apart from the chats with it', async () => {
+    const { owner, chat, as } = await setup();
+    t.llm.queue.push(reply({ action: 'answer', answer: 'Hello.' }));
+    const ai = await chat('Hi');
+    t.mailer.sent.length = 0;
+    const calls = t.llm.calls.length;
+
+    const send = (body: object, status = 200) =>
+      t
+        .http()
+        .post(`/workspaces/${owner.workspaceId}/assistant/chat`)
+        .set('Cookie', owner.cookie)
+        .send(body)
+        .expect(status);
+    const first = await send({
+      message: 'Can you help me with SSO?',
+      channel: 'expert',
+    });
+    const id = first.body.data.conversationId as string;
+    expect(first.body.data).toMatchObject({
+      assistantMessage: null,
+      support: { status: 'waiting' },
+      userMessage: { content: 'Can you help me with SSO?' },
+    });
+    expect(t.llm.calls.length).toBe(calls);
+    const jobs = await t.db.execute(
+      sql`select count(*)::int as n from ai_jobs where workspace_id = ${owner.workspaceId}`,
+    );
+    expect(jobs.rows[0].n).toBe(1); // only the "Hi"
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.mailer.sent.map((m) => m.to)).toEqual(['boss@veriqa.test']);
+    const waiting = await as('get', '/support?status=waiting').expect(200);
+    expect(waiting.body.data[0]).toMatchObject({
+      id,
+      reason: 'asked_for_human',
+      question: 'Can you help me with SSO?',
+    });
+
+    // each side lists its own
+    const list = async (query = '') =>
+      (
+        await t
+          .http()
+          .get(
+            `/workspaces/${owner.workspaceId}/assistant/conversations${query}`,
+          )
+          .set('Cookie', owner.cookie)
+          .expect(200)
+      ).body.data as { id: string; channel: string; supportStatus: string }[];
+    expect(await list('?channel=expert')).toMatchObject([
+      { id, channel: 'expert', supportStatus: 'waiting' },
+    ]);
+    expect((await list('?channel=ai')).map((c) => c.id)).toEqual([
+      ai.body.data.conversationId,
+    ]);
+    expect(await list()).toHaveLength(2);
+
+    // the side of a conversation cannot be changed by the message
+    const more = await send({
+      message: 'With Entra ID.',
+      conversationId: id,
+      channel: 'ai',
+    });
+    expect(more.body.data.assistantMessage).toBeNull();
+    expect(t.llm.calls.length).toBe(calls);
+
+    await send({ message: 'x', channel: 'boss' }, 400);
   });
 });

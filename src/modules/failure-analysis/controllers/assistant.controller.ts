@@ -27,6 +27,7 @@ import {
 } from '../../workspaces/roles';
 import {
   AssistantChatDto,
+  ListConversationsQuery,
   ListFeedbackQuery,
   MessageFeedbackDto,
 } from '../dto/failure-analysis.dto';
@@ -55,9 +56,15 @@ export class AssistantController {
 
   @Get('conversations')
   @RequireRole('viewer')
-  @ApiOperation({ summary: 'List AI assistant conversations (viewer+)' })
-  listConversations(@CurrentMembership() m: Membership) {
-    return this.assistant.listConversations(m);
+  @ApiOperation({
+    summary:
+      'Your conversations with the AI assistant and with Veriqa experts, latest first (viewer+)',
+  })
+  listConversations(
+    @CurrentMembership() m: Membership,
+    @Query() q: ListConversationsQuery,
+  ) {
+    return this.assistant.listConversations(m, q.channel);
   }
 
   @Get('conversations/:conversationId')
@@ -94,7 +101,7 @@ export class AssistantController {
   @ApiParam({ name: 'conversationId', format: 'uuid' })
   @ApiOperation({
     summary:
-      'Ask a Veriqa expert to answer in this conversation (member+); the platform admins are emailed',
+      'Hand this conversation to the Veriqa experts (member+): it leaves the AI for good, and the platform admins are emailed',
   })
   @ApiResponse({ status: 404, description: 'CONVERSATION_NOT_FOUND' })
   askHuman(
@@ -143,7 +150,7 @@ export class AssistantController {
   @RequireRole('member')
   @ApiOperation({
     summary:
-      'Send a message to the workspace AI assistant (member+: it spends AI budget)',
+      'Send a message to the workspace AI assistant (member+: it spends AI budget), or with channel=expert to the Veriqa team',
   })
   @ApiResponse({ status: 502, description: 'AI_FAILED' })
   chat(@CurrentMembership() m: Membership, @Body() dto: AssistantChatDto) {

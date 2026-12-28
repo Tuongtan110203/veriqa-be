@@ -72,6 +72,21 @@ export class TestCasesService {
     return new WithMeta(items, { page, pageSize, total });
   }
 
+  /** Where the matching cases are: how many each suite holds itself (suites without any are left out). */
+  async countPerSuite(projectId: string, q: ListTestCasesQuery) {
+    const rows = await this.cases.countPerSuite(
+      projectId,
+      await this.filters(projectId, q),
+    );
+    return {
+      total: rows.reduce((n, r) => n + r.count, 0),
+      noSuite: rows.find((r) => r.suiteId === null)?.count ?? 0,
+      suites: rows.flatMap((r) =>
+        r.suiteId ? [{ id: r.suiteId, count: r.count }] : [],
+      ),
+    };
+  }
+
   /** Matching cases counted per value of one field (MCP `count` + `group_by`). */
   async countBy(projectId: string, q: ListTestCasesQuery, by: CaseGroup) {
     return this.cases.countBy(projectId, await this.filters(projectId, q), by);
@@ -90,8 +105,10 @@ export class TestCasesService {
       ownerId: q.ownerId,
     };
     if (q.suiteId === 'none') filters.suiteIds = [null];
-    else if (q.suiteId)
-      filters.suiteIds = await this.suites.subtree(projectId, q.suiteId);
+    else if (q.suiteId) {
+      const subtree = await this.suites.subtree(projectId, q.suiteId);
+      filters.suiteIds = q.direct ? [q.suiteId] : subtree;
+    }
     return filters;
   }
 

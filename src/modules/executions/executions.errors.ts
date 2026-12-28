@@ -182,13 +182,13 @@ export const ExecutionErrors = {
     new AppException(
       HttpStatus.BAD_REQUEST,
       'CI_SELECTION_EMPTY',
-      'These suites have no automated test cases.',
+      'This selection has no automated test cases.',
     ),
   ciSelectionTooLarge: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,
       'CI_SELECTION_TOO_LARGE',
-      'Too many tests for one selection. Choose fewer suites, or run the whole workflow.',
+      'Too many tests for one selection. Choose fewer suites or tags, or run the whole workflow.',
     ),
   githubError: (message: string) =>
     new AppException(HttpStatus.BAD_GATEWAY, 'GITHUB_API_ERROR', message),

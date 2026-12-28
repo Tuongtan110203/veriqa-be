@@ -74,6 +74,20 @@ export class TestCasesController {
     return this.cases.list(projectId, query);
   }
 
+  // Declared before 'test-cases/:caseId' so "per-suite" isn't taken for a case id.
+  @Get('test-cases/per-suite')
+  @ApiOperation({
+    summary:
+      'How many test cases match the same filters as the list, in each suite itself (sub-suites apart)',
+  })
+  @ApiResponse({ status: 404, description: 'SUITE_NOT_FOUND (suiteId filter)' })
+  countPerSuite(
+    @Param('projectId') projectId: string,
+    @Query() query: ListTestCasesQuery,
+  ) {
+    return this.cases.countPerSuite(projectId, query);
+  }
+
   @Post('test-cases')
   @RequireRole('member')
   @ApiOperation({ summary: 'Create a test case (member+); numbered <KEY>-<n>' })

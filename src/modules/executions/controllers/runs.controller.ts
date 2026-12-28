@@ -83,7 +83,7 @@ export class RunsController {
   @RequireRole('member')
   @ApiOperation({
     summary:
-      'Start a manual run (member+): the picked cases (caseIds / suiteIds / all) are copied in as Untested',
+      'Start a manual run (member+): the picked cases (caseIds / suiteIds / tags / all) are copied in as Untested',
   })
   @ApiResponse({
     status: 400,

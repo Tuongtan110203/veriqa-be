@@ -291,6 +291,20 @@ export class TestCasesRepository {
     return { total, rows };
   }
 
+  /** How many cases match in each suite itself (null: without a suite). */
+  countPerSuite(
+    projectId: string,
+    filters: CaseFilters,
+    db: Executor = this.db,
+  ) {
+    return db
+      .select({ suiteId: c.suiteId, count: sql<number>`count(*)::int` })
+      .from(c)
+      .innerJoin(projects, eq(projects.id, c.projectId))
+      .where(this.where(projectId, filters))
+      .groupBy(c.suiteId);
+  }
+
   /** One page of cases plus the total matching the filters. */
   async list(
     projectId: string,

@@ -85,7 +85,9 @@ export class ListRunsQuery {
   @MaxLength(200)
   q?: string;
 
-  @ApiPropertyOptional({ description: 'Filter by run group UUID or "none" for ungrouped' })
+  @ApiPropertyOptional({
+    description: 'Filter by run group UUID or "none" for ungrouped',
+  })
   @IsOptional()
   @Transform(trim)
   @IsString()
@@ -155,6 +157,18 @@ export class CreateRunDto {
   @ArrayUnique()
   @IsUUID('all', { each: true })
   suiteIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Every live case with any of these tags',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  tags?: string[];
 
   @ApiPropertyOptional({
     description: 'Every live case of the project (except deprecated)',

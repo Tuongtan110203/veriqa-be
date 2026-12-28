@@ -75,4 +75,17 @@ export class TriggerCiDto {
   @ArrayUnique()
   @IsUUID('all', { each: true })
   suiteIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Run the automated tests with any of these tags (together with suiteIds: the union)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  tags?: string[];
 }

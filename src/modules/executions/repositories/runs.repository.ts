@@ -20,7 +20,9 @@ import {
 import {
   projects,
   suites,
+  tags,
   testCases,
+  testCaseTags,
   testResults,
   testRuns,
   testSteps,
@@ -375,12 +377,17 @@ export class RunsRepository {
   }
 
   /**
-   * Live, non-deprecated cases picked for a new run — by id, by suite (with sub-suites) or all — ordered
+   * Live, non-deprecated cases picked for a new run — by id, by suite (with sub-suites), by tag or all — ordered
    * like the suite tree (suite path, then case number). Ids from another project are ignored.
    */
   async pickCases(
     projectId: string,
-    pick: { caseIds?: string[]; suiteIds?: string[]; all?: boolean },
+    pick: {
+      caseIds?: string[];
+      suiteIds?: string[];
+      tags?: string[];
+      all?: boolean;
+    },
     db: Executor = this.db,
   ): Promise<CaseSnapshot[]> {
     const c = testCases;
@@ -399,6 +406,13 @@ export class RunsRepository {
           union
           select s.id from ${suites} s join tree t on s.parent_id = t.id
         ) select id from tree)`);
+    if (pick.tags?.length)
+      any.push(sql`exists (
+        select 1 from ${testCaseTags} j join ${tags} t on t.id = j.tag_id
+        where j.test_case_id = ${c.id} and t.name in (${sql.join(
+          pick.tags.map((name) => sql`${name}`),
+          sql`, `,
+        )}))`);
     if (!any.length) return [];
 
     return db

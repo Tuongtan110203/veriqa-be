@@ -211,6 +211,16 @@ export class ListTestCasesQuery {
   suiteId?: string;
 
   @ApiPropertyOptional({
+    description: 'With suiteId: only the cases of that suite itself',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  direct?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Comma-separated',
     example: 'active,draft',
   })

@@ -29,6 +29,7 @@ import {
   users,
   workspaces,
 } from '../../../db/schema';
+import type { AssistantChannel } from '../dto/failure-analysis.dto';
 
 @Injectable()
 export class AssistantRepository {
@@ -37,12 +38,15 @@ export class AssistantRepository {
   async listConversations(
     workspaceId: string,
     userId: string,
+    channel?: AssistantChannel,
     db: Executor = this.db,
   ) {
     return db
       .select({
         id: assistantConversations.id,
         title: assistantConversations.title,
+        channel: assistantConversations.channel,
+        supportStatus: assistantConversations.supportStatus,
         createdAt: assistantConversations.createdAt,
         updatedAt: assistantConversations.updatedAt,
       })
@@ -51,6 +55,7 @@ export class AssistantRepository {
         and(
           eq(assistantConversations.workspaceId, workspaceId),
           eq(assistantConversations.userId, userId),
+          channel ? eq(assistantConversations.channel, channel) : undefined,
         ),
       )
       .orderBy(desc(assistantConversations.updatedAt))
@@ -81,11 +86,12 @@ export class AssistantRepository {
     workspaceId: string,
     userId: string,
     title: string,
+    channel: AssistantChannel = 'ai',
     db: Executor = this.db,
   ) {
     const [row] = await db
       .insert(assistantConversations)
-      .values({ workspaceId, userId, title })
+      .values({ workspaceId, userId, title, channel })
       .returning();
     return row;
   }

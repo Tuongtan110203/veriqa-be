@@ -21,6 +21,7 @@ export class TagsRepository {
         color: tags.color,
         enabled: tags.enabled,
         caseCount: sql<number>`(select count(*)::int from ${testCaseTags} j join ${testCases} c on c.id = j.test_case_id where j.tag_id = "tags"."id" and c.deleted_at is null)`,
+        automatedCount: sql<number>`(select count(*)::int from ${testCaseTags} j join ${testCases} c on c.id = j.test_case_id where j.tag_id = "tags"."id" and c.deleted_at is null and c.automated)`,
       })
       .from(tags)
       .where(eq(tags.projectId, projectId))
@@ -108,6 +109,7 @@ export class TagsRepository {
         color: tags.color,
         enabled: tags.enabled,
         caseCount: sql<number>`(select count(*)::int from ${testCaseTags} j join ${testCases} c on c.id = j.test_case_id where j.tag_id = "tags"."id" and c.deleted_at is null)`,
+        automatedCount: sql<number>`(select count(*)::int from ${testCaseTags} j join ${testCases} c on c.id = j.test_case_id where j.tag_id = "tags"."id" and c.deleted_at is null and c.automated)`,
       })
       .from(tags)
       .where(and(eq(tags.projectId, projectId), eq(tags.id, tagId)));
