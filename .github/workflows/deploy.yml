@@ -38,6 +38,10 @@ jobs:
     name: Deploy to VPS
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # one at a time: two pushes close together used to build over each other while the API was starting
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Deploy via SSH
@@ -54,10 +58,17 @@ jobs:
             cd /var/www/veriqa-be
             git pull origin main
             npm ci --include=dev
-            npm run build
+            # built next to the running code and swapped in when complete, so a restart never finds half of it;
+            # the leading dot keeps the folders out of the next compile
+            rm -rf .dist-next .dist-old
+            npx tsc -p tsconfig.build.json --outDir .dist-next --incremental false --tsBuildInfoFile null
+            test -f .dist-next/main.js
             npm run db:migrate -- --phase 99
             npm run assistant:index || echo "WARNING: assistant:index failed; continuing deploy"
+            if [ -d dist ]; then mv dist .dist-old; fi
+            mv .dist-next dist
             pm2 restart veriqa-be
+            rm -rf .dist-old
             # Chromium for visual checks and the AI explorer. Last and never fatal: the API is already up.
             if ! node scripts/check-browser.mjs; then
               timeout 600 npx playwright-core install --with-deps --only-shell chromium </dev/null || echo "WARNING: installing Chromium failed"
