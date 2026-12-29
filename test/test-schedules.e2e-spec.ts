@@ -9,6 +9,11 @@ import { createTestApp, type ErrorBody } from './test-app';
 import { reportText } from '../src/modules/test-schedules/report-text';
 import type { Report } from '../src/modules/test-schedules/services/test-report.service';
 import { MailTemplates } from '../src/modules/mail/mail-templates';
+import {
+  notStartedText,
+  scheduledTests,
+  startedText,
+} from '../src/modules/test-schedules/schedule-text';
 
 jest.setTimeout(60_000);
 
@@ -65,6 +70,66 @@ describe('When a schedule is due', () => {
       odd,
     );
     expect(next(odd, '02:30', berlin)).toBe('2026-03-30T00:30:00.000Z');
+  });
+});
+
+describe('What Slack is told about a scheduled run', () => {
+  const project = { id: 'p1', key: 'SAV', name: 'Savoy <!channel>' };
+  const none = { suites: [], pattern: null };
+
+  it('says which tests run, and how many only when that is known', () => {
+    const suites = ['Login', 'Checkout', 'Payment'];
+    expect(scheduledTests({ ...none, suites, tests: 42 })).toBe(
+      'Login, Checkout, Payment · 42 tests',
+    );
+    expect(
+      scheduledTests({ ...none, suites: [...suites, 'A', 'B'], tests: 1 }),
+    ).toBe('Login, Checkout, Payment +2 · 1 test');
+    expect(scheduledTests({ ...none, suites: ['Login'] })).toBe('Login');
+    expect(scheduledTests({ ...none, tag: 'smoke', pattern: '@smoke' })).toBe(
+      'tests tagged @smoke',
+    );
+    expect(scheduledTests({ ...none, pattern: 'checkout' })).toBe(
+      'tests matching "checkout"',
+    );
+    expect(scheduledTests(none)).toBe("the workflow's default tests");
+  });
+
+  it('is the text that was agreed on, with names that cannot mention or link', () => {
+    const run = {
+      id: 'r1',
+      number: 87,
+      name: 'Nightly & more',
+      environment: 'staging',
+      branch: 'main',
+    };
+    expect(startedText(project, run, 'Login · 2 tests', 'https://v.test')).toBe(
+      [
+        ':large_blue_circle: *Scheduled run started* — Savoy &lt;!channel&gt; (SAV)',
+        '#87 Nightly &amp; more · staging · main',
+        'Running: Login · 2 tests',
+        '<https://v.test/executions/r1?project=p1|Open in Veriqa>',
+      ].join('\n'),
+    );
+    const failed = (reason: string, branch: string | null) =>
+      notStartedText(
+        project,
+        { name: 'Nightly', branch },
+        reason,
+        'https://v.test',
+      );
+    expect(failed(' GitHub refused\nthe <token> ', 'main')).toBe(
+      [
+        ':red_circle: *Scheduled run could not start* — Savoy &lt;!channel&gt; (SAV)',
+        'Nightly · main',
+        'Reason: GitHub refused the &lt;token&gt;',
+        '<https://v.test/executions?project=p1&schedules=1|Open schedules>',
+      ].join('\n'),
+    );
+    expect(failed('x'.repeat(300), null)).toContain(
+      `\nNightly\nReason: ${'x'.repeat(300)}\n`,
+    );
+    expect(failed('x'.repeat(301), null)).toContain(`${'x'.repeat(300)}…\n`);
   });
 });
 
@@ -620,6 +685,89 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     expect(github.dispatches).toEqual([
       { ref: 'main', inputs: { run_name: NIGHTLY.name } },
     ]);
+  });
+
+  it('tells Slack when a schedule starts its tests, and when it cannot', async () => {
+    const c = await setup();
+    const base = `/projects/${c.projectId}`;
+    const slackUrl = `/workspaces/${c.ws}/slack`;
+    const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
+      id: string;
+    };
+    const one = `${c.schedules}/${id}`;
+    const onTime = async () => {
+      slack.sent.length = 0;
+      await makeDue('schedules');
+      await clock.tick();
+      return [...slack.sent];
+    };
+    expect(await onTime()).toEqual([]); // no Slack: the run starts all the same
+    expect(github.dispatches).toHaveLength(1);
+
+    await as(c.owner).put(slackUrl, { webhookUrl: HOOK }).expect(200);
+    const [text, ...more] = await onTime();
+    expect(more).toEqual([]);
+    const [s] = (await as(c.dev).get(c.schedules)).body.data;
+    expect(text.split('\n')).toEqual([
+      ':large_blue_circle: *Scheduled run started* — Payments (PAY)',
+      `#${s.lastRun.number} Nightly regression · staging · main`,
+      "Running: the workflow's default tests",
+      expect.stringMatching(
+        `^<https?://.+/executions/${s.lastRun.id}\\?project=${c.projectId}\\|Open in Veriqa>$`,
+      ),
+    ]);
+
+    // what it runs, and where
+    await as(c.dev).patch(one, { grep: '@smoke', branch: 'develop' });
+    const [tagged] = await onTime();
+    expect(tagged).toContain(
+      'staging · develop\nRunning: tests tagged @smoke\n',
+    );
+    const suite = await as(c.dev).post(`${base}/suites`, { name: 'Cart' });
+    const suiteId = suite.body.data.id as string;
+    for (const automated of [true, true, false])
+      await as(c.dev)
+        .post(`${base}/test-cases`, { title: 'Adds', suiteId, automated })
+        .expect(201);
+    await as(c.dev)
+      .patch(one, { grep: null, suiteIds: [suiteId], branch: null })
+      .expect(200);
+    expect((await onTime())[0]).toContain('Running: Cart · 2 tests\n');
+
+    // "Run now" has somebody watching
+    slack.sent.length = 0;
+    await as(c.dev).post(`${one}/run`).expect(200);
+    expect(slack.sent).toEqual([]);
+
+    // Slack down: the run has started and stays that way
+    slack.fail = '500 oops';
+    github.dispatches.length = 0;
+    await onTime();
+    slack.fail = null;
+    expect(github.dispatches).toHaveLength(1);
+    const [kept] = (await as(c.dev).get(c.schedules)).body.data;
+    expect(kept).toMatchObject({
+      lastError: null,
+      lastRun: { status: 'queued' },
+    });
+
+    // switched off, only a run that cannot start is told
+    await as(c.owner).patch(slackUrl, { notifyStarted: false }).expect(200);
+    expect(await onTime()).toEqual([]);
+    github.fail = new Error('GitHub API error 401: Bad <credentials>');
+    const [failed, ...rest] = await onTime();
+    expect(rest).toEqual([]);
+    expect(failed.split('\n')).toEqual([
+      ':red_circle: *Scheduled run could not start* — Payments (PAY)',
+      'Nightly regression · main',
+      'Reason: GitHub API error 401: Bad &lt;credentials&gt;',
+      expect.stringMatching(
+        `/executions\\?project=${c.projectId}&schedules=1\\|Open schedules>$`,
+      ),
+    ]);
+    slack.sent.length = 0;
+    await as(c.dev).post(`${one}/run`);
+    expect(slack.sent).toEqual([]);
   });
 
   it('gives up on runs CI never answered, and on no others', async () => {

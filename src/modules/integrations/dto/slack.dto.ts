@@ -37,11 +37,24 @@ export class ConnectSlackDto {
   channel?: string;
 }
 
+/** What is left out stays as it is; an empty change is refused. */
 export class SlackSettingsDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: true,
     description: 'true = passed and failed runs, false = failed runs only',
   })
+  @ValidateIf(
+    (o: SlackSettingsDto, v) =>
+      v !== undefined || o.notifyStarted === undefined,
+  )
   @IsBoolean()
-  notifyAll!: boolean;
+  notifyAll?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Also post when a schedule starts a run (on by default)',
+  })
+  @ValidateIf((_, v) => v !== undefined)
+  @IsBoolean()
+  notifyStarted?: boolean;
 }

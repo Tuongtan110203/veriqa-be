@@ -54,7 +54,8 @@ export class SlackController {
   @RequireFeature('integrations')
   @RequireRole('admin')
   @ApiOperation({
-    summary: 'Choose which finished runs are posted: all or failed (admin+)',
+    summary:
+      'Choose what is posted: all or only failed runs, scheduled runs that start (admin+)',
   })
   @ApiResponse({ status: 404, description: 'SLACK_NOT_CONNECTED' })
   update(@CurrentMembership() m: Membership, @Body() dto: SlackSettingsDto) {

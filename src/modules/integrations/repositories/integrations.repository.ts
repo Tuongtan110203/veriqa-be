@@ -23,6 +23,7 @@ export class IntegrationsRepository {
         status: i.status,
         lastError: i.lastError,
         notifyAll: sql<boolean>`coalesce((${i.config} ->> 'notifyAll')::boolean, false)`,
+        notifyStarted: sql<boolean>`coalesce((${i.config} ->> 'notifyStarted')::boolean, true)`,
         connectedAt: i.connectedAt,
         connectedBy: users.name,
       })
@@ -63,15 +64,15 @@ export class IntegrationsRepository {
       .where(slack(workspaceId));
   }
 
-  async setSlackNotifyAll(
+  async setSlackChoices(
     workspaceId: string,
-    notifyAll: boolean,
+    choices: { notifyAll?: boolean; notifyStarted?: boolean },
     db: Executor = this.db,
   ) {
     const rows = await db
       .update(i)
       .set({
-        config: sql`${i.config} || jsonb_build_object('notifyAll', ${notifyAll}::boolean)`,
+        config: sql`${i.config} || ${JSON.stringify(choices)}::jsonb`,
       })
       .where(slack(workspaceId))
       .returning({ id: i.id });

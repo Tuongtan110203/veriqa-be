@@ -678,6 +678,44 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
     expect(slack.sent).toHaveLength(1);
   });
 
+  it('keeps the two choices of what is posted apart', async () => {
+    const c = await setup();
+    const url = `/workspaces/${c.owner.workspaceId}/slack`;
+    const set = (body: object) =>
+      http().patch(url).set('Cookie', c.owner.cookie).send(body);
+    const connect = () =>
+      http()
+        .put(url)
+        .set('Cookie', c.owner.cookie)
+        .send({ webhookUrl: HOOK })
+        .expect(200);
+    expect((await connect()).body.data).toMatchObject({
+      notifyAll: false,
+      notifyStarted: true,
+    });
+    for (const bad of [
+      { notifyStarted: 'false' },
+      { notifyStarted: null },
+      { notifyStarted: true, notifyAll: null },
+      { notifyStarted: true, other: 1 },
+    ])
+      await set(bad).expect(400);
+    for (const [body, notifyAll, notifyStarted] of [
+      [{ notifyStarted: false }, false, false],
+      [{ notifyAll: true }, true, false],
+      [{ notifyAll: false, notifyStarted: true }, false, true],
+      [{ notifyStarted: false }, false, false],
+    ] as const)
+      expect((await set(body).expect(200)).body.data).toMatchObject({
+        notifyAll,
+        notifyStarted,
+      });
+    // a new webhook keeps them, disconnecting forgets them
+    expect((await connect()).body.data.notifyStarted).toBe(false);
+    await http().delete(url).set('Cookie', c.owner.cookie).expect(204);
+    expect((await connect()).body.data.notifyStarted).toBe(true);
+  });
+
   it('posts CI runs by their status: flaky ones as passed, cancelled ones never', async () => {
     const c = await setup();
     const url = `/workspaces/${c.owner.workspaceId}/slack`;

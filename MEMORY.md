@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Slack hears when a schedule starts its tests, or cannot** (user approved both texts; no migration: `integrations.config.notifyStarted`, **on** by default). `PATCH /workspaces/:id/slack` takes `notifyAll` and/or `notifyStarted`. Only at the scheduled time,
+  never for "Run now"; "could not start" is always posted. Texts in `test-schedules/schedule-text.ts`; the number of tests is shown for suites only (not known otherwise). A cancelled run still gets no second message.
+- 2026-12-29 — **The Slack bot names "QA Team Savoy Automation" as its source** instead of files (user's call; `veriqa-slack-bot/src/sources.ts`). The AI still lists the files, they are checked and go to the log only; web links stay.
 - 2026-12-29 — **Deploys wait for each other and build aside** (user's call): two pushes two minutes apart had the VPS build over a starting API (`Cannot find module`, 502s for minutes). `deploy.yml` has a concurrency group, builds into
   `.dist-next` and swaps it for `dist` before `pm2 restart`. The Slack bot runs on the same VPS since that day (pm2 `veriqa-slack-bot`, `/var/www/veriqa-slack-bot`, no database).
 - 2026-12-29 — **Run on GitHub CI: single tests can be ticked** (user's call; Schedules keep suites, folders and tags, so that new tests join the nightly run). Uses `testCaseIds` (≤ 200; above that the dialog says to tick suites). FE `shared/suite-checklist.tsx` with a `projectId`;

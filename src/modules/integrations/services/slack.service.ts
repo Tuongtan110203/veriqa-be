@@ -55,6 +55,8 @@ export class SlackService {
       connectedBy: row?.connectedBy ?? null,
       /** false = failed runs only */
       notifyAll: row?.notifyAll ?? false,
+      /** also when a schedule starts a run */
+      notifyStarted: row?.notifyStarted ?? true,
     };
   }
 
@@ -73,7 +75,9 @@ export class SlackService {
   }
 
   async update(workspaceId: string, dto: SlackSettingsDto) {
-    if (!(await this.repo.setSlackNotifyAll(workspaceId, dto.notifyAll)))
+    const { notifyAll, notifyStarted } = dto;
+    const choices = { notifyAll, notifyStarted };
+    if (!(await this.repo.setSlackChoices(workspaceId, choices)))
       throw IntegrationErrors.slackNotConnected();
     return this.get(workspaceId);
   }

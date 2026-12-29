@@ -1,8 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { ONE_TAG } from '../../executions/ci-selection';
 import { ExecutionErrors } from '../../executions/executions.errors';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
 import { CiSelectionService } from '../../executions/services/ci-selection.service';
+import { RunsService } from '../../executions/services/runs.service';
+import { SlackService } from '../../integrations/services/slack.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { ProjectErrors } from '../../projects/projects.errors';
 import { ProjectsService } from '../../projects/services/projects.service';
@@ -12,6 +15,7 @@ import type {
   UpdateTestScheduleDto,
 } from '../dto/test-schedules.dto';
 import { TestSchedulesRepository } from '../repositories/test-schedules.repository';
+import { notStartedText, scheduledTests, startedText } from '../schedule-text';
 import { TestScheduleErrors } from '../test-schedules.errors';
 import { nextAt } from '../when';
 
@@ -25,11 +29,18 @@ type Startable = {
   grep: string | null;
   suiteIds: string[];
 };
+/** `tests`: how many, when suites were chosen */
+type Started = { runId: string; tests?: number };
+
+/** "@smoke" is a tag, as in Run on GitHub CI; anything else is a pattern of their own. */
+const tagOf = (grep: string | null) =>
+  grep?.startsWith('@') && ONE_TAG.test(grep) ? grep.slice(1) : undefined;
 
 /** "Run the tests every night at 1": the project's GitHub workflow is started at the times people chose. */
 @Injectable()
 export class TestSchedulesService {
   private readonly log = new Logger(TestSchedulesService.name);
+  private readonly appUrl: string;
 
   constructor(
     private readonly repo: TestSchedulesRepository,
@@ -37,7 +48,12 @@ export class TestSchedulesService {
     private readonly selection: CiSelectionService,
     private readonly projects: ProjectsService,
     private readonly notifications: NotificationsService,
-  ) {}
+    private readonly runs: RunsService,
+    private readonly slack: SlackService,
+    @Inject(authConfig.KEY) cfg: AuthConfig,
+  ) {
+    this.appUrl = cfg.appUrl.replace(/\/$/, '');
+  }
 
   async list(projectId: string) {
     const rows = await this.repo.list(projectId);
@@ -132,10 +148,14 @@ export class TestSchedulesService {
     return this.get(projectId, id);
   }
 
-  /** On time, with nobody watching: a failure is kept on the schedule and told to the people who can fix it. */
+  /**
+   * On time, with nobody watching: Slack hears that it started; a failure is kept on the schedule and told to the
+   * people who can fix it, and to Slack.
+   */
   async startDue(schedule: Startable) {
+    let started: Started;
     try {
-      await this.start(schedule);
+      started = await this.start(schedule);
     } catch (e) {
       const reason = (e as Error).message;
       this.log.warn(`Schedule ${schedule.id} did not start — ${reason}`);
@@ -148,19 +168,66 @@ export class TestSchedulesService {
         body: `${schedule.name} · ${reason}`,
         href: `/executions?project=${schedule.projectId}&schedules=1`,
       });
+      await this.tellSlack(schedule, () => this.notStarted(schedule, reason));
+      return;
+    }
+    await this.tellSlack(schedule, () => this.started(schedule, started));
+  }
+
+  /** The run is already on its way (or already failed to start): nothing that goes wrong here may change that. */
+  private async tellSlack(
+    { id, projectId }: Startable,
+    write: () => Promise<string | null>,
+  ) {
+    try {
+      const text = await write();
+      if (text) await this.slack.post(projectId, text);
+    } catch (e) {
+      this.log.warn(`Slack not told about schedule ${id} — ${String(e)}`);
     }
   }
 
-  private async start(schedule: Startable, userId?: string) {
+  /** null = nobody wants to hear it */
+  private async started(schedule: Startable, { runId, tests }: Started) {
+    const { projectId, id, grep } = schedule;
+    const project = await this.projects.findById(projectId);
+    if (!project) return null;
+    const slack = await this.slack.get(project.workspaceId);
+    if (!slack.connected || !slack.notifyStarted) return null;
+    const [run, { suites }] = await Promise.all([
+      this.runs.get(projectId, runId),
+      this.get(projectId, id),
+    ]);
+    const running = scheduledTests({
+      suites: suites.map((s) => s.name),
+      tag: tagOf(grep),
+      pattern: grep,
+      tests,
+    });
+    return startedText(project, run, running, this.appUrl);
+  }
+
+  /** Always sent, whatever is chosen in Settings: else the channel only misses a message and cannot know why. */
+  private async notStarted(schedule: Startable, reason: string) {
+    const { projectId, name } = schedule;
+    const project = await this.projects.findById(projectId);
+    if (!project) return null;
+    const branch =
+      schedule.branch ?? (await this.ci.get(projectId))?.defaultBranch ?? null;
+    return notStartedText(project, { name, branch }, reason, this.appUrl);
+  }
+
+  private async start(schedule: Startable, userId?: string): Promise<Started> {
     const { projectId, id } = schedule;
     const lastRunAt = new Date().toISOString();
     try {
-      const { runId } = await this.dispatch(schedule, userId);
+      const started: Started = await this.dispatch(schedule, userId);
       await this.repo.update(projectId, id, {
         lastRunAt,
-        lastRunId: runId,
+        lastRunId: started.runId,
         lastError: null,
       });
+      return started;
     } catch (e) {
       await this.repo.update(projectId, id, {
         lastRunAt,
@@ -172,9 +239,7 @@ export class TestSchedulesService {
 
   private async dispatch(schedule: Startable, userId?: string) {
     const { projectId, suiteIds, grep } = schedule;
-    // "@smoke" is a tag, as in Run on GitHub CI; anything else is a pattern of their own
-    const codeTag =
-      grep?.startsWith('@') && ONE_TAG.test(grep) ? grep.slice(1) : undefined;
+    const codeTag = tagOf(grep);
     const branch = schedule.branch ?? undefined;
     const as = { trigger: 'schedule' as const, name: schedule.name };
     if (!suiteIds.length && !codeTag)
