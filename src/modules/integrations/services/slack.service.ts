@@ -20,7 +20,11 @@ export type FinishedRun = {
   failed: number;
   blocked: number;
   flaky: number;
+  skipped: number;
+  retest: number;
   untested: number;
+  /** ran, but left out of all the numbers above */
+  quarantined: number;
 };
 
 /** Slack's mrkdwn control characters — user text must not become links or mentions. */
@@ -138,9 +142,12 @@ export class SlackService {
         failed || run.failed ? `${run.failed} failed` : '',
         run.blocked ? `${run.blocked} blocked` : '',
         `${run.passed} passed`,
-        // a green message must not hide these
-        !failed && run.flaky ? `${run.flaky} flaky` : '',
-        !failed && run.untested ? `${run.untested} untested` : '',
+        // everything else that makes up the total: the numbers must add up
+        run.flaky ? `${run.flaky} flaky` : '',
+        run.skipped ? `${run.skipped} skipped` : '',
+        run.retest ? `${run.retest} retest` : '',
+        run.quarantined ? `${run.quarantined} quarantined` : '',
+        run.untested ? `${run.untested} untested` : '',
         `${run.total} total`,
       ].filter(Boolean);
       const where = [run.environment, run.branch].filter(Boolean).join(' · ');

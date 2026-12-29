@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { setupApp } from '../src/app.setup';
 import { DB, type Database } from '../src/db/database.module';
 import { SlackClient } from '../src/modules/integrations/slack-client';
+import { SlackService } from '../src/modules/integrations/services/slack.service';
 import { Mailer } from '../src/modules/mail/mailer';
 import {
   CapturingMailer,
@@ -25,6 +26,12 @@ class FakeSlack extends SlackClient {
     return Promise.resolve();
   }
 }
+
+/** One passed and one flaky test: the run counts as passed. */
+const MIXED = [
+  { title: 'x', status: 'passed' },
+  { title: 'y', status: 'flaky' },
+];
 
 const HOOK = 'https://hooks.slack.com/services/T000/B000/abcDEF123';
 
@@ -690,7 +697,7 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
       .send({ name: 'CI', scopes: ['results:write'] })
       .expect(201);
     const auth = `Bearer ${token.body.data.token as string}`;
-    const ciRun = async (finish: object) => {
+    const ciRun = async (finish: object, results: object[] = MIXED) => {
       const run = await http()
         .post(`/ingest/projects/${c.projectId}/runs`)
         .set('Authorization', auth)
@@ -701,10 +708,7 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
         .post(`${runUrl}/results`)
         .set('Authorization', auth)
         .send({
-          results: [
-            { title: 'x', status: 'passed' },
-            { title: 'y', status: 'flaky' },
-          ],
+          results,
         })
         .expect(201);
       slack.sent.length = 0;
@@ -721,6 +725,56 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
     expect(text).toContain('Test run passed');
     expect(text).toContain('1 passed · 1 flaky · 2 total');
     expect(await ciRun({ status: 'cancelled' })).toEqual([]);
+
+    // a failed run shows every kind of result too, so the numbers add up to the total
+    const [red] = await ciRun({}, [
+      ...MIXED,
+      { title: 'z', status: 'flaky' },
+      { title: 'a', status: 'failed', errorMessage: 'boom' },
+      { title: 'b', status: 'skipped' },
+      { title: 'c', status: 'not_run' },
+    ]);
+    expect(red).toContain('Test run failed');
+    expect(red).toContain(
+      '1 failed · 1 passed · 2 flaky · 1 skipped · 1 untested · 6 total',
+    );
+  });
+
+  it('names blocked and retest results of a manual run and quarantined ones of CI', async () => {
+    const c = await setup();
+    await http()
+      .put(`/workspaces/${c.owner.workspaceId}/slack`)
+      .set('Cookie', c.owner.cookie)
+      .send({ webhookUrl: HOOK })
+      .expect(200);
+    const slackText = async (run: object) => {
+      slack.sent.length = 0;
+      await app.get(SlackService).notifyRunFinished(c.projectId, {
+        id: 'r',
+        number: 1,
+        name: 'Run',
+        status: 'failed',
+        environment: 'staging',
+        branch: null,
+        total: 0,
+        passed: 0,
+        failed: 0,
+        blocked: 0,
+        flaky: 0,
+        skipped: 0,
+        retest: 0,
+        untested: 0,
+        quarantined: 0,
+        ...run,
+      });
+      return slack.sent[0].text.split('\n')[2];
+    };
+    expect(await slackText({ blocked: 2, retest: 1, total: 3 })).toBe(
+      '0 failed · 2 blocked · 0 passed · 1 retest · 3 total',
+    );
+    expect(await slackText({ failed: 1, quarantined: 1, total: 2 })).toBe(
+      '1 failed · 0 passed · 1 quarantined · 2 total',
+    );
   });
 
   it('reports a failed CI run', async () => {
