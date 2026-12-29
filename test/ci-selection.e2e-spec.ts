@@ -297,6 +297,39 @@ describe('Running chosen suites in CI (e2e)', () => {
     expect((await counts()).Fees).toEqual([2, 0]);
   });
 
+  it('runs chosen test cases, only of this project and not with a tag of the code', async () => {
+    const { trigger, get, at, owner, post } = await start();
+    const cases = await get<{ id: string; title: string }[]>(
+      `${at}/test-cases`,
+    );
+    const id = cases.find((c) => c.title === 'TC02: Signs out')!.id;
+    const res = await trigger({ testCaseIds: [id] }).expect(200);
+    expect(res.body.data).toMatchObject({ tests: 1, manual: 0 });
+    expect(picks('TC02: Signs out')).toBe(true);
+    expect(picks('TC01: Signs in')).toBe(false);
+
+    const mixed = await trigger({ testCaseIds: [id], codeTag: 'x' }).expect(
+      400,
+    );
+    expect(mixed.body.error.code).toBe('CI_SELECTION_MIXED');
+    await trigger({ testCaseIds: ['nope'] }).expect(400);
+    await trigger({ testCaseIds: [id, id] }).expect(400);
+
+    const other = await post(`/workspaces/${owner.workspaceId}/projects`, {
+      name: 'Other',
+      key: 'OT',
+    }).expect(201);
+    const foreign = await post(
+      `/projects/${other.body.data.id as string}/test-cases`,
+      { title: 'Foreign case' },
+    ).expect(201);
+    const refused = await trigger({
+      testCaseIds: [id, foreign.body.data.id as string],
+    }).expect(404);
+    expect(refused.body.error.code).toBe('TEST_CASE_NOT_FOUND');
+    expect(github.sent).toHaveLength(1);
+  });
+
   it('includes the suites below a folder', async () => {
     const { trigger, suite } = await start();
     const res = await trigger({ suiteIds: [suite('Client')] }).expect(200);
@@ -703,6 +736,56 @@ describe('Running chosen suites in CI (e2e)', () => {
       ).toMatchObject({ tests: 2 });
     });
 
+    it('starts one test case, several, or some next to a suite', async () => {
+      const { trigger, run, at, get } = await connect();
+      const cases = await get<{ code: string; title: string }[]>(
+        `${at}/test-cases`,
+      );
+      const code = (title: string) =>
+        cases.find((c) => c.title === title)!.code;
+      const out = code('TC02: Signs out');
+
+      const one = await trigger({ tests: [out, out.toLowerCase()] });
+      expect(one.data).toMatchObject({
+        name: `${out} TC02: Signs out`,
+        tests: 1,
+        manual: 0,
+      });
+      expect(picks('TC02: Signs out')).toBe(true);
+      expect(picks('TC01: Signs in')).toBe(false);
+      const read = await run({ command: 'get', run: String(one.data!.run) });
+      expect(read.data).toMatchObject({
+        description: `Tests: ${out} TC02: Signs out`,
+      });
+
+      const fees = code('Fees - Verify Cards');
+      expect((await trigger({ tests: [out, fees] })).data).toMatchObject({
+        tests: 2,
+      });
+      expect(
+        (await trigger({ suites: ['Fees'], tests: [out] })).data,
+      ).toMatchObject({ name: `Fees, ${out} TC02: Signs out`, tests: 2 });
+    });
+
+    it('does not start a test that cannot run in CI', async () => {
+      const { trigger, at, get } = await connect();
+      const cases = await get<{ id: string; code: string; title: string }[]>(
+        `${at}/test-cases`,
+      );
+      const find = (title: string) => cases.find((c) => c.title === title)!;
+      expect(
+        (await trigger({ tests: [find('Fees - By hand').code] })).text,
+      ).toMatch(/^CI_SELECTION_EMPTY/);
+      const out = find('TC02: Signs out');
+      await ctx.db.execute(
+        sql`update test_cases set status = 'deprecated' where id = ${out.id}`,
+      );
+      expect((await trigger({ tests: [out.code] })).text).toMatch(
+        /^TEST_CASE_NOT_FOUND/,
+      );
+      expect(github.sent).toEqual([]);
+    });
+
     it('without a choice runs what the workflow runs by default', async () => {
       const { trigger } = await connect();
       expect((await trigger()).data).toMatchObject({ branch: 'main' });
@@ -721,7 +804,10 @@ describe('Running chosen suites in CI (e2e)', () => {
         [{ tags: [] }, /^VALIDATION_FAILED/],
         [{ tags: ['nope'] }, /^TAG_NOT_FOUND/],
         [{ suites: ['Fees'], tags: ['nope'] }, /^TAG_NOT_FOUND/],
-        [{ tests: ['SD1'] }, /^VALIDATION_FAILED/],
+        [{ tests: [] }, /^VALIDATION_FAILED/],
+        [{ tests: ['nope'] }, /^VALIDATION_FAILED/],
+        [{ tests: ['SD1'] }, /^TEST_CASE_NOT_FOUND/],
+        [{ suites: ['Fees'], tests: ['SD1'] }, /^TEST_CASE_NOT_FOUND/],
         [{ all: true }, /^VALIDATION_FAILED/],
         [{ suites: ['By hand'] }, /^CI_SELECTION_EMPTY/],
       ] as [object, RegExp][]) {

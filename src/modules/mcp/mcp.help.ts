@@ -29,7 +29,7 @@ export const MCP_HELP = {
   runs: {
     manual:
       'Manual testing: `runs` create (tests: codes, suites: names, or all=true; environment is required) → `results` update / update_step for each test → `runs` complete.',
-    ci: '`runs` trigger_ci starts the GitHub workflow (suites: names, tags: names; without them its default tests). It returns the run number; read the results with `runs` get. Always ask the user first.',
+    ci: '`runs` trigger_ci starts the GitHub workflow (suites: names, tags: names, tests: case codes; without them its default tests). It returns the run number; read the results with `runs` get. Always ask the user first.',
     failures:
       '`runs` get lists failed tests with errors. `failures` analyze_run groups them into clusters, `failures` get reads one; analysis calls the AI and spends budget.',
   },

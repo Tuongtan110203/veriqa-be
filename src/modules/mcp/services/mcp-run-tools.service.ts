@@ -120,7 +120,12 @@ export class McpRunTools {
           .array(z.string().max(64))
           .max(2000)
           .optional()
-          .describe(d('create', 'Test case codes to include')),
+          .describe(
+            d(
+              'create|trigger_ci',
+              'Test case codes to include. trigger_ci takes up to 200 automated ones',
+            ),
+          ),
         suites: z
           .array(z.string().max(120))
           .max(200)
@@ -138,7 +143,7 @@ export class McpRunTools {
           .describe(
             d(
               'trigger_ci',
-              'Run the automated tests with any of these tags. Without suites and tags the workflow runs its default tests',
+              'Run the automated tests with any of these tags. Without suites, tags and tests the workflow runs its default tests',
             ),
           ),
         all: z
@@ -352,13 +357,13 @@ export class McpRunTools {
           const p = await this.find.project(ctx, a.project);
           this.find.writable(ctx, p);
           // a choice that cannot be used must never start the workflow's default tests instead
-          if (a.tests || a.all !== undefined)
+          if (a.all !== undefined)
             throw invalid(
-              'trigger_ci takes `suites` and `tags`, not `tests` or `all`.',
+              'trigger_ci takes `suites`, `tags` and `tests`, not `all`.',
             );
-          if (a.suites?.length === 0 || a.tags?.length === 0)
+          if ([a.suites, a.tags, a.tests].some((list) => list?.length === 0))
             throw invalid(
-              '`suites` and `tags` cannot be empty: leave them out to run what the workflow runs by default.',
+              '`suites`, `tags` and `tests` cannot be empty: leave them out to run what the workflow runs by default.',
             );
           const suiteIds: string[] = [];
           for (const s of a.suites ?? []) {
@@ -369,6 +374,9 @@ export class McpRunTools {
           const tags: string[] = [];
           for (const t of a.tags ?? [])
             tags.push((await this.find.tag(p.id, t)).name);
+          const testCaseIds = a.tests?.length
+            ? [...new Set(await this.find.caseIds(p.id, a.tests))]
+            : undefined;
           const { runId, ...started } = await this.ci.trigger(
             {
               workspaceId: ctx.membership.workspaceId,
@@ -381,6 +389,7 @@ export class McpRunTools {
                 branch: a.branch?.trim() || undefined,
                 suiteIds: suiteIds.length ? [...new Set(suiteIds)] : undefined,
                 tags: tags.length ? [...new Set(tags)] : undefined,
+                testCaseIds,
               }),
             ),
           );

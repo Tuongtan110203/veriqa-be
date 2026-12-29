@@ -9,6 +9,7 @@ import {
   testomatIdIn,
   withoutTags,
 } from '../ci-selection';
+import { TestManagementErrors } from '../../test-management/test-management.errors';
 import type { TriggerCiDto } from '../dto/ci-connection.dto';
 import { ExecutionErrors } from '../executions.errors';
 import {
@@ -20,7 +21,7 @@ import { CiConnectionsService } from './ci-connections.service';
 
 const NAMES_SHOWN = 3;
 
-/** Runs chosen suites and tags in CI, and finds the test cases of results that come back. */
+/** Runs chosen suites, tags and test cases in CI, and finds the test cases of results that come back. */
 @Injectable()
 export class CiSelectionService {
   private readonly log = new Logger(CiSelectionService.name);
@@ -32,7 +33,7 @@ export class CiSelectionService {
     private readonly testomat: TestomatImportService,
   ) {}
 
-  /** Without suites, tags or a tag in the code: the workflow as it is, with whatever it runs by default. */
+  /** Without suites, tags, test cases or a tag in the code: the workflow as it is, with whatever it runs by default. */
   async trigger(
     /** nobody, when a schedule starts it */
     by: { workspaceId: string; userId?: string },
@@ -41,9 +42,9 @@ export class CiSelectionService {
     /** a schedule has its own name; else the run is called after what was chosen */
     as?: { trigger: 'schedule'; name: string },
   ) {
-    const { suiteIds = [], tags = [], codeTag } = dto;
+    const { suiteIds = [], tags = [], testCaseIds = [], codeTag } = dto;
     if (codeTag) {
-      if (suiteIds.length || tags.length)
+      if (suiteIds.length || tags.length || testCaseIds.length)
         throw ExecutionErrors.ciSelectionMixed();
       const grep = await this.grepOfTag(by.workspaceId, projectId, codeTag);
       return this.ci.trigger(
@@ -59,7 +60,7 @@ export class CiSelectionService {
         },
       );
     }
-    if (!suiteIds.length && !tags.length)
+    if (!suiteIds.length && !tags.length && !testCaseIds.length)
       return this.ci.trigger(projectId, dto, by.userId, undefined, as);
 
     // says so before Testomat.io is asked
@@ -67,8 +68,12 @@ export class CiSelectionService {
     const picked = await this.runs.pickCases(projectId, {
       suiteIds,
       tags,
+      caseIds: testCaseIds,
     });
     const ids = picked.map((c) => c.id);
+    // a test asked for by name must not be left out silently
+    if (testCaseIds.some((id) => !ids.includes(id)))
+      throw TestManagementErrors.caseNotFound();
     const automated = ids.length
       ? (await this.repo.casesByIds(projectId, ids)).filter((c) => c.automated)
       : [];
@@ -90,7 +95,15 @@ export class CiSelectionService {
     const suites = suiteIds.length
       ? await this.repo.suiteNames(projectId, suiteIds)
       : [];
-    const names = [...suites, ...tags.map((tag) => `@${tag}`)];
+    const chosen = picked.filter((c) => testCaseIds.includes(c.id));
+    const names = [
+      ...suites,
+      ...tags.map((tag) => `@${tag}`),
+      // one test says what it is; the codes of several are enough
+      ...(chosen.length === 1
+        ? [`${chosen[0].code} ${chosen[0].title}`]
+        : chosen.map((c) => c.code)),
+    ];
     const more = names.length - NAMES_SHOWN;
     const started = await this.ci.trigger(
       projectId,
@@ -106,6 +119,8 @@ export class CiSelectionService {
         description: [
           suites.length && `Suites: ${suites.join(', ')}`,
           tags.length && `Tags: ${tags.join(', ')}`,
+          chosen.length &&
+            `Tests: ${chosen.map((c) => `${c.code} ${c.title}`).join(', ')}`,
         ]
           .filter(Boolean)
           .join(' · ')

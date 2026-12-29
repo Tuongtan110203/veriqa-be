@@ -91,9 +91,21 @@ export class TriggerCiDto {
   tags?: string[];
 
   @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Run these automated test cases (together with suiteIds and tags: the union)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  testCaseIds?: string[];
+
+  @ApiPropertyOptional({
     example: '@visual',
     description:
-      'Run every test with this tag: in the code (also without a test case in Veriqa) or on its test case. Not together with suiteIds or tags.',
+      'Run every test with this tag: in the code (also without a test case in Veriqa) or on its test case. Not together with suiteIds, tags or testCaseIds.',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
