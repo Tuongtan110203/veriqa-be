@@ -1,6 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsString, Matches, MaxLength, ValidateIf } from 'class-validator';
+import {
+  IsBoolean,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -29,4 +35,13 @@ export class ConnectSlackDto {
   @IsString()
   @MaxLength(80)
   channel?: string;
+}
+
+export class SlackSettingsDto {
+  @ApiProperty({
+    example: true,
+    description: 'true = passed and failed runs, false = failed runs only',
+  })
+  @IsBoolean()
+  notifyAll!: boolean;
 }

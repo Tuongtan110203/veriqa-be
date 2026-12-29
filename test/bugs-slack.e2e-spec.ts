@@ -623,6 +623,106 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
     expect(slack.sent).toHaveLength(0);
   });
 
+  it('posts passed runs too when the workspace asks for all of them', async () => {
+    const c = await setup();
+    const member = await invite(c.owner, 'mem@veriqa.test', 'member');
+    const url = `/workspaces/${c.owner.workspaceId}/slack`;
+    const set = (body: object, cookie = c.owner.cookie) =>
+      http().patch(url).set('Cookie', cookie).send(body);
+    const connect = () =>
+      http()
+        .put(url)
+        .set('Cookie', c.owner.cookie)
+        .send({ webhookUrl: HOOK })
+        .expect(200);
+
+    const early = await set({ notifyAll: true }).expect(404);
+    expect((early.body as ErrorBody).error.code).toBe('SLACK_NOT_CONNECTED');
+
+    // off until someone switches it on
+    expect((await connect()).body.data.notifyAll).toBe(false);
+    for (const bad of [{}, { notifyAll: 'false' }, { notifyAll: null }])
+      await set(bad).expect(400);
+    await set({ notifyAll: true }, member.cookie).expect(403);
+    const outsider = await signUp('out@veriqa.test', 'Out');
+    await set({ notifyAll: true }, outsider.cookie).expect(404);
+
+    const on = await set({ notifyAll: true }).expect(200);
+    expect(on.body.data).toMatchObject({ connected: true, notifyAll: true });
+    slack.sent.length = 0;
+    const { runId } = await finishRun(c, 'passed');
+    expect(slack.sent).toHaveLength(1);
+    expect(slack.sent[0].text).toContain('Test run passed');
+    expect(slack.sent[0].text).toContain('1 passed · 1 total');
+    expect(slack.sent[0].text).not.toContain('failed');
+    expect(slack.sent[0].text).toContain(`/executions/${runId}`);
+    await finishRun(c, 'failed');
+    expect(slack.sent).toHaveLength(2);
+    expect(slack.sent[1].text).toContain('Test run failed');
+
+    // a new webhook keeps the choice
+    expect((await connect()).body.data.notifyAll).toBe(true);
+
+    await set({ notifyAll: false }).expect(200);
+    slack.sent.length = 0;
+    await finishRun(c, 'passed');
+    expect(slack.sent).toHaveLength(0);
+    await finishRun(c, 'failed');
+    expect(slack.sent).toHaveLength(1);
+  });
+
+  it('posts CI runs by their status: flaky ones as passed, cancelled ones never', async () => {
+    const c = await setup();
+    const url = `/workspaces/${c.owner.workspaceId}/slack`;
+    await http()
+      .put(url)
+      .set('Cookie', c.owner.cookie)
+      .send({ webhookUrl: HOOK })
+      .expect(200);
+    await http()
+      .patch(url)
+      .set('Cookie', c.owner.cookie)
+      .send({ notifyAll: true })
+      .expect(200);
+    const token = await http()
+      .post(`/workspaces/${c.owner.workspaceId}/api-tokens`)
+      .set('Cookie', c.owner.cookie)
+      .send({ name: 'CI', scopes: ['results:write'] })
+      .expect(201);
+    const auth = `Bearer ${token.body.data.token as string}`;
+    const ciRun = async (finish: object) => {
+      const run = await http()
+        .post(`/ingest/projects/${c.projectId}/runs`)
+        .set('Authorization', auth)
+        .send({ name: 'CI', environment: 'staging', branch: 'main' })
+        .expect(201);
+      const runUrl = `/ingest/projects/${c.projectId}/runs/${(run.body.data.runId ?? run.body.data.id) as string}`;
+      await http()
+        .post(`${runUrl}/results`)
+        .set('Authorization', auth)
+        .send({
+          results: [
+            { title: 'x', status: 'passed' },
+            { title: 'y', status: 'flaky' },
+          ],
+        })
+        .expect(201);
+      slack.sent.length = 0;
+      await http()
+        .patch(`${runUrl}/finish`)
+        .set('Authorization', auth)
+        .send(finish)
+        .expect(200);
+      return slack.sent.map((s) => s.text);
+    };
+
+    const [text, ...more] = await ciRun({});
+    expect(more).toEqual([]);
+    expect(text).toContain('Test run passed');
+    expect(text).toContain('1 passed · 1 flaky · 2 total');
+    expect(await ciRun({ status: 'cancelled' })).toEqual([]);
+  });
+
   it('reports a failed CI run', async () => {
     const c = await setup();
     await http()

@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { authConfig, type AuthConfig } from '../../../config/auth.config';
 import { TokenService } from '../../security/token.service';
 import type { Membership } from '../../workspaces/roles';
-import type { ConnectSlackDto } from '../dto/slack.dto';
+import type { ConnectSlackDto, SlackSettingsDto } from '../dto/slack.dto';
 import { IntegrationErrors } from '../integrations.errors';
 import { IntegrationsRepository } from '../repositories/integrations.repository';
 import { SlackClient } from '../slack-client';
@@ -19,6 +19,8 @@ export type FinishedRun = {
   passed: number;
   failed: number;
   blocked: number;
+  flaky: number;
+  untested: number;
 };
 
 /** Slack's mrkdwn control characters — user text must not become links or mentions. */
@@ -47,6 +49,8 @@ export class SlackService {
       lastError: row?.lastError ?? null,
       connectedAt: row?.connectedAt ?? null,
       connectedBy: row?.connectedBy ?? null,
+      /** false = failed runs only */
+      notifyAll: row?.notifyAll ?? false,
     };
   }
 
@@ -62,6 +66,12 @@ export class SlackService {
       userId: m.userId,
     });
     return this.get(m.workspaceId);
+  }
+
+  async update(workspaceId: string, dto: SlackSettingsDto) {
+    if (!(await this.repo.setSlackNotifyAll(workspaceId, dto.notifyAll)))
+      throw IntegrationErrors.slackNotConnected();
+    return this.get(workspaceId);
   }
 
   async test(workspaceId: string) {
@@ -107,27 +117,35 @@ export class SlackService {
     }
   }
 
-  /** Called after a run finishes. Never throws: a Slack problem must not fail the run. */
+  /**
+   * Called after a run finishes: failed runs always, passed ones when the workspace asked for all.
+   * Never throws: a Slack problem must not fail the run.
+   */
   async notifyRunFinished(projectId: string, run: FinishedRun) {
-    if (run.status !== 'failed') return;
+    const failed = run.status === 'failed';
+    // cancelled runs have no result to report
+    if (!failed && run.status !== 'passed') return;
     try {
       const project = await this.repo.findProject(projectId);
       if (!project) return;
       const row = await this.repo.findSlack(project.workspaceId);
-      if (!row?.secret) return;
+      if (!row?.secret || (!failed && !row.notifyAll)) return;
       // Slack alerts are part of the integrations of paid plans
       if (!(await this.plans.hasFeature(project.workspaceId, 'integrations')))
         return;
       const url = `${this.cfg.appUrl.replace(/\/$/, '')}/executions/${run.id}?project=${projectId}`;
       const counts = [
-        `${run.failed} failed`,
+        failed || run.failed ? `${run.failed} failed` : '',
         run.blocked ? `${run.blocked} blocked` : '',
         `${run.passed} passed`,
+        // a green message must not hide these
+        !failed && run.flaky ? `${run.flaky} flaky` : '',
+        !failed && run.untested ? `${run.untested} untested` : '',
         `${run.total} total`,
       ].filter(Boolean);
       const where = [run.environment, run.branch].filter(Boolean).join(' · ');
       const text = [
-        `:red_circle: *Test run failed* — ${escapeSlack(project.name)} (${project.key})`,
+        `${failed ? ':red_circle: *Test run failed*' : ':large_green_circle: *Test run passed*'} — ${escapeSlack(project.name)} (${project.key})`,
         `#${run.number} ${escapeSlack(run.name)}${where ? ` · ${escapeSlack(where)}` : ''}`,
         counts.join(' · '),
         `<${url}|Open in Veriqa>`,

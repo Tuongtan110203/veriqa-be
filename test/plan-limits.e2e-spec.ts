@@ -354,6 +354,7 @@ describe('Hard Plan Limit Enforcement (e2e)', () => {
         'team',
       ],
       ['put', `/workspaces/${ws}/slack`, 'integrations', 'team'],
+      ['patch', `/workspaces/${ws}/slack`, 'integrations', 'team'],
       ['post', `/workspaces/${ws}/github/token`, 'integrations', 'team'],
       ['get', `/workspaces/${ws}/github/repos`, 'integrations', 'team'],
       ['get', `/workspaces/${ws}/notion/pages`, 'integrations', 'team'],

@@ -22,6 +22,7 @@ export class IntegrationsRepository {
         channel: i.externalAccount,
         status: i.status,
         lastError: i.lastError,
+        notifyAll: sql<boolean>`coalesce((${i.config} ->> 'notifyAll')::boolean, false)`,
         connectedAt: i.connectedAt,
         connectedBy: users.name,
       })
@@ -60,6 +61,21 @@ export class IntegrationsRepository {
       .update(i)
       .set({ status: error ? 'error' : 'connected', lastError: error })
       .where(slack(workspaceId));
+  }
+
+  async setSlackNotifyAll(
+    workspaceId: string,
+    notifyAll: boolean,
+    db: Executor = this.db,
+  ) {
+    const rows = await db
+      .update(i)
+      .set({
+        config: sql`${i.config} || jsonb_build_object('notifyAll', ${notifyAll}::boolean)`,
+      })
+      .where(slack(workspaceId))
+      .returning({ id: i.id });
+    return rows.length > 0;
   }
 
   async deleteSlack(workspaceId: string, db: Executor = this.db) {

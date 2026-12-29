@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -22,7 +23,7 @@ import {
   type Membership,
   RequireRole,
 } from '../../workspaces/roles';
-import { ConnectSlackDto } from '../dto/slack.dto';
+import { ConnectSlackDto, SlackSettingsDto } from '../dto/slack.dto';
 import { SlackService } from '../services/slack.service';
 import { RequireFeature } from '../../workspaces/plan-features';
 
@@ -47,6 +48,17 @@ export class SlackController {
   @ApiResponse({ status: 502, description: 'SLACK_DELIVERY_FAILED' })
   connect(@CurrentMembership() m: Membership, @Body() dto: ConnectSlackDto) {
     return this.slack.connect(m, dto);
+  }
+
+  @Patch()
+  @RequireFeature('integrations')
+  @RequireRole('admin')
+  @ApiOperation({
+    summary: 'Choose which finished runs are posted: all or failed (admin+)',
+  })
+  @ApiResponse({ status: 404, description: 'SLACK_NOT_CONNECTED' })
+  update(@CurrentMembership() m: Membership, @Body() dto: SlackSettingsDto) {
+    return this.slack.update(m.workspaceId, dto);
   }
 
   @Post('test')

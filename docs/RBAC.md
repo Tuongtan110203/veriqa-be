@@ -80,7 +80,7 @@ Thứ bậc: **owner > admin > member > viewer**. Không phải thành viên →
 | AI Explorer: chạy, dừng, tạo bug/test từ finding | — | ✓ | ✓ | ✓ |
 | **Tích hợp** | | | | |
 | Xem trạng thái Slack, MCP, GitHub, Notion | ✓ | ✓ | ✓ | ✓ |
-| Kết nối/ngắt Slack, bật/tắt MCP, xem log MCP | — | — | ✓ | ✓ |
+| Kết nối/ngắt Slack, chọn gửi mọi run hay chỉ run lỗi, bật/tắt MCP, xem log MCP | — | — | ✓ | ✓ |
 | Xem danh sách API token | — | ✓ | ✓ | ✓ |
 | Tạo/thu hồi API token | — | — | ✓ | ✓ |
 | Xem Dashboard, Analytics, thông báo, tuỳ chọn thông báo | ✓ | ✓ | ✓ | ✓ |

@@ -187,7 +187,7 @@ export function buildVeriqaKnowledge() {
       ],
       notificationsAndSlack: [
         'In-app bell updates every 30s; per-event email notifications are off by default (Settings -> Notifications).',
-        'Connect Slack webhook in Settings -> Integrations for failed run alerts.',
+        'Connect Slack webhook in Settings -> Integrations for failed run alerts; switch on "Also send passed runs" there to post passed runs too.',
       ],
       securityAndAuth: [
         'Email/password auth with 6-digit OTP email verification, Google & Microsoft OAuth SSO, and optional Cloudflare Turnstile human check on /register and /forgot-password.',
