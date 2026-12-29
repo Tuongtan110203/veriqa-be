@@ -58,7 +58,7 @@ describe('Analytics Overview (e2e)', () => {
     const runRes = await http
       .post(`/ingest/projects/${projectId}/runs`)
       .set('Authorization', bearer)
-      .send({ name: 'Nightly' })
+      .send({ name: 'Nightly', build: '#86' })
       .expect(201);
     const runId = runRes.body.data.id as string;
 
@@ -85,6 +85,8 @@ describe('Analytics Overview (e2e)', () => {
     expect(liveOverview.body.data.summary.automationRate).toBe(50);
     expect(liveOverview.body.data.summary.activeRuns).toBe(1);
     expect(liveOverview.body.data.liveRuns).toHaveLength(1);
+    // the number of the CI run is part of the run's title
+    expect(liveOverview.body.data.liveRuns[0].build).toBe('#86');
     expect(liveOverview.body.data.projects).toHaveLength(1);
     expect(liveOverview.body.data.trends.length).toBeGreaterThanOrEqual(1);
 
@@ -103,6 +105,7 @@ describe('Analytics Overview (e2e)', () => {
       .expect(200);
 
     expect(afterOverview.body.data.liveRuns).toHaveLength(0);
+    expect(afterOverview.body.data.recentRuns[0].build).toBe('#86');
     expect(afterOverview.body.data.summary.failedRuns).toBe(1);
     expect(afterOverview.body.data.summary.passRate).toBe(66.7);
     expect(afterOverview.body.data.distribution.passed).toBe(2);
