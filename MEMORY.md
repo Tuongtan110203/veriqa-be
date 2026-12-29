@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Slack run message names every kind of result** (user's call): failed, blocked, passed, flaky, skipped, retest, quarantined, untested; zeros are left out and the rest adds up to the total.
+- 2026-12-29 — **One title for every CI run: `Admin login #86 - 2026-12-29, 10:08`** (user's call; #86 = the CI's run number). Only shown that way (FE `formatRunTitle`, viewer's time zone); the stored name stays bare, so emails and Slack do not have it.
 - 2026-12-29 — **Schedules run suites and folders** (user's call; `0052`, dev + test: `test_schedules.suite_ids`). One choice per schedule: workflow default, suites (sub-suites included) or `grep`; both → 400 `TEST_SCHEDULE_ONE_SELECTION`.
   Tests are picked when the run starts (`CiSelectionService.trigger`, as Run on GitHub CI). No foreign key on purpose: suites deleted since → `CI_SELECTION_EMPTY` on the schedule, never "run everything". Not tried against real GitHub.
 - 2026-12-29 — **Test report: "Send it" = passed or failed | only when something fails** (user's call; `0053`, dev + test: `test_reports.only_failures`, off by default, as it always was). A report left out sets `skipped_at`, where the next one starts.
