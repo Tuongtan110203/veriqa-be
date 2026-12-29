@@ -204,6 +204,10 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - 2026-12-29 — **Run on GitHub CI: "By tag"**, picked from a list, also in Schedules (user's call; no migration). `codeTag` on `POST …/ci-connection/trigger` = tests with the tag in the code **or** on their test case (Savoy: `automated` exists only
   in Veriqa, `@visual` only in the code). Whole tag, never a title (a title filter once ran real e2e tests on Savoy staging); with suites or `tags` → 400 `CI_SELECTION_MIXED`. A schedule whose `grep` is one `@tag` goes the same way, any other text stays a pattern.
   `GET …/ci-connection/tags` = tags of automated cases + tags runs were started for in 90 days (read from the run description, `TAG_NOTE`). FE `shared/tag-picker.tsx`. Not in the MCP tool.
+- 2026-12-29 — **Slack bot that answers and runs tests: a service of its own** (user's plan). Built 2026-12-29 in `D:\Veriqa\veriqa-slack-bot` (Node 24, no build step, own README; never connected to a real Slack yet). It starts nothing until the deployed MCP knows `suites` in `trigger_ci`. Rules: no @mention, it answers in the channel that gets the pass/fail messages; runs go through
+  the Veriqa MCP only; the user confirms with yes/no, anyone else's run waits for the user's approval; AI = vcodex with a key other than the BE's; first on the user's machine, later on the VPS. It reads a clean clone of the tests repository.
+- 2026-12-29 — **MCP `runs trigger_ci` takes `suites` and `tags`** (names or ids; no migration) and returns the run number. It goes through `CiSelectionService` like Run on GitHub CI. Anything it cannot use (unknown or ambiguous
+  suite, empty list, `tests`, `all`) is an error, never the workflow's default tests. Clients must reconnect to see the new arguments. Not tried against real GitHub.
 - 2026-12-29 — **CI attachments without a file extension are accepted** (`testInfo.attach('Failure Screenshot', {body})` got 400): `nameWithExtension` (`storage/file-types.ts`) tells the type from the first bytes and adds the extension;
   text goes by the claimed type and is served as text. HTML, SVG and unknown content are still refused. CI uploads only.
 - 2026-12-29 — **Slack run message names every kind of result** (user's call): failed, blocked, passed, flaky, skipped, retest, quarantined, untested; zeros are left out and the rest adds up to the total.
@@ -786,6 +790,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
   depends on the random order of case numbers), `bugs-slack` (1).
+  2026-12-29 full run (495 tests, 16 red, all on the old code too): also `requirements` and `ai-unconfigured` "AI status", `mcp` "manages suites…"; `executions` "marks steps" is red or green at random (takes the first result, order is random).
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

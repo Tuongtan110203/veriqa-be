@@ -207,13 +207,17 @@ export class McpLookupService {
     return (await this.failures.getByNumber(projectId, codeNumber(trimmed))).id;
   }
 
-  async tagId(projectId: string, ref: string) {
+  async tag(projectId: string, ref: string) {
     const wanted = ref.trim().replace(/^[#@]/, '').toLowerCase();
     const found = (await this.cases.tagList(projectId)).find(
       (t) => t.id === wanted || t.name.toLowerCase() === wanted,
     );
     if (!found) throw TestManagementErrors.tagNotFound();
-    return found.id;
+    return found;
+  }
+
+  async tagId(projectId: string, ref: string) {
+    return (await this.tag(projectId, ref)).id;
   }
 
   /** Validate input against the same rules as the REST API. */

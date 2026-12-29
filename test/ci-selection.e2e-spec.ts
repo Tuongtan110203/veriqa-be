@@ -612,4 +612,153 @@ describe('Running chosen suites in CI (e2e)', () => {
     const res = await trigger({ suiteIds: [suite('Fees')] }).expect(404);
     expect(res.body.error.code).toBe('CI_NOT_CONNECTED');
   });
+
+  describe('through the MCP server', () => {
+    async function connect(scopes = ['mcp:run'], opts: { ci?: boolean } = {}) {
+      const base = await start(opts);
+      await ctx
+        .http()
+        .patch(`/workspaces/${base.owner.workspaceId}/mcp`)
+        .set('Cookie', base.owner.cookie)
+        .send({ enabled: true, permission: 'write' })
+        .expect(200);
+      const created = await base
+        .post(`/workspaces/${base.owner.workspaceId}/api-tokens`, {
+          name: 'Slack bot',
+          scopes,
+        })
+        .expect(201);
+      const run = async (args: object) => {
+        const res = await ctx
+          .http()
+          .post('/mcp')
+          .set('Authorization', `Bearer ${created.body.data.token as string}`)
+          .set('Accept', 'application/json, text/event-stream')
+          .send({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'runs', arguments: { project: 'SD', ...args } },
+          })
+          .expect(200);
+        const { isError, content } = res.body.result as {
+          isError?: boolean;
+          content: { text: string }[];
+        };
+        const text = content[0].text;
+        return {
+          text,
+          data: (isError ? null : JSON.parse(text)) as Record<
+            string,
+            unknown
+          > | null,
+        };
+      };
+      const trigger = (args: object = {}) =>
+        run({ command: 'trigger_ci', ...args });
+      return { ...base, run, trigger };
+    }
+
+    it('starts only the named suite and returns a run that can be read', async () => {
+      const { trigger, run } = await connect();
+      const { data } = await trigger({ suites: ['login'], branch: 'develop' });
+      expect(data).toMatchObject({
+        triggered: true,
+        branch: 'develop',
+        name: 'Login',
+        tests: 2,
+        manual: 0,
+      });
+      expect(github.sent).toHaveLength(1);
+      expect(github.sent[0].ref).toBe('develop');
+      expect(picks('TC01: Signs in')).toBe(true);
+      expect(picks('Fees - Verify Cards @Tb25fe401')).toBe(false);
+
+      const read = await run({ command: 'get', run: String(data!.run) });
+      expect(read.data).toMatchObject({ id: data!.runId, status: 'queued' });
+    });
+
+    it('takes suite ids, folders, repeated names and tags', async () => {
+      const { trigger, suite, at, post, get } = await connect();
+      expect(
+        (await trigger({ suites: [suite('Fees'), 'Fees'] })).data,
+      ).toMatchObject({ name: 'Fees', tests: 1 });
+      expect((await trigger({ suites: ['Client'] })).data).toMatchObject({
+        tests: 3,
+      });
+
+      const cases = await get<{ id: string; title: string }[]>(
+        `${at}/test-cases`,
+      );
+      await post(`${at}/test-cases/bulk`, {
+        ids: [cases.find((c) => c.title === 'TC02: Signs out')!.id],
+        patch: { addTags: ['smoke'] },
+      }).expect(200);
+      expect((await trigger({ tags: ['@Smoke'] })).data).toMatchObject({
+        name: '@smoke',
+        tests: 1,
+      });
+      expect(
+        (await trigger({ suites: ['Fees'], tags: ['smoke'] })).data,
+      ).toMatchObject({ tests: 2 });
+    });
+
+    it('without a choice runs what the workflow runs by default', async () => {
+      const { trigger } = await connect();
+      expect((await trigger()).data).toMatchObject({ branch: 'main' });
+      expect(github.sent).toEqual([{ ref: 'main', inputs: undefined }]);
+    });
+
+    it('never falls back to the default tests when the choice cannot be used', async () => {
+      const { trigger, at, post } = await connect();
+      await post(`${at}/suites`, { name: 'By hand' }).expect(201);
+      await post(`${at}/suites`, { name: 'Login' }).expect(201);
+      for (const [args, error] of [
+        [{ suites: ['Nope'] }, /^SUITE_NOT_FOUND/],
+        [{ suites: ['Login'] }, /id/], // two suites have this name
+        [{ suites: ['none'] }, /^VALIDATION_FAILED/],
+        [{ suites: [] }, /^VALIDATION_FAILED/],
+        [{ tags: [] }, /^VALIDATION_FAILED/],
+        [{ tags: ['nope'] }, /^TAG_NOT_FOUND/],
+        [{ suites: ['Fees'], tags: ['nope'] }, /^TAG_NOT_FOUND/],
+        [{ tests: ['SD1'] }, /^VALIDATION_FAILED/],
+        [{ all: true }, /^VALIDATION_FAILED/],
+        [{ suites: ['By hand'] }, /^CI_SELECTION_EMPTY/],
+      ] as [object, RegExp][]) {
+        const res = await trigger(args);
+        expect(res.data).toBeNull();
+        expect(res.text).toMatch(error);
+      }
+      expect(github.sent).toEqual([]);
+    });
+
+    it('does not find a suite of another project', async () => {
+      const { trigger, post, owner } = await connect();
+      const other = await post(`/workspaces/${owner.workspaceId}/projects`, {
+        name: 'Other',
+        key: 'OT',
+      }).expect(201);
+      const foreign = await post(
+        `/projects/${other.body.data.id as string}/suites`,
+        { name: 'Secret' },
+      ).expect(201);
+      for (const ref of ['Secret', foreign.body.data.id as string])
+        expect((await trigger({ suites: [ref] })).text).toMatch(
+          /^SUITE_NOT_FOUND/,
+        );
+      expect(github.sent).toEqual([]);
+    });
+
+    it('refuses a read-only token and a project without CI', async () => {
+      const reader = await connect(['mcp:read']);
+      expect((await reader.trigger({ suites: ['Fees'] })).data).toBeNull();
+      expect(github.sent).toEqual([]);
+
+      await ctx.reset();
+      const { trigger } = await connect(['mcp:run'], { ci: false });
+      expect((await trigger({ suites: ['Fees'] })).text).toMatch(
+        /^CI_NOT_CONNECTED/,
+      );
+    });
+  });
 });

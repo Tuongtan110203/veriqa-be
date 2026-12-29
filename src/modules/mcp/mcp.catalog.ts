@@ -137,7 +137,7 @@ export const MCP_TOOLS = [
       w('delete', 'Delete a run (its creator or an admin).'),
       x(
         'trigger_ci',
-        "Start the project's GitHub Actions workflow. Ask the user to confirm first.",
+        "Start the project's GitHub Actions workflow, for chosen `suites` or `tags` or its default tests. Ask the user to confirm first.",
       ),
     ],
   },

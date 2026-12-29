@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { environment, runKind, runStatus } from '../../../db/schema';
+import { TriggerCiDto } from '../../executions/dto/ci-connection.dto';
 import {
   BulkUpdateResultsDto,
   CommentDto,
@@ -15,7 +16,7 @@ import {
 } from '../../executions/dto/runs.dto';
 import { ExecutionErrors } from '../../executions/executions.errors';
 import { RUN_GROUPS } from '../../executions/repositories/runs.repository';
-import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { CiSelectionService } from '../../executions/services/ci-selection.service';
 import { EvidenceService } from '../../executions/services/evidence.service';
 import { ResultsService } from '../../executions/services/results.service';
 import { RunsService } from '../../executions/services/runs.service';
@@ -82,7 +83,7 @@ export class McpRunTools {
     private readonly evidence: EvidenceService,
     private readonly failures: FailureAnalysisService,
     private readonly flaky: FlakyService,
-    private readonly ci: CiConnectionsService,
+    private readonly ci: CiSelectionService,
     private readonly find: McpLookupService,
   ) {}
 
@@ -124,7 +125,22 @@ export class McpRunTools {
           .array(z.string().max(120))
           .max(200)
           .optional()
-          .describe(d('create', 'Suite names or ids (with their sub-suites)')),
+          .describe(
+            d(
+              'create|trigger_ci',
+              'Suite names or ids (with their sub-suites). trigger_ci runs only their automated tests',
+            ),
+          ),
+        tags: z
+          .array(z.string().max(40))
+          .max(20)
+          .optional()
+          .describe(
+            d(
+              'trigger_ci',
+              'Run the automated tests with any of these tags. Without suites and tags the workflow runs its default tests',
+            ),
+          ),
         all: z
           .boolean()
           .optional()
@@ -335,14 +351,43 @@ export class McpRunTools {
         trigger_ci: async (a) => {
           const p = await this.find.project(ctx, a.project);
           this.find.writable(ctx, p);
-          const out = await this.ci.trigger(
+          // a choice that cannot be used must never start the workflow's default tests instead
+          if (a.tests || a.all !== undefined)
+            throw invalid(
+              'trigger_ci takes `suites` and `tags`, not `tests` or `all`.',
+            );
+          if (a.suites?.length === 0 || a.tags?.length === 0)
+            throw invalid(
+              '`suites` and `tags` cannot be empty: leave them out to run what the workflow runs by default.',
+            );
+          const suiteIds: string[] = [];
+          for (const s of a.suites ?? []) {
+            const id = await this.find.suiteId(p.id, s);
+            if (!id) throw invalid('trigger_ci needs a suite, not "none".');
+            suiteIds.push(id);
+          }
+          const tags: string[] = [];
+          for (const t of a.tags ?? [])
+            tags.push((await this.find.tag(p.id, t)).name);
+          const { runId, ...started } = await this.ci.trigger(
+            {
+              workspaceId: ctx.membership.workspaceId,
+              userId: ctx.membership.userId,
+            },
             p.id,
-            { branch: a.branch?.trim() || undefined },
-            ctx.membership.userId,
+            await this.find.dto(
+              TriggerCiDto,
+              defined({
+                branch: a.branch?.trim() || undefined,
+                suiteIds: suiteIds.length ? [...new Set(suiteIds)] : undefined,
+                tags: tags.length ? [...new Set(tags)] : undefined,
+              }),
+            ),
           );
+          const run = await this.runs.get(p.id, runId);
           return {
-            data: out,
-            detail: `${p.key}: ${out.workflowId} on ${out.branch}`,
+            data: { ...started, runId, run: run.number, name: run.name },
+            detail: `${p.key}: run #${run.number} ${run.name} on ${started.branch}`,
           };
         },
       },
