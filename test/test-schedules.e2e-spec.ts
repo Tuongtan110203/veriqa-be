@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { grepForTag } from '../src/modules/executions/ci-selection';
 import { GithubCiClient } from '../src/modules/executions/github-ci-client';
 import { SlackClient } from '../src/modules/integrations/slack-client';
 import { ScheduleClockService } from '../src/modules/test-schedules/services/schedule-clock.service';
@@ -390,7 +391,10 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     await Promise.all([clock.tick(), clock.tick()]);
     await clock.tick();
     expect(github.dispatches).toEqual([
-      { ref: 'develop', inputs: { grep: '@smoke', run_name: NIGHTLY.name } },
+      {
+        ref: 'develop',
+        inputs: { grep: grepForTag('smoke'), run_name: NIGHTLY.name },
+      },
     ]);
     const [s] = (await as(c.dev).get(c.schedules)).body.data;
     expect(Date.parse(s.nextRunAt)).toBeGreaterThan(Date.now());
@@ -514,6 +518,32 @@ describe('Scheduled test runs and the test report (e2e)', () => {
       suites: [],
       lastError: 'This selection has no automated test cases.',
     });
+  });
+
+  it('runs a tag in the code and on test cases, and a pattern as it was written', async () => {
+    const c = await setup();
+    const base = c.schedules.replace('/test-schedules', '');
+    const made = await as(c.dev)
+      .post(`${base}/test-cases`, {
+        title: 'Pays by card',
+        automated: true,
+        tags: ['smoke'],
+      })
+      .expect(201);
+    const { id } = (
+      await as(c.dev).post(c.schedules, { ...NIGHTLY, grep: '@Smoke' })
+    ).body.data;
+    const one = `${c.schedules}/${id}`;
+    await as(c.dev).post(`${one}/run`).expect(200);
+    const sent = () => new RegExp(github.dispatches.at(-1)!.inputs!.grep, 'i');
+    expect(sent().test(`x @${made.body.data.code}`)).toBe(true);
+    expect(sent().test('x @smoke')).toBe(true);
+    expect(sent().test('x @smoke-later')).toBe(false);
+    for (const grep of ['checkout', '@smoke|@cart']) {
+      await as(c.dev).patch(one, { grep }).expect(200);
+      await as(c.dev).post(`${one}/run`).expect(200);
+      expect(github.dispatches.at(-1)!.inputs!.grep).toBe(grep);
+    }
   });
 
   it('skips what is switched off, too late, archived, or no longer in the plan', async () => {

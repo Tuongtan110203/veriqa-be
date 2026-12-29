@@ -1,16 +1,20 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { TestomatImportService } from '../../test-management/services/testomat-import.service';
 import type { Executor } from '../../../db/database.module';
 import {
   grepFor,
   grepForTag,
   MAX_GREP,
+  ONE_TAG,
   testomatIdIn,
   withoutTags,
 } from '../ci-selection';
 import type { TriggerCiDto } from '../dto/ci-connection.dto';
 import { ExecutionErrors } from '../executions.errors';
-import { CiSelectionRepository } from '../repositories/ci-selection.repository';
+import {
+  CiSelectionRepository,
+  TAG_NOTE,
+} from '../repositories/ci-selection.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { CiConnectionsService } from './ci-connections.service';
 
@@ -19,6 +23,8 @@ const NAMES_SHOWN = 3;
 /** Runs chosen suites and tags in CI, and finds the test cases of results that come back. */
 @Injectable()
 export class CiSelectionService {
+  private readonly log = new Logger(CiSelectionService.name);
+
   constructor(
     private readonly ci: CiConnectionsService,
     private readonly runs: RunsRepository,
@@ -39,15 +45,16 @@ export class CiSelectionService {
     if (codeTag) {
       if (suiteIds.length || tags.length)
         throw ExecutionErrors.ciSelectionMixed();
+      const grep = await this.grepOfTag(by.workspaceId, projectId, codeTag);
       return this.ci.trigger(
         projectId,
         dto,
         by.userId,
-        { grep: grepForTag(codeTag) },
+        { grep },
         {
           trigger: 'ci',
           name: `@${codeTag}`,
-          description: `Tag in the code: @${codeTag}`,
+          description: `${TAG_NOTE}${codeTag}`,
           ...as,
         },
       );
@@ -111,6 +118,58 @@ export class CiSelectionService {
       tests: tests.length,
       manual: picked.length - tests.length,
     };
+  }
+
+  /** Tags to choose from: those of automated cases (how many have it), then others that runs were started for. */
+  async tags(projectId: string) {
+    const [ofCases, used] = await Promise.all([
+      this.repo.caseTags(projectId),
+      this.repo.usedTags(projectId),
+    ]);
+    const known = new Set(ofCases.map((t) => t.name.toLowerCase()));
+    const others = new Map(
+      used
+        .filter((name) => ONE_TAG.test(name) && !known.has(name.toLowerCase()))
+        .map((name) => [name.toLowerCase(), { name, tests: null }]),
+    );
+    return [
+      ...ofCases.filter((t) => ONE_TAG.test(t.name)),
+      ...others.values(),
+    ].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The tests with the tag in the code, and those whose test case has it. */
+  private async grepOfTag(workspaceId: string, projectId: string, tag: string) {
+    if (!(await this.ci.get(projectId))) throw ExecutionErrors.ciNotConnected();
+    const ids = (await this.runs.pickCases(projectId, { tags: [tag] })).map(
+      (c) => c.id,
+    );
+    const read = async () =>
+      ids.length
+        ? (await this.repo.casesByIds(projectId, ids)).filter(
+            (c) => c.automated,
+          )
+        : [];
+    let cases = await read();
+    const automated = cases.map((c) => c.id);
+    // the tag in the code works without Testomat.io: its being away must not stop a nightly run
+    const learned =
+      automated.length > 0 &&
+      (await this.testomat
+        .identifyTests(workspaceId, projectId, automated)
+        .catch((e: Error) => {
+          this.log.warn(`Test ids not read from Testomat.io — ${e.message}`);
+          return false;
+        }));
+    if (learned) cases = await read();
+
+    const ofCases = cases.length ? grepFor(cases) : '';
+    if (ofCases.length > MAX_GREP) throw ExecutionErrors.ciSelectionTooLarge();
+    const grep = [/\s/.test(tag) ? '' : grepForTag(tag), ofCases]
+      .filter(Boolean)
+      .join('|');
+    if (!grep) throw ExecutionErrors.ciSelectionEmpty();
+    return grep;
   }
 
   /** The case of each result title that names a Testomat.io test; a title two cases share finds none. */

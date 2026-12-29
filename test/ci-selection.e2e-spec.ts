@@ -460,7 +460,7 @@ describe('Running chosen suites in CI (e2e)', () => {
       '',
       '@',
       '  ',
-      'a b',
+      '@a @b',
       '@a|@b',
       '.*',
       'x'.repeat(61),
@@ -480,6 +480,93 @@ describe('Running chosen suites in CI (e2e)', () => {
     ).toBe('WORKFLOW_INPUT_MISSING');
     expect(github.sent).toEqual([]);
     expect(await get(`${at}/runs`)).toHaveLength(2);
+  });
+
+  it('runs a tag of test cases that the code does not know', async () => {
+    const { trigger, get, post, at } = await start();
+    const cases = await get<{ id: string; title: string }[]>(
+      `${at}/test-cases`,
+    );
+    const tag = (title: string, addTags: string[]) =>
+      post(`${at}/test-cases/bulk`, {
+        ids: [cases.find((c) => c.title === title)!.id],
+        patch: { addTags },
+      }).expect(200);
+    await tag('TC02: Signs out', ['core', 'must run']);
+    await tag('Fees - By hand', ['core', 'on paper']);
+
+    await trigger({ codeTag: '@Core' }).expect(200);
+    expect(picks('TC02: Signs out')).toBe(true);
+    expect(picks('anything @core')).toBe(true);
+    expect(picks('Fees - By hand')).toBe(false);
+    expect(picks('TC01: Signs in')).toBe(false);
+    // no tag in the code has a space
+    await trigger({ codeTag: 'must run' }).expect(200);
+    expect(github.sent[1].inputs!.grep).not.toContain('must run');
+    for (const codeTag of ['on paper', 'not there'])
+      expect((await trigger({ codeTag }).expect(400)).body.error.code).toBe(
+        'CI_SELECTION_EMPTY',
+      );
+  });
+
+  it('starts a tag also when Testomat.io does not answer', async () => {
+    const { trigger, get, post, at } = await start();
+    const [any] = await get<{ id: string }[]>(`${at}/test-cases`);
+    await post(`${at}/test-cases/bulk`, {
+      ids: [any.id],
+      patch: { addTags: ['core'], automated: true },
+    }).expect(200);
+    await ctx.db.execute(sql`update suites set testomat_id = null`);
+    await ctx.db.execute(
+      sql`update test_cases set external_source = null, external_key = null, testomat_suite_id = null`,
+    );
+    const { listSuites } = testomat;
+    testomat.listSuites = () => Promise.reject(new Error('down'));
+    try {
+      await trigger({ codeTag: 'core' }).expect(200);
+    } finally {
+      testomat.listSuites = listSuites;
+    }
+    expect(picks('x @core')).toBe(true);
+  });
+
+  it('lists the tags of automated cases and those runs were started for', async () => {
+    const { trigger, get, post, at } = await start();
+    const cases = await get<{ id: string; title: string }[]>(
+      `${at}/test-cases`,
+    );
+    const tag = (title: string, addTags: string[]) =>
+      post(`${at}/test-cases/bulk`, {
+        ids: cases.filter((c) => c.title === title).map((c) => c.id),
+        patch: { addTags },
+      }).expect(200);
+    await tag('TC01: Signs in', ['smoke']); // one automated, one by hand
+    await tag('Fees - By hand', ['paper']);
+    const list = () => get(`${at}/ci-connection/tags`);
+    expect(await list()).toEqual([{ name: 'smoke', tests: 1 }]);
+
+    for (const codeTag of ['visual', 'Smoke', 'typo'])
+      await trigger({ codeTag }).expect(200);
+    // a run that found nothing teaches no tag
+    expect(await list()).toEqual([{ name: 'smoke', tests: 1 }]);
+    await ctx.db.execute(
+      sql`update test_runs set total = 3 where name <> '@typo'`,
+    );
+    expect(await list()).toEqual([
+      { name: 'smoke', tests: 1 },
+      { name: 'visual', tests: null },
+    ]);
+    await ctx.db.execute(
+      sql`update test_runs set created_at = now() - interval '91 days'`,
+    );
+    expect(await list()).toEqual([{ name: 'smoke', tests: 1 }]);
+
+    const outsider = await ctx.signUp('Out', 'out@veriqa.test');
+    await ctx
+      .http()
+      .get(`${at}/ci-connection/tags`)
+      .set('Cookie', outsider.cookie)
+      .expect(404);
   });
 
   it('starts a workflow that cannot take the name of the run', async () => {

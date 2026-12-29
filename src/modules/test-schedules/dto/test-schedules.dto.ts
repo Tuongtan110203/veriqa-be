@@ -76,7 +76,7 @@ export class CreateTestScheduleDto extends WhenDto {
     nullable: true,
     example: '@smoke',
     description:
-      'Only tests whose title or tag matches (the workflow input `grep`); null = all',
+      'One tag ("@smoke"): the tests that have it in the code or on their test case. Anything else: tests whose title or tag matches the pattern. null = all',
   })
   @IsOptional()
   @Transform(trimOrNull)

@@ -81,6 +81,10 @@ function pattern(tests: SelectedTest[], kept = Infinity): string {
   ].join('|');
 }
 
+/** One tag, with or without the @. A tag of Veriqa may have spaces, one in the code never does. */
+export const ONE_TAG =
+  /^@?[\p{L}\p{N}_](?:[\p{L}\p{N}_.:/ -]{0,58}[\p{L}\p{N}_.:/-])?$/u;
+
 /** Every test with this tag in the code: "visual" finds @visual, not @visual-draft nor a title with the word. */
 export const grepForTag = (tag: string) =>
   // Playwright reads the pattern without the unicode flag, so accented letters are a range

@@ -98,6 +98,16 @@ export class CiConnectionsController {
     return this.service.listBranches(projectId);
   }
 
+  @Get('tags')
+  @RequireFeature('integrations')
+  @ApiOperation({
+    summary:
+      'Tags to run in CI: those of automated test cases (tests = how many have it) and those runs were started for in the last 90 days (tests = null)',
+  })
+  listTags(@Param('projectId') projectId: string) {
+    return this.selection.tags(projectId);
+  }
+
   @Get('runs')
   @RequireFeature('integrations')
   @ApiOperation({
@@ -114,7 +124,7 @@ export class CiConnectionsController {
   @RequireRole('member')
   @ApiOperation({
     summary:
-      'Dispatch the GitHub Actions Playwright workflow, for chosen suites, for a tag in the code, or as it is (member+)',
+      'Dispatch the GitHub Actions Playwright workflow, for chosen suites, for a tag, or as it is (member+)',
   })
   @ApiResponse({
     status: 400,

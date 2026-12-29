@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ONE_TAG } from '../../executions/ci-selection';
 import { ExecutionErrors } from '../../executions/executions.errors';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
 import { CiSelectionService } from '../../executions/services/ci-selection.service';
@@ -170,16 +171,19 @@ export class TestSchedulesService {
   }
 
   private async dispatch(schedule: Startable, userId?: string) {
-    const { projectId, suiteIds } = schedule;
+    const { projectId, suiteIds, grep } = schedule;
+    // "@smoke" is a tag, as in Run on GitHub CI; anything else is a pattern of their own
+    const codeTag =
+      grep?.startsWith('@') && ONE_TAG.test(grep) ? grep.slice(1) : undefined;
     const branch = schedule.branch ?? undefined;
     const as = { trigger: 'schedule' as const, name: schedule.name };
-    if (!suiteIds.length)
+    if (!suiteIds.length && !codeTag)
       return this.ci.trigger(
         projectId,
         { branch },
         userId,
         // only sent when set: a workflow without this input refuses it
-        schedule.grep ? { grep: schedule.grep } : undefined,
+        grep ? { grep } : undefined,
         as,
       );
     const project = await this.projects.findById(projectId);
@@ -187,7 +191,7 @@ export class TestSchedulesService {
     return this.selection.trigger(
       { workspaceId: project.workspaceId, userId },
       projectId,
-      { branch, suiteIds },
+      { branch, suiteIds, codeTag },
       as,
     );
   }
