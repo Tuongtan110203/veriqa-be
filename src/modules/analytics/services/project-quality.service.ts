@@ -1,8 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import type { LooseKind } from '../dto/analytics.dto';
 import { ProjectQualityRepository } from '../repositories/project-quality.repository';
 
 const DEFAULT_DAYS = 30;
 const LIST = 5;
+const LOOSE_LIST = 200;
+
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 86_400_000).toISOString();
 
 type Counts = {
   passed: number;
@@ -22,7 +27,7 @@ export class ProjectQualityService {
   constructor(private readonly repo: ProjectQualityRepository) {}
 
   async quality(projectId: string, days = DEFAULT_DAYS) {
-    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const since = daysAgo(days);
     const [suites, cases, results, failing] = await Promise.all([
       this.repo.suites(projectId),
       this.repo.casesBySuite(projectId),
@@ -80,20 +85,49 @@ export class ProjectQualityService {
       ),
     );
     // CI tests that name no test case: listed too, so the rows add up to the results of the page
-    const loose = results.find((r) => !r.linked);
+    const loose = results.find((r) => !r.linked && !r.setup);
     if (loose) {
       rows.push(
         row(null, 'no_test_case', { testCases: 0, automated: 0 }, loose),
       );
     }
 
+    const { passed, failed, flaky, blocked } =
+      results.find((r) => r.setup) ?? NO_RESULTS;
+
     return {
       days,
+      // sign-in and the like, run before the tests: in no other number of the page
+      setup: {
+        executed: passed + failed + flaky + blocked,
+        passed,
+        failed,
+        flaky,
+        blocked,
+      },
       suites: rows,
       topFailing: failing.map((f) => ({
         ...f,
         failRate: pct(f.failures, f.executed) ?? 0,
       })),
+    };
+  }
+
+  /** Which tests the results without a test case are, or which setup steps ran. */
+  async loose(
+    projectId: string,
+    kind: LooseKind = 'no_test_case',
+    days = DEFAULT_DAYS,
+  ) {
+    const rows = await this.repo.loose(
+      projectId,
+      daysAgo(days),
+      kind === 'setup',
+      LOOSE_LIST,
+    );
+    return {
+      total: rows[0]?.total ?? 0,
+      tests: rows.map((r) => ({ ...r, total: undefined })),
     };
   }
 }

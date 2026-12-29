@@ -82,7 +82,138 @@ describe('Project quality (e2e)', () => {
   it('is empty for a project without test cases and results', async () => {
     const { get, pid } = await setup();
     const res = await get(`/projects/${pid}/quality`).expect(200);
-    expect(res.body.data).toEqual({ days: 30, suites: [], topFailing: [] });
+    expect(res.body.data).toEqual({
+      days: 30,
+      setup: { executed: 0, passed: 0, failed: 0, flaky: 0, blocked: 0 },
+      suites: [],
+      topFailing: [],
+    });
+    for (const kind of ['setup', 'no_test_case'])
+      expect(
+        (await get(`/projects/${pid}/quality/loose-tests?kind=${kind}`)).body
+          .data,
+      ).toEqual({ total: 0, tests: [] });
+  });
+
+  it('leaves setup steps out of every rate, and lists them apart', async () => {
+    const { owner, get, post, pid, run } = await setup();
+    const own = await post(`/projects/${pid}/test-cases`, { title: 'Sign-in' });
+    const gone = await post(`/projects/${pid}/test-cases`, { title: 'Gone' });
+    await t.db.execute(
+      sql`update test_cases set deleted_at = now() where id = ${gone.id}`,
+    );
+    await run(pid, 2, [
+      [null, 'passed', 'sign in', 'tests/auth.setup.ts'],
+      [null, 'failed', 'sign in', 'D:\\demo\\tests\\auth.setup.ts'],
+      [null, 'flaky', 'clean up', 'tests/db.teardown.mjs'],
+      [null, 'skipped', 'admin', 'tests/admin.setup.js'],
+      [own.id, 'passed', 'has a case', 'tests/own.setup.ts'],
+      [null, 'passed', 'home', 'tests/home.spec.ts'],
+      [null, 'passed', 'setup', 'tests/setup.ts'], // only the name of the file says it is a step
+      [null, 'passed', 'setup page', 'tests/a.setup.spec.ts'],
+      [null, 'passed', 'no file'],
+      [gone.id, 'failed', 'Gone', 'tests/gone.spec.ts'],
+    ]);
+    await run(pid, 1, [[null, 'failed', 'home', 'tests/home.spec.ts']]);
+    await run(pid, 0, [[null, 'passed', 'sign in', 'tests/auth.setup.ts']]);
+    await t.db.execute(sql`
+      update test_runs r set
+        passed = (select count(*) from test_results x where x.run_id = r.id and x.status = 'passed'),
+        failed = (select count(*) from test_results x where x.run_id = r.id and x.status = 'failed'),
+        flaky = (select count(*) from test_results x where x.run_id = r.id and x.status = 'flaky'),
+        skipped = (select count(*) from test_results x where x.run_id = r.id and x.status = 'skipped')`);
+
+    const q = (await get(`/projects/${pid}/quality`).expect(200)).body
+      .data as Quality & { setup: object };
+    expect(q.setup).toEqual({
+      executed: 4,
+      passed: 2,
+      failed: 1,
+      flaky: 1,
+      blocked: 0,
+    });
+    expect(q.suites.find((s) => s.kind === 'no_test_case')).toMatchObject({
+      executed: 6,
+      passed: 4,
+      failed: 2,
+    });
+    expect(q.suites.find((s) => s.kind === 'no_suite')).toMatchObject({
+      executed: 1,
+      passed: 1,
+    });
+    expect(q.topFailing.map((f) => f.title).sort()).toEqual(['Gone', 'home']);
+
+    // 5 passed and 2 failed tests are left
+    const overview = (
+      await get(
+        `/workspaces/${owner.workspaceId}/analytics/overview?projectId=${pid}`,
+      ).expect(200)
+    ).body.data as {
+      summary: { passRate: number; flakyRate: number; totalRuns: number };
+      distribution: object;
+      byKind: { automated: object };
+      trends: { passed: number; failed: number }[];
+      dailyByKind: { automated: { passed: number } }[];
+      projects: { passRate: number }[];
+      topFlaky: unknown[];
+    };
+    expect(overview.summary).toMatchObject({
+      passRate: 71.4,
+      flakyRate: 0,
+      totalRuns: 3,
+    });
+    expect(overview.distribution).toMatchObject({
+      passed: 5,
+      failed: 2,
+      flaky: 0,
+      skipped: 0,
+      executedTotal: 7,
+    });
+    expect(overview.byKind.automated).toMatchObject({ passed: 5, failed: 2 });
+    const sum = (n: number[]) => n.reduce((a, b) => a + b, 0);
+    expect(sum(overview.trends.map((d) => d.passed))).toBe(5);
+    expect(sum(overview.dailyByKind.map((d) => d.automated.passed))).toBe(5);
+    expect(overview.projects[0].passRate).toBe(71.4);
+    expect(overview.topFlaky).toEqual([]);
+
+    // the Projects card says the same; a run of nothing but setup is no point of its line
+    const card = (await get(`/projects/${pid}`).expect(200)).body.data as {
+      passRate: number;
+      passTrend: number[];
+    };
+    expect([card.passRate, card.passTrend]).toEqual([71, [83, 0]]);
+
+    const list = async (query: string) =>
+      (await get(`/projects/${pid}/quality/loose-tests${query}`).expect(200))
+        .body.data as {
+        total: number;
+        tests: Record<string, unknown>[];
+      };
+    const steps = await list('?kind=setup');
+    expect(steps.total).toBe(2);
+    expect(steps.tests[0]).toEqual({
+      title: 'sign in',
+      filePath: 'tests/auth.setup.ts',
+      executed: 3,
+      passed: 2,
+      failed: 1,
+      caseDeleted: false,
+      lastStatus: 'passed',
+      lastRunId: expect.any(String) as string,
+      lastRunNumber: 3,
+    });
+    const loose = await list('');
+    expect(loose.total).toBe(5);
+    expect(loose.tests.slice(0, 2)).toEqual([
+      expect.objectContaining({
+        title: 'home',
+        executed: 2,
+        lastStatus: 'failed',
+        lastRunNumber: 2,
+      }),
+      expect.objectContaining({ title: 'Gone', caseDeleted: true }),
+    ]);
+    expect((await list('?days=1&kind=setup')).tests).toHaveLength(1);
   });
 
   it('gives every suite its test cases, automation and pass rate in the window', async () => {
@@ -267,6 +398,9 @@ describe('Project quality (e2e)', () => {
     for (const days of [1, 90])
       await get(`/projects/${pid}/quality?days=${days}`).expect(200);
     await get(`/projects/${pid}/quality?projectId=${pid}`).expect(400);
+    const list = `/projects/${pid}/quality/loose-tests`;
+    for (const q of ['days=0', 'days=91', 'kind=suite', 'x=1'])
+      await get(`${list}?${q}`).expect(400);
 
     const stranger = await t.signUp('Sam', 'sam@veriqa.test');
     const res = await t
@@ -276,5 +410,7 @@ describe('Project quality (e2e)', () => {
       .expect(404);
     expect(res.body.error.code).toBe('PROJECT_NOT_FOUND');
     await t.http().get(`/projects/${pid}/quality`).expect(401);
+    await t.http().get(list).set('Cookie', stranger.cookie).expect(404);
+    await t.http().get(list).expect(401);
   });
 });

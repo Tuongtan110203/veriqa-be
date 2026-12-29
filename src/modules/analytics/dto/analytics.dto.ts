@@ -15,6 +15,16 @@ export class ProjectQualityQuery {
   days?: number;
 }
 
+export const LOOSE_KINDS = ['no_test_case', 'setup'] as const;
+export type LooseKind = (typeof LOOSE_KINDS)[number];
+
+export class LooseTestsQuery extends ProjectQualityQuery {
+  @ApiPropertyOptional({ enum: LOOSE_KINDS, default: 'no_test_case' })
+  @IsOptional()
+  @IsIn(LOOSE_KINDS)
+  kind?: LooseKind;
+}
+
 export class AnalyticsOverviewQuery extends ProjectQualityQuery {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()

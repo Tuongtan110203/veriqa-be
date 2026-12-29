@@ -12,6 +12,7 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm';
+import { testsOnly } from '../../../common/setup-results';
 import {
   type Database,
   type Executor,
@@ -27,6 +28,9 @@ import {
   workspaceMembers,
 } from '../../../db/schema';
 import type { ProjectRole } from '../../workspaces/roles';
+
+/** What the pass rate is made of; setup steps of CI are not tests. */
+const COUNTERS = sql`${testsOnly('passed', 't')} as passed, ${testsOnly('failed', 't')} as failed, ${testsOnly('flaky', 't')} as flaky, ${testsOnly('blocked', 't')} as blocked`;
 
 export type Project = typeof projects.$inferSelect;
 export type ProjectInsert = typeof projects.$inferInsert;
@@ -72,10 +76,10 @@ export class ProjectsRepository {
       // last 30 days, like Reports & Analytics (the sparkline below shows the last 10 runs)
       passRate: sql<
         number | null
-      >`(select case when coalesce(sum(r.passed + r.failed + r.flaky + r.blocked), 0) = 0 then null else round(sum(r.passed)::numeric * 100 / sum(r.passed + r.failed + r.flaky + r.blocked))::int end from (select passed, failed, flaky, blocked from ${testRuns} r where r.project_id = "projects"."id" and r.created_at > now() - interval '30 days') r)`,
+      >`(select case when coalesce(sum(r.passed + r.failed + r.flaky + r.blocked), 0) = 0 then null else round(sum(r.passed)::numeric * 100 / sum(r.passed + r.failed + r.flaky + r.blocked))::int end from (select ${COUNTERS} from ${testRuns} t where t.project_id = "projects"."id" and t.created_at > now() - interval '30 days') r)`,
       passTrend: sql<
         number[]
-      >`coalesce((select array_agg(pct order by created_at asc) from (select r.created_at, round(r.passed::numeric * 100 / (r.passed + r.failed + r.flaky + r.blocked))::int as pct from ${testRuns} r where r.project_id = "projects"."id" and (r.passed + r.failed + r.flaky + r.blocked) > 0 order by r.created_at desc limit 10) sub), '{}')`,
+      >`coalesce((select array_agg(pct order by created_at asc) from (select r.created_at, round(r.passed::numeric * 100 / (r.passed + r.failed + r.flaky + r.blocked))::int as pct from (select t.created_at, ${COUNTERS} from ${testRuns} t where t.project_id = "projects"."id" order by t.created_at desc limit 30) r where (r.passed + r.failed + r.flaky + r.blocked) > 0 order by r.created_at desc limit 10) sub), '{}')`,
       lastRun: sql<{
         id: string;
         number: number;

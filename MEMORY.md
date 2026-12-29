@@ -199,6 +199,9 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Setup steps of CI are not tests** (user's call; `0054` = one index, dev + test). A result without a test case whose file is `*.setup.ts` / `*.teardown.ts` is left out of every pass rate, chart, suite and ranking
+  (`common/setup-results.ts`; analytics + Projects card). The run keeps it and still fails by it, so the counters in `test_runs` include it: use `testsOnly()` when summing them. `GET …/quality` returns `setup`; `GET …/quality/loose-tests?kind=setup|no_test_case` lists the tests.
+- 2026-12-29 — **Earlier CI results are linked when their test case comes later** (user's call). `ResultLinkingService` runs after a Testomat import and at the end of every CI run: 90 days back, same rules as a new result (code, `@T` tag, imported title).
 - 2026-12-29 — **Visual Regression: search and filters** (user's call; no migration). `GET …/visual` takes `q` (name, test title, `#run`), `source` ci|website, `runId`, `browser`, `viewport`, `sort` newest|name|difference; `meta.counts` = matches per status,
   `meta.pending` stays the whole project. `GET …/visual/filters` = runs (latest 50), browsers, widths. FE `visual-regression/snapshot-filters.tsx`; the list is grouped by run only when sorted by newest.
 - 2026-12-29 — **Run on GitHub CI: "By tag"**, picked from a list, also in Schedules (user's call; no migration). `codeTag` on `POST …/ci-connection/trigger` = tests with the tag in the code **or** on their test case (Savoy: `automated` exists only
@@ -787,7 +790,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0053 (2026-12-29).
+  that lacks migrations the code already has. Dev and test both have 0000–0054 (2026-12-29).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which

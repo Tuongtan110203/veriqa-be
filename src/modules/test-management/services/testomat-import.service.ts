@@ -7,6 +7,7 @@ import type {
   ImportTestomatDto,
   TestomatConnectionDto,
 } from '../dto/testomat.dto';
+import { ImportEvents } from '../import-events';
 import { SuitesRepository } from '../repositories/suites.repository';
 import { TestomatLinksRepository } from '../repositories/testomat-links.repository';
 import { TestomatConnectionRepository } from '../repositories/testomat-connection.repository';
@@ -48,6 +49,7 @@ export class TestomatImportService {
     private readonly planLimits: PlanLimitsService,
     private readonly uow: UnitOfWork,
     private readonly realtime: RealtimeService,
+    private readonly events: ImportEvents,
   ) {}
 
   async getConnection(m: Membership, projectId: string) {
@@ -330,6 +332,8 @@ export class TestomatImportService {
       };
     });
 
+    // results that came in before their test case did
+    await this.events.casesImported(projectId);
     this.realtime.emitToWorkspace(m.workspaceId, 'test_cases', projectId);
     return result;
   }

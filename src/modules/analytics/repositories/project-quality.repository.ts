@@ -1,5 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  type AnyColumn,
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  not,
+  sql,
+} from 'drizzle-orm';
+import { isSetup } from '../../../common/setup-results';
 import {
   type Database,
   type Executor,
@@ -56,13 +69,14 @@ export class ProjectQualityRepository {
       .groupBy(testCases.suiteId);
   }
 
-  /** Executed results per suite; `linked` is false for results without a live test case. */
+  /** Executed results per suite; `linked` is false for results without a live test case, `setup` for steps that are no tests. */
   resultsBySuite(projectId: string, sinceIso: string, db: Executor = this.db) {
     const linked = sql<boolean>`(${testCases.id} is not null)`;
     return db
       .select({
         suiteId: testCases.suiteId,
         linked,
+        setup: isSetup,
         passed: countOf('passed'),
         failed: countOf('failed'),
         flaky: countOf('flaky'),
@@ -78,7 +92,7 @@ export class ProjectQualityRepository {
         ),
       )
       .where(this.inWindow(projectId, sinceIso))
-      .groupBy(testCases.suiteId, linked);
+      .groupBy(testCases.suiteId, linked, isSetup);
   }
 
   /** Tests that failed most often. CI tests without a test case are told apart by title and file. */
@@ -116,10 +130,60 @@ export class ProjectQualityRepository {
           isNull(testCases.deletedAt),
         ),
       )
-      .where(this.inWindow(projectId, sinceIso))
+      .where(and(this.inWindow(projectId, sinceIso), not(isSetup)))
       .groupBy(testCases.id, projects.key, looseTitle, looseFile)
       .having(sql`${failures} > 0`)
       .orderBy(desc(failures), desc(lastFailed))
+      .limit(limit);
+  }
+
+  /** The tests behind the results that belong to no live test case: setup steps, or all the others. */
+  loose(
+    projectId: string,
+    sinceIso: string,
+    setup: boolean,
+    limit: number,
+    db: Executor = this.db,
+  ) {
+    const file = sql<string | null>`${repoPath}`;
+    const latest = <T>(value: SQL | AnyColumn) =>
+      sql<T>`(array_agg(${value} order by ${testRuns.createdAt} desc, ${testResults.id} desc))[1]`;
+    const failed = countOf('failed');
+    return db
+      .select({
+        title: testResults.title,
+        filePath: file,
+        executed: sql<number>`count(*)::int`,
+        passed: countOf('passed'),
+        failed,
+        /** it had a test case, which was deleted */
+        caseDeleted: sql<boolean>`bool_or(${testResults.testCaseId} is not null)`,
+        lastStatus: latest<(typeof EXECUTED)[number]>(
+          sql`${testResults.status}::text`,
+        ),
+        lastRunId: latest<string>(testRuns.id),
+        lastRunNumber: latest<number>(testRuns.number),
+        // before the limit
+        total: sql<number>`count(*) over ()::int`,
+      })
+      .from(testResults)
+      .innerJoin(testRuns, eq(testRuns.id, testResults.runId))
+      .leftJoin(
+        testCases,
+        and(
+          eq(testCases.id, testResults.testCaseId),
+          isNull(testCases.deletedAt),
+        ),
+      )
+      .where(
+        and(
+          this.inWindow(projectId, sinceIso),
+          isNull(testCases.id),
+          setup ? isSetup : not(isSetup),
+        ),
+      )
+      .groupBy(testResults.title, file)
+      .orderBy(desc(failed), desc(sql`count(*)`), asc(testResults.title))
       .limit(limit);
   }
 

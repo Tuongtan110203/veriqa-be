@@ -399,6 +399,48 @@ export class ResultsRepository {
     return rows.map((x) => x.browser!);
   }
 
+  /** Tests of CI runs that found no test case lately, once per name. */
+  looseTests(projectId: string, days: number, db: Executor = this.db) {
+    return db
+      .selectDistinct({ title: t.title, caseCode: t.caseCode })
+      .from(t)
+      .innerJoin(testRuns, eq(testRuns.id, t.runId))
+      .where(
+        and(
+          eq(testRuns.projectId, projectId),
+          eq(testRuns.kind, 'automated'),
+          sql`${testRuns.createdAt} > now() - make_interval(days => ${days}::int)`,
+          isNull(t.testCaseId),
+        ),
+      )
+      .limit(5000);
+  }
+
+  /** Links those results to the cases found for them; returns how many. */
+  async linkLoose(
+    projectId: string,
+    days: number,
+    matches: {
+      title: string;
+      old_code: string | null;
+      case_id: string;
+      code: string;
+      priority: string | null;
+    }[],
+    db: Executor = this.db,
+  ) {
+    const { rowCount } = await db.execute(sql`
+      update test_results r
+      set test_case_id = m.case_id, case_code = m.code, priority = m.priority::priority, updated_at = now()
+      from jsonb_to_recordset(${JSON.stringify(matches)}::jsonb)
+             as m(title text, old_code text, case_id uuid, code text, priority text),
+           test_runs run
+      where run.id = r.run_id and run.project_id = ${projectId} and run.kind = 'automated'
+        and run.created_at > now() - make_interval(days => ${days}::int)
+        and r.test_case_id is null and r.title = m.title and r.case_code is not distinct from m.old_code`);
+    return rowCount ?? 0;
+  }
+
   /** Resolve test_cases by project key-number code (e.g. 'PAY-12' → id) or explicit UUIDs. */
   async resolveCases(
     projectId: string,

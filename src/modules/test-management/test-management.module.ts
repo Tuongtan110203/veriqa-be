@@ -5,6 +5,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { SuitesController } from './controllers/suites.controller';
 import { TestCasesController } from './controllers/test-cases.controller';
 import { TestomatImportController } from './controllers/testomat-import.controller';
+import { ImportEvents } from './import-events';
 import { RevisionsRepository } from './repositories/revisions.repository';
 import { SuitesRepository } from './repositories/suites.repository';
 import { TagsRepository } from './repositories/tags.repository';
@@ -35,10 +36,16 @@ import { FetchTestomatClient, TestomatClient } from './testomat-client';
     SuitesService,
     TestCasesService,
     TestomatImportService,
+    ImportEvents,
     { provide: TestomatClient, useClass: FetchTestomatClient },
   ],
   // Requirements (phase 2) creates cases from accepted AI suggestions and checks linked cases exist.
   // Executions runs chosen cases in CI by their Testomat.io test id.
-  exports: [TestCasesService, SuitesService, TestomatImportService],
+  exports: [
+    TestCasesService,
+    SuitesService,
+    TestomatImportService,
+    ImportEvents,
+  ],
 })
 export class TestManagementModule {}

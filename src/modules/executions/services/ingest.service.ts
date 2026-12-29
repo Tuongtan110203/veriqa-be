@@ -30,6 +30,7 @@ import { RunGroupsRepository } from '../repositories/run-groups.repository';
 import { RunsRepository } from '../repositories/runs.repository';
 import { CiSelectionService } from './ci-selection.service';
 import { EvidenceService, type UploadedFile } from './evidence.service';
+import { ResultLinkingService } from './result-linking.service';
 import { RunEvents } from '../run-events';
 import { NotificationsService } from '../../notifications/services/notifications.service';
 import { RealtimeService } from '../../realtime/realtime.service';
@@ -95,6 +96,7 @@ export class IngestService {
     private readonly plans: PlanLimitsService,
     private readonly failureAuto: FailureAutoService,
     private readonly selection: CiSelectionService,
+    private readonly linking: ResultLinkingService,
   ) {}
 
   async startRun(
@@ -462,6 +464,7 @@ export class IngestService {
 
       return await this.runs.find(projectId, runId, tx);
     });
+    await this.linking.linkQuietly(projectId);
     await this.flaky.recompute(projectId);
     if (!quiet) await this.slack.notifyRunFinished(projectId, finished);
     this.events.ciRunFinished({ projectId, runId, failed: finished.failed });

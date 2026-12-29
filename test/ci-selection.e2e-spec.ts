@@ -466,6 +466,98 @@ describe('Running chosen suites in CI (e2e)', () => {
     for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
     expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
   });
+  it('links earlier results once their test case is there', async () => {
+    const { owner, projectId, at, post, get } = await start();
+    const other = await post(`/workspaces/${owner.workspaceId}/projects`, {
+      name: 'Other',
+      key: 'OT',
+    }).expect(201);
+    const otherId = other.body.data.id as string;
+    let n = 0;
+    const run = async (
+      project: string,
+      daysAgo: number,
+      results: [string, string, string?][],
+    ) => {
+      const [{ id }] = (
+        await ctx.db.execute<{ id: string }>(sql`
+          insert into test_runs (project_id, number, name, kind, status, trigger, environment, created_at)
+          values (${project}, ${++n + 100}, 'Old', 'automated', 'passed', 'ci', 'staging', now() - make_interval(days => ${daysAgo}::int))
+          returning id`)
+      ).rows;
+      for (const [title, status, code] of results)
+        await ctx.db.execute(sql`
+          insert into test_results (run_id, project_id, title, status, case_code, executed_at)
+          values (${id}, ${project}, ${title}, ${status}, ${code ?? null}, now() - make_interval(days => ${daysAgo}::int))`);
+      return id;
+    };
+    const linked = async (runId: string) =>
+      Object.fromEntries(
+        (
+          await ctx.db.execute<{ title: string; case_title: string | null }>(
+            sql`select r.title, c.title as case_title from test_results r left join test_cases c on c.id = r.test_case_id and c.project_id = r.project_id and r.case_code = 'SD' || c.number where r.run_id = ${runId}`,
+          )
+        ).rows.map((r) => [r.title, r.case_title]),
+      );
+    const cases = await get<{ id: string; code: string; title: string }[]>(
+      `${at}/test-cases`,
+    );
+    const signsOut = cases.find((c) => c.title === 'TC02: Signs out')!;
+
+    const recent = await run(projectId, 3, [
+      ['TC01: Signs in @smoke', 'failed'],
+      ['other words @Tb25fe401', 'passed'],
+      ['named by code', 'passed', signsOut.code.toLowerCase()],
+      ['authenticate user', 'passed'],
+    ]);
+    const old = await run(projectId, 91, [['TC01: Signs in', 'passed']]);
+    const foreign = await run(otherId, 3, [['TC01: Signs in', 'passed']]);
+
+    // an import looks at them, also one that brings nothing new
+    await post(`${at}/testomat/import`, { suiteIds: ['folder'] }).expect(200);
+    const all = {
+      'TC01: Signs in @smoke': 'TC01: Signs in',
+      'other words @Tb25fe401': 'Fees - Verify Cards',
+      'named by code': 'TC02: Signs out',
+      'authenticate user': null,
+    };
+    expect(await linked(recent)).toEqual(all);
+    expect(await linked(old)).toEqual({ 'TC01: Signs in': null });
+    expect(await linked(foreign)).toEqual({ 'TC01: Signs in': null });
+    const after = await get<
+      { title: string; automated: boolean; lastResult: string }[]
+    >(`${at}/test-cases`);
+    expect(
+      after.find((c) => c.title === 'TC01: Signs in' && c.automated)!
+        .lastResult,
+    ).toBe('failed');
+
+    // and so does the end of any CI run
+    const late = await run(projectId, 2, [['TC02: Signs out', 'passed']]);
+    const key = await post(`/workspaces/${owner.workspaceId}/api-tokens`, {
+      name: 'CI',
+      scopes: ['results:write'],
+      projectId,
+    }).expect(201);
+    const auth = `Bearer ${key.body.data.token as string}`;
+    const runs = `/ingest/projects/${projectId}/runs`;
+    const opened = await ctx
+      .http()
+      .post(runs)
+      .set('Authorization', auth)
+      .send({ name: 'CI' })
+      .expect(201);
+    await ctx
+      .http()
+      .patch(`${runs}/${opened.body.data.id as string}/finish`)
+      .set('Authorization', auth)
+      .send({})
+      .expect(200);
+    expect(await linked(late)).toEqual({
+      'TC02: Signs out': 'TC02: Signs out',
+    });
+  });
+
 
   it('runs a tag of the code, also when no test case has it', async () => {
     const { trigger, suite, get, at } = await start();

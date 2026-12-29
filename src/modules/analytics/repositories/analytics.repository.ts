@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, not, sql } from 'drizzle-orm';
+import { isSetup, testsOnly } from '../../../common/setup-results';
 import {
   type Database,
   type Executor,
@@ -77,11 +78,11 @@ export class AnalyticsRepository {
         passedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'passed')::int`,
         failedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'failed')::int`,
         activeRuns: sql<number>`count(*) filter (where ${testRuns.status} in ('queued', 'running'))::int`,
-        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
-        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
-        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
-        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
-        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        passed: sql<number>`coalesce(sum(${testsOnly('passed')}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testsOnly('failed')}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testsOnly('skipped')}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testsOnly('flaky')}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testsOnly('blocked')}), 0)::int`,
         retest: sql<number>`coalesce(sum(${testRuns.retest}), 0)::int`,
         untested: sql<number>`coalesce(sum(${testRuns.untested}), 0)::int`,
         avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
@@ -115,11 +116,11 @@ export class AnalyticsRepository {
         totalRuns: sql<number>`count(*)::int`,
         passedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'passed')::int`,
         failedRuns: sql<number>`count(*) filter (where ${testRuns.status} = 'failed')::int`,
-        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
-        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
-        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
-        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
-        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        passed: sql<number>`coalesce(sum(${testsOnly('passed')}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testsOnly('failed')}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testsOnly('skipped')}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testsOnly('flaky')}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testsOnly('blocked')}), 0)::int`,
         retest: sql<number>`coalesce(sum(${testRuns.retest}), 0)::int`,
         avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
       })
@@ -244,11 +245,11 @@ export class AnalyticsRepository {
       .select({
         date: dayExpr,
         runs: sql<number>`count(*)::int`,
-        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
-        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
-        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
-        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
-        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        passed: sql<number>`coalesce(sum(${testsOnly('passed')}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testsOnly('failed')}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testsOnly('skipped')}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testsOnly('flaky')}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testsOnly('blocked')}), 0)::int`,
         avgDurationMs: sql<number>`coalesce(round(avg(${testRuns.durationMs})), 0)::int`,
       })
       .from(testRuns)
@@ -281,11 +282,11 @@ export class AnalyticsRepository {
         date: dayExpr,
         kind: testRuns.kind,
         runs: sql<number>`count(*)::int`,
-        passed: sql<number>`coalesce(sum(${testRuns.passed}), 0)::int`,
-        failed: sql<number>`coalesce(sum(${testRuns.failed}), 0)::int`,
-        skipped: sql<number>`coalesce(sum(${testRuns.skipped}), 0)::int`,
-        flaky: sql<number>`coalesce(sum(${testRuns.flaky}), 0)::int`,
-        blocked: sql<number>`coalesce(sum(${testRuns.blocked}), 0)::int`,
+        passed: sql<number>`coalesce(sum(${testsOnly('passed')}), 0)::int`,
+        failed: sql<number>`coalesce(sum(${testsOnly('failed')}), 0)::int`,
+        skipped: sql<number>`coalesce(sum(${testsOnly('skipped')}), 0)::int`,
+        flaky: sql<number>`coalesce(sum(${testsOnly('flaky')}), 0)::int`,
+        blocked: sql<number>`coalesce(sum(${testsOnly('blocked')}), 0)::int`,
       })
       .from(testRuns)
       .innerJoin(projects, eq(projects.id, testRuns.projectId))
@@ -307,6 +308,7 @@ export class AnalyticsRepository {
       eq(projects.workspaceId, workspaceId),
       isNull(projects.archivedAt),
       gte(testResults.executedAt, sinceIso),
+      not(isSetup),
     ];
     if (projectId) filters.push(eq(testResults.projectId, projectId));
     if (visibleToUserId) filters.push(visibleTo(visibleToUserId));
@@ -358,10 +360,10 @@ export class AnalyticsRepository {
         testCases: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = "projects"."id" and c.deleted_at is null)`,
         automated: sql<number>`(select count(*)::int from ${testCases} c where c.project_id = "projects"."id" and c.deleted_at is null and c.automated)`,
         runs: sql<number>`(select count(*)::int from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso})`,
-        passed: sql<number>`coalesce((select sum(r.passed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
-        failed: sql<number>`coalesce((select sum(r.failed) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
-        flaky: sql<number>`coalesce((select sum(r.flaky) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
-        blocked: sql<number>`coalesce((select sum(r.blocked) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        passed: sql<number>`coalesce((select sum(${testsOnly('passed', 'r')}) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        failed: sql<number>`coalesce((select sum(${testsOnly('failed', 'r')}) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        flaky: sql<number>`coalesce((select sum(${testsOnly('flaky', 'r')}) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
+        blocked: sql<number>`coalesce((select sum(${testsOnly('blocked', 'r')}) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
         avgDurationMs: sql<number>`coalesce((select round(avg(r.duration_ms)) from ${testRuns} r where r.project_id = "projects"."id" and r.created_at >= ${sinceIso}), 0)::int`,
       })
       .from(projects)

@@ -1559,6 +1559,7 @@ export const testResults = pgTable("test_results", {
 	index("test_results_assignee_idx").using("btree", table.assigneeId.asc().nullsLast().op("uuid_ops")).where(sql`(assignee_id IS NOT NULL)`),
 	index("test_results_case_history_idx").using("btree", table.testCaseId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.desc().nullsFirst().op("uuid_ops")),
 	index("test_results_run_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops"), table.position.asc().nullsLast().op("uuid_ops")),
+	index("test_results_setup_idx").using("btree", table.runId.asc().nullsLast().op("uuid_ops")).where(sql`((test_case_id IS NULL) AND (file_path ~* '\\.(setup|teardown)\\.[cm]?[jt]sx?$'::text))`),
 	index("test_results_run_status_idx").using("btree", table.runId.asc().nullsLast().op("enum_ops"), table.status.asc().nullsLast().op("uuid_ops")),
 	foreignKey({
 			columns: [table.assigneeId],

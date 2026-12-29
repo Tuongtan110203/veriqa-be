@@ -42,6 +42,7 @@ import { CiRunSyncService } from './services/ci-run-sync.service';
 import { IngestService } from './services/ingest.service';
 import { JunitImportService } from './services/junit-import.service';
 import { ReportService } from './services/report.service';
+import { ResultLinkingService } from './services/result-linking.service';
 import { ResultsService } from './services/results.service';
 import { RunGroupsService } from './services/run-groups.service';
 import { RunsService } from './services/runs.service';
@@ -93,6 +94,7 @@ import { RunsService } from './services/runs.service';
     CiConnectionsService,
     CiSelectionRepository,
     CiSelectionService,
+    ResultLinkingService,
     GithubConnectionService,
     { provide: GithubCiClient, useClass: FetchGithubCiClient },
   ],
