@@ -422,6 +422,100 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     });
   });
 
+  it('starts the tests of chosen suites and folders, as they are at that time', async () => {
+    const c = await setup();
+    const base = `/projects/${c.projectId}`;
+    const suite = async (name: string, parentId?: string) =>
+      (await as(c.dev).post(`${base}/suites`, { name, parentId }).expect(201))
+        .body.data.id as string;
+    const test = async (title: string, suiteId: string, automated = true) => {
+      const { body } = await as(c.dev)
+        .post(`${base}/test-cases`, { title, suiteId, automated })
+        .expect(201);
+      return body.data.code as string;
+    };
+    const shop = await suite('Shop');
+    const cart = await suite('Cart', shop);
+    const login = await suite('Login');
+    const inFolder = await test('Adds an item', cart);
+    const elsewhere = await test('Signs in', login);
+    const byHand = await test('Looks nice', cart, false);
+
+    const pick = { ...NIGHTLY, suiteIds: [shop] };
+    const post = (body: object) => as(c.dev).post(c.schedules, body);
+    expect(code(await post({ ...pick, grep: '@smoke' }).expect(400))).toBe(
+      'TEST_SCHEDULE_ONE_SELECTION',
+    );
+    for (const suiteIds of [['x'], [shop, shop], 'x'])
+      expect(code(await post({ ...NIGHTLY, suiteIds }).expect(400))).toBe(
+        'VALIDATION_FAILED',
+      );
+    const foreign = await t.db.execute<{ id: string }>(sql`
+      with p as (insert into projects (workspace_id, key, name) values (${c.outsider.workspaceId}, 'OTH', 'Other') returning id)
+      insert into suites (project_id, name) select id, 'Secret' from p returning id`);
+    const refused = await post({
+      ...NIGHTLY,
+      suiteIds: [shop, foreign.rows[0].id],
+    }).expect(400);
+    expect(code(refused)).toBe('TEST_SCHEDULE_SUITE_NOT_FOUND');
+    expect(JSON.stringify(refused.body)).not.toContain('Secret');
+
+    const made = (await post(pick).expect(201)).body.data as { id: string };
+    expect(made).toMatchObject({
+      grep: null,
+      suiteIds: [shop],
+      suites: [{ id: shop, name: 'Shop' }],
+    });
+    const one = `${c.schedules}/${made.id}`;
+    expect(
+      code(await as(c.dev).patch(one, { grep: '@smoke' }).expect(400)),
+    ).toBe('TEST_SCHEDULE_ONE_SELECTION');
+
+    // a test written after the schedule runs too
+    const later = await test('Removes an item', cart);
+    await makeDue('schedules');
+    await clock.tick();
+    expect(github.dispatches).toHaveLength(1);
+    const { grep, run_name } = github.dispatches[0].inputs!;
+    expect(run_name).toBe(NIGHTLY.name);
+    const runs = (name: string) => new RegExp(grep).test(`x @${name}`);
+    expect([inFolder, later].every(runs)).toBe(true);
+    expect([elsewhere, byHand].some(runs)).toBe(false);
+    const [s] = (await as(c.dev).get(c.schedules)).body.data;
+    const run = await as(c.dev).get(`${base}/runs/${s.lastRun.id}`);
+    expect(run.body.data).toMatchObject({
+      name: NIGHTLY.name,
+      trigger: 'schedule',
+      description: 'Suites: Shop',
+    });
+
+    // changing something else keeps the suites; a tag replaces them
+    const kept = await as(c.dev).patch(one, { atTime: '02:00' }).expect(200);
+    expect(kept.body.data.suiteIds).toEqual([shop]);
+    const tag = await as(c.dev)
+      .patch(one, { grep: '@smoke', suiteIds: [] })
+      .expect(200);
+    expect(tag.body.data).toMatchObject({ grep: '@smoke', suites: [] });
+    await as(c.dev)
+      .patch(one, { grep: null, suiteIds: [shop] })
+      .expect(200);
+
+    // the folder is gone: it must not turn into "run everything"
+    github.dispatches.length = 0;
+    await as(c.dev).delete(`${base}/suites/${shop}`);
+    await as(c.dev).patch(one, { enabled: true }).expect(200);
+    expect(code(await as(c.dev).post(`${one}/run`).expect(400))).toBe(
+      'CI_SELECTION_EMPTY',
+    );
+    expect(github.dispatches).toHaveLength(0);
+    const [gone] = (await as(c.dev).get(c.schedules)).body.data;
+    expect(gone).toMatchObject({
+      suiteIds: [shop],
+      suites: [],
+      lastError: 'This selection has no automated test cases.',
+    });
+  });
+
   it('skips what is switched off, too late, archived, or no longer in the plan', async () => {
     const c = await setup();
     const { id } = (await as(c.dev).post(c.schedules, NIGHTLY)).body.data as {
@@ -727,6 +821,50 @@ describe('Scheduled test runs and the test report (e2e)', () => {
     expect(t.mailer.sent.map((m) => [m.to, m.subject])).toEqual([
       ['olivia@veriqa.test', '[PAY] The only test passed'],
     ]);
+  });
+
+  it('can be kept for bad news, or sent when everything passed too', async () => {
+    const c = await setup();
+    const save = (more: object) =>
+      as(c.dev).put(c.report, {
+        ...REPORT,
+        recipients: [c.dev.userId],
+        ...more,
+      });
+    const due = async () => {
+      t.mailer.sent.length = 0;
+      await makeDue('reports');
+      await clock.tick();
+      return t.mailer.sent.map((m) => m.subject);
+    };
+    await save({ onlyFailures: 'yes' }).expect(400);
+    // unless somebody asks, a report also says that all is well
+    expect((await save({}).expect(200)).body.data.report.onlyFailures).toBe(
+      false,
+    );
+    await run(c, 2, { login: 'passed' });
+    expect(await due()).toEqual(['[PAY] The only test passed']);
+    const { lastSentAt } = (await as(c.dev).get(c.report)).body.data.report;
+
+    expect(
+      (await save({ onlyFailures: true }).expect(200)).body.data.report
+        .onlyFailures,
+    ).toBe(true);
+    await run(c, 0, { login: 'passed' });
+    expect(await due()).toEqual([]);
+    // not sent, and not said to be; the period it covered is over all the same
+    const after = (await as(c.dev).get(c.report)).body.data.report;
+    expect(after.lastSentAt).toBe(lastSentAt);
+    const next = (await as(c.dev).get(`${c.report}/preview`)).body.data;
+    expect(next.runs.count).toBe(0);
+
+    await run(c, 0, { login: 'failed' });
+    expect(await due()).toEqual(['[PAY] 1 new failure']);
+    // no test failed, but the schedule did
+    await as(c.dev).post(c.schedules, NIGHTLY).expect(201);
+    github.fail = new Error('Bad credentials');
+    await makeDue('schedules');
+    expect(await due()).toEqual(['[PAY] The scheduled run brought no results']);
   });
 
   it('says when the nightly run did not start', async () => {

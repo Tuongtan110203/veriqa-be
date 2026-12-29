@@ -192,10 +192,10 @@ const EN_ARTICLES: DocArticle[] = [
     cat: 'Executions',
     blocks: [
       {
-        p: 'Test Executions -> Schedules & report -> Add schedule: choose the time, days and time zone, optionally a branch and a tag such as @smoke (sent as the workflow input grep). A connected GitHub repository is needed; Veriqa starts its workflow. Up to 10 schedules per project; switch one off to pause it, Run now to try it. If a run cannot start, the reason is shown on the schedule and admins are notified. A run without results after three hours becomes Cancelled.',
+        p: 'Test Executions -> Schedules & report -> Add schedule: choose the time, days and time zone, the branch, and what to run: the workflow default, chosen suites and folders (their automated tests at the time of the run, sub-suites included), or a tag or name such as @smoke. A choice is sent as the workflow input grep. A connected GitHub repository is needed; Veriqa starts its workflow. Up to 10 schedules per project; switch one off to pause it, Run now to try it. If a run cannot start, the reason is shown on the schedule and admins are notified. A run without results after three hours becomes Cancelled.',
       },
       {
-        p: 'The tab Test report sends a summary by email and/or Slack at the time you choose: new failures, tests still failing, tests fixed, and scheduled runs that did not work, since the last report. Members can set it up; recipients must have access to the project. Nothing is sent when no test ran. Send one to me now emails a preview only to you.',
+        p: 'The tab Test report sends a summary by email and/or Slack at the time you choose: new failures, tests still failing, tests fixed, and scheduled runs that did not work, since the last report. Members can set it up; recipients must have access to the project. Send it chooses between always (also when everything passed) and only when something fails. Nothing is sent when no test ran. Send one to me now emails a preview only to you.',
       },
     ],
   },
@@ -387,10 +387,10 @@ const VI_ARTICLES: DocArticle[] = [
     cat: 'Chạy test',
     blocks: [
       {
-        p: 'Lần chạy test -> Hẹn giờ & báo cáo -> Thêm lịch: chọn giờ, các ngày và múi giờ, có thể thêm nhánh và tag như @smoke (gửi qua input grep của workflow). Cần kết nối repository GitHub; Veriqa khởi chạy workflow của repo đó. Mỗi project tối đa 10 lịch; tắt công tắc để tạm dừng, Chạy ngay để thử. Nếu không chạy được, lý do hiện trên lịch và admin nhận thông báo. Run không có kết quả sau ba giờ chuyển sang Cancelled.',
+        p: 'Lần chạy test -> Hẹn giờ & báo cáo -> Thêm lịch: chọn giờ, các ngày và múi giờ, nhánh, và chạy gì: theo workflow, các suite và thư mục đã chọn (các test tự động có trong đó lúc chạy, gồm cả suite con), hoặc tag hay tên như @smoke. Lựa chọn được gửi qua input grep của workflow. Cần kết nối repository GitHub; Veriqa khởi chạy workflow của repo đó. Mỗi project tối đa 10 lịch; tắt công tắc để tạm dừng, Chạy ngay để thử. Nếu không chạy được, lý do hiện trên lịch và admin nhận thông báo. Run không có kết quả sau ba giờ chuyển sang Cancelled.',
       },
       {
-        p: 'Tab Báo cáo test gửi bản tóm tắt qua email và/hoặc Slack vào giờ bạn chọn: lỗi mới, test vẫn lỗi, test đã sửa và lịch chạy gặp sự cố, tính từ báo cáo trước. Member trở lên cài đặt được; người nhận phải vào được project. Không có test nào chạy thì không gửi. Gửi thử cho tôi chỉ gửi email cho chính bạn.',
+        p: 'Tab Báo cáo test gửi bản tóm tắt qua email và/hoặc Slack vào giờ bạn chọn: lỗi mới, test vẫn lỗi, test đã sửa và lịch chạy gặp sự cố, tính từ báo cáo trước. Member trở lên cài đặt được; người nhận phải vào được project. Mục Khi nào gửi cho chọn luôn gửi (kể cả khi mọi test đều đạt) hoặc chỉ gửi khi có lỗi. Không có test nào chạy thì không gửi. Gửi thử cho tôi chỉ gửi email cho chính bạn.',
       },
     ],
   },

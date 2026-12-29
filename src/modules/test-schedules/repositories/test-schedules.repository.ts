@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -7,6 +7,7 @@ import {
 } from '../../../db/database.module';
 import {
   projects,
+  suites,
   testRuns,
   testSchedules,
   users,
@@ -48,6 +49,11 @@ export class TestSchedulesRepository {
         days: s.days,
         branch: s.branch,
         grep: s.grep,
+        suiteIds: s.suiteIds,
+        /** those that still exist */
+        suites: sql<{ id: string; name: string }[]>`(
+          select coalesce(json_agg(json_build_object('id', x.id, 'name', x.name) order by x.position, x.name), '[]')
+          from ${suites} x where x.project_id = ${s.projectId} and x.id = any(${s.suiteIds}))`,
         nextRunAt: s.nextRunAt,
         lastRunAt: s.lastRunAt,
         lastError: s.lastError,
@@ -69,6 +75,14 @@ export class TestSchedulesRepository {
 
   async count(projectId: string, db: Executor = this.db) {
     return db.$count(s, eq(s.projectId, projectId));
+  }
+
+  /** How many of these suites the project has. */
+  countSuites(projectId: string, ids: string[], db: Executor = this.db) {
+    return db.$count(
+      suites,
+      and(eq(suites.projectId, projectId), inArray(suites.id, ids)),
+    );
   }
 
   async insert(values: Insert, db: Executor = this.db) {

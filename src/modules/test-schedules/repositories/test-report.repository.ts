@@ -63,6 +63,10 @@ export class TestReportRepository {
       .where(eq(t.projectId, projectId));
   }
 
+  async markSkipped(projectId: string, at: string, db: Executor = this.db) {
+    await db.update(t).set({ skippedAt: at }).where(eq(t.projectId, projectId));
+  }
+
   /** As the schedules: each due report is taken once and moved to its next time. */
   async claimDue(next: (row: ReportRow) => Date) {
     return this.db.transaction(async (tx) => {

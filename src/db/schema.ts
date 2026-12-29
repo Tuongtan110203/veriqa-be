@@ -2757,6 +2757,7 @@ export const testSchedules = pgTable("test_schedules", {
 	updatedBy: uuid("updated_by"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	suiteIds: uuid("suite_ids").array().default([]).notNull(),
 }, (table) => [
 	index("test_schedules_due_idx").using("btree", table.nextRunAt.asc().nullsLast().op("timestamptz_ops")).where(sql`enabled`),
 	index("test_schedules_project_idx").using("btree", table.projectId.asc().nullsLast().op("timestamptz_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
@@ -2798,6 +2799,8 @@ export const testReports = pgTable("test_reports", {
 	lastSentAt: timestamp("last_sent_at", { withTimezone: true, mode: 'string' }),
 	updatedBy: uuid("updated_by"),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	onlyFailures: boolean("only_failures").default(false).notNull(),
+	skippedAt: timestamp("skipped_at", { withTimezone: true, mode: 'string' }),
 }, (table) => [
 	index("test_reports_due_idx").using("btree", table.nextSendAt.asc().nullsLast().op("timestamptz_ops")).where(sql`enabled`),
 	foreignKey({

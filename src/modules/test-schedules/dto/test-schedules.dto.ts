@@ -83,6 +83,18 @@ export class CreateTestScheduleDto extends WhenDto {
   @IsString()
   @MaxLength(200)
   grep?: string | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Only the automated tests of these suites and folders, with everything below them, as they are when the run starts. Not together with grep; empty = not limited to suites',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  suiteIds?: string[];
 }
 
 export class UpdateTestScheduleDto extends PartialType(CreateTestScheduleDto) {}
@@ -113,4 +125,13 @@ export class SaveTestReportDto extends WhenDto {
   @ApiProperty({ description: 'Also post it to the Slack channel' })
   @IsBoolean()
   slack!: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'true = sent only when a test fails or a scheduled run did not work; false = also when everything passed',
+  })
+  @IsOptional()
+  @IsBoolean()
+  onlyFailures?: boolean;
 }

@@ -60,6 +60,13 @@ export type Report = {
 };
 
 /** The morning report: what the automated tests found since the last one, by email and in Slack. */
+/** A test fails, or a scheduled run did not work. A run that is still going is neither. */
+const hasBadNews = (report: Report) =>
+  report.totals.failed > 0 ||
+  report.problems.some(
+    (p) => p.kind === 'not_started' || p.kind === 'no_results',
+  );
+
 @Injectable()
 export class TestReportService {
   private readonly log = new Logger(TestReportService.name);
@@ -91,6 +98,7 @@ export class TestReportService {
             branch: row.branch,
             recipients: row.recipients,
             slack: row.slack,
+            onlyFailures: row.onlyFailures,
             nextSendAt: row.nextSendAt,
             lastSentAt: row.lastSentAt,
           }
@@ -124,6 +132,7 @@ export class TestReportService {
       branch: dto.branch ?? null,
       recipients: dto.recipients.filter((id) => people.has(id)),
       slack: dto.slack,
+      onlyFailures: dto.onlyFailures ?? false,
       nextSendAt: nextAt({ ...dto, days }).toISOString(),
       updatedBy: m.userId,
     });
@@ -138,14 +147,18 @@ export class TestReportService {
 
   private async compose(
     projectId: string,
-    settings: Pick<ReportRow, 'branch' | 'timezone' | 'lastSentAt'> | undefined,
+    settings:
+      | Pick<ReportRow, 'branch' | 'timezone' | 'lastSentAt' | 'skippedAt'>
+      | undefined,
   ): Promise<Report> {
     const project = await this.projects.findById(projectId);
     if (!project) throw ProjectErrors.notFound();
     const now = Date.now();
-    const last = settings?.lastSentAt
-      ? Date.parse(settings.lastSentAt)
-      : now - DAY_MS;
+    // a report left out because nothing failed ends its period too
+    const ended = [settings?.lastSentAt, settings?.skippedAt].flatMap((at) =>
+      at ? [Date.parse(at)] : [],
+    );
+    const last = ended.length ? Math.max(...ended) : now - DAY_MS;
     const window = {
       from: new Date(Math.max(last, now - MAX_PERIOD_MS)).toISOString(),
       to: new Date(now).toISOString(),
@@ -234,6 +247,10 @@ export class TestReportService {
   async sendDue(row: ReportRow) {
     const report = await this.compose(row.projectId, row);
     if (!report.runs.count && !report.problems.length) return false;
+    if (row.onlyFailures && !hasBadNews(report)) {
+      await this.repo.markSkipped(row.projectId, report.to);
+      return false;
+    }
     // saved first: a slow mail server must not make the next report repeat this one
     await this.repo.markSent(row.projectId, report.to);
     for (const person of await this.repo.people(row.projectId, row.recipients))

@@ -103,6 +103,7 @@ import { RunsService } from './services/runs.service';
     ResultsService,
     EvidenceService,
     CiConnectionsService,
+    CiSelectionService,
     CaseCoverageService,
     RunEvents,
   ],

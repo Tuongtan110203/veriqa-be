@@ -16,6 +16,18 @@ export const TestScheduleErrors = {
       `A project can have at most ${max} schedules.`,
       { max },
     ),
+  oneSelection: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'TEST_SCHEDULE_ONE_SELECTION',
+      'Choose suites or a tag, not both.',
+    ),
+  suiteNotFound: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'TEST_SCHEDULE_SUITE_NOT_FOUND',
+      'One of the chosen suites is not in this project any more. Choose again.',
+    ),
   nobodyToTell: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

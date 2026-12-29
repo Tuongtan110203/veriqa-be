@@ -1,7 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ExecutionErrors } from '../../executions/executions.errors';
 import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { CiSelectionService } from '../../executions/services/ci-selection.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { ProjectErrors } from '../../projects/projects.errors';
+import { ProjectsService } from '../../projects/services/projects.service';
 import type { Membership } from '../../workspaces/roles';
 import type {
   CreateTestScheduleDto,
@@ -19,6 +22,7 @@ type Startable = {
   name: string;
   branch: string | null;
   grep: string | null;
+  suiteIds: string[];
 };
 
 /** "Run the tests every night at 1": the project's GitHub workflow is started at the times people chose. */
@@ -29,6 +33,8 @@ export class TestSchedulesService {
   constructor(
     private readonly repo: TestSchedulesRepository,
     private readonly ci: CiConnectionsService,
+    private readonly selection: CiSelectionService,
+    private readonly projects: ProjectsService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -51,6 +57,8 @@ export class TestSchedulesService {
       throw ExecutionErrors.ciNotConnected();
     if ((await this.repo.count(projectId)) >= MAX_SCHEDULES)
       throw TestScheduleErrors.tooMany(MAX_SCHEDULES);
+    const what = { grep: dto.grep ?? null, suiteIds: dto.suiteIds ?? [] };
+    await this.check(projectId, what, what.suiteIds);
     const id = await this.repo.insert({
       projectId,
       name: dto.name,
@@ -59,7 +67,7 @@ export class TestSchedulesService {
       timezone: dto.timezone,
       days: [...dto.days].sort(),
       branch: dto.branch ?? null,
-      grep: dto.grep ?? null,
+      ...what,
       nextRunAt: nextAt(dto).toISOString(),
       createdBy: m.userId,
       updatedBy: m.userId,
@@ -79,15 +87,36 @@ export class TestSchedulesService {
       timezone: dto.timezone ?? before.timezone,
       days: dto.days ? [...dto.days].sort() : before.days,
     };
+    const what = {
+      grep: dto.grep === undefined ? before.grep : dto.grep,
+      suiteIds: dto.suiteIds ?? before.suiteIds,
+    };
+    // a suite deleted since stays in the way of nothing but a new choice
+    await this.check(projectId, what, dto.suiteIds ?? []);
     await this.repo.update(projectId, id, {
       ...dto,
       ...when,
+      ...what,
       // also when it is switched on again: the time it slept through is not made up for
       nextRunAt: nextAt(when).toISOString(),
       updatedBy: m.userId,
       updatedAt: new Date().toISOString(),
     });
     return this.get(projectId, id);
+  }
+
+  private async check(
+    projectId: string,
+    what: { grep: string | null; suiteIds: string[] },
+    chosen: string[],
+  ) {
+    if (what.grep && what.suiteIds.length)
+      throw TestScheduleErrors.oneSelection();
+    if (
+      chosen.length &&
+      (await this.repo.countSuites(projectId, chosen)) < chosen.length
+    )
+      throw TestScheduleErrors.suiteNotFound();
   }
 
   async remove(projectId: string, id: string) {
@@ -125,14 +154,7 @@ export class TestSchedulesService {
     const { projectId, id } = schedule;
     const lastRunAt = new Date().toISOString();
     try {
-      const { runId } = await this.ci.trigger(
-        projectId,
-        { branch: schedule.branch ?? undefined },
-        userId,
-        // only sent when set: a workflow without this input refuses it
-        schedule.grep ? { grep: schedule.grep } : undefined,
-        { trigger: 'schedule', name: schedule.name },
-      );
+      const { runId } = await this.dispatch(schedule, userId);
       await this.repo.update(projectId, id, {
         lastRunAt,
         lastRunId: runId,
@@ -145,5 +167,28 @@ export class TestSchedulesService {
       });
       throw e;
     }
+  }
+
+  private async dispatch(schedule: Startable, userId?: string) {
+    const { projectId, suiteIds } = schedule;
+    const branch = schedule.branch ?? undefined;
+    const as = { trigger: 'schedule' as const, name: schedule.name };
+    if (!suiteIds.length)
+      return this.ci.trigger(
+        projectId,
+        { branch },
+        userId,
+        // only sent when set: a workflow without this input refuses it
+        schedule.grep ? { grep: schedule.grep } : undefined,
+        as,
+      );
+    const project = await this.projects.findById(projectId);
+    if (!project) throw ProjectErrors.notFound();
+    return this.selection.trigger(
+      { workspaceId: project.workspaceId, userId },
+      projectId,
+      { branch, suiteIds },
+      as,
+    );
   }
 }

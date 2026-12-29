@@ -60,6 +60,10 @@ export class TestSchedulesController {
   @ApiOperation({
     summary: 'Start the GitHub workflow at set times (member+)',
   })
+  @ApiResponse({
+    status: 400,
+    description: 'TEST_SCHEDULE_ONE_SELECTION · TEST_SCHEDULE_SUITE_NOT_FOUND',
+  })
   @ApiResponse({ status: 404, description: 'CI_NOT_CONNECTED' })
   @ApiResponse({ status: 409, description: 'TEST_SCHEDULE_LIMIT' })
   create(
@@ -75,6 +79,10 @@ export class TestSchedulesController {
   @RequireRole('member')
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOperation({ summary: 'Change a schedule or switch it off (member+)' })
+  @ApiResponse({
+    status: 400,
+    description: 'TEST_SCHEDULE_ONE_SELECTION · TEST_SCHEDULE_SUITE_NOT_FOUND',
+  })
   @ApiResponse({ status: 404, description: 'TEST_SCHEDULE_NOT_FOUND' })
   update(
     @CurrentMembership() m: Membership,
@@ -105,6 +113,11 @@ export class TestSchedulesController {
   @HttpCode(HttpStatus.OK)
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOperation({ summary: 'Start the run of a schedule now (member+)' })
+  @ApiResponse({
+    status: 400,
+    description: 'CI_SELECTION_EMPTY · CI_SELECTION_TOO_LARGE',
+  })
+  @ApiResponse({ status: 409, description: 'WORKFLOW_INPUT_MISSING' })
   @ApiResponse({
     status: 404,
     description: 'TEST_SCHEDULE_NOT_FOUND · CI_NOT_CONNECTED',

@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { TestomatImportService } from '../../test-management/services/testomat-import.service';
 import type { Executor } from '../../../db/database.module';
-import type { Membership } from '../../workspaces/roles';
 import { grepFor, MAX_GREP, testomatIdIn, withoutTags } from '../ci-selection';
 import type { TriggerCiDto } from '../dto/ci-connection.dto';
 import { ExecutionErrors } from '../executions.errors';
@@ -22,10 +21,17 @@ export class CiSelectionService {
   ) {}
 
   /** Without suites or tags: the workflow as it is, with whatever it runs by default. */
-  async trigger(m: Membership, projectId: string, dto: TriggerCiDto) {
+  async trigger(
+    /** nobody, when a schedule starts it */
+    by: { workspaceId: string; userId?: string },
+    projectId: string,
+    dto: TriggerCiDto,
+    /** a schedule has its own name; else the run is called after what was chosen */
+    as?: { trigger: 'schedule'; name: string },
+  ) {
     const { suiteIds = [], tags = [] } = dto;
     if (!suiteIds.length && !tags.length)
-      return this.ci.trigger(projectId, dto, m.userId);
+      return this.ci.trigger(projectId, dto, by.userId, undefined, as);
 
     // says so before Testomat.io is asked
     if (!(await this.ci.get(projectId))) throw ExecutionErrors.ciNotConnected();
@@ -42,7 +48,7 @@ export class CiSelectionService {
     // cases imported before Veriqa kept test ids learn them now: the code often has no other name for them
     const automatedIds = automated.map((c) => c.id);
     const learned = await this.testomat.identifyTests(
-      m.workspaceId,
+      by.workspaceId,
       projectId,
       automatedIds,
     );
@@ -60,7 +66,7 @@ export class CiSelectionService {
     const started = await this.ci.trigger(
       projectId,
       dto,
-      m.userId,
+      by.userId,
       { grep },
       {
         trigger: 'ci',
@@ -75,6 +81,7 @@ export class CiSelectionService {
           .filter(Boolean)
           .join(' · ')
           .slice(0, 5000),
+        ...as,
       },
     );
     return {
