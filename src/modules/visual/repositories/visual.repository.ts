@@ -1,5 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import {
   type Database,
   type Executor,
@@ -13,11 +24,12 @@ import {
   visualMasks,
   visualSnapshots,
 } from '../../../db/schema';
-import type { SnapshotFilter } from '../dto/visual.dto';
+import type { ListSnapshotsQuery, SnapshotFilter } from '../dto/visual.dto';
 import type { Region } from '../image';
 
 const s = visualSnapshots;
 const UNREVIEWED = ['new', 'changed'] as const;
+const RUNS_TO_CHOOSE = 50;
 
 export type SnapshotKey = {
   projectId: string;
@@ -53,43 +65,122 @@ export class VisualRepository {
     };
   }
 
-  private where(projectId: string, filter: SnapshotFilter) {
-    if (filter === 'all') return eq(s.projectId, projectId);
-    return and(
-      eq(s.projectId, projectId),
-      filter === 'review'
-        ? inArray(s.status, [...UNREVIEWED])
-        : eq(s.status, filter),
-    );
+  private status(filter: SnapshotFilter) {
+    if (filter === 'all') return undefined;
+    return filter === 'review'
+      ? inArray(s.status, [...UNREVIEWED])
+      : eq(s.status, filter);
+  }
+
+  /** Everything but the status. */
+  private matching(projectId: string, q: ListSnapshotsQuery) {
+    const w: (SQL | undefined)[] = [eq(s.projectId, projectId)];
+    if (q.source) w.push(isNotNull(q.source === 'ci' ? s.runId : s.checkId));
+    if (q.runId) w.push(eq(s.runId, q.runId));
+    if (q.browser) w.push(eq(s.browser, q.browser));
+    if (q.viewport) w.push(eq(s.viewport, q.viewport));
+    if (q.q) {
+      const like = `%${q.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      const run = /^#?(\d{1,9})$/.exec(q.q)?.[1];
+      w.push(
+        or(
+          ilike(s.name, like),
+          ilike(testResults.title, like),
+          run ? eq(testRuns.number, Number(run)) : undefined,
+        ),
+      );
+    }
+    return and(...w);
+  }
+
+  private order(sort: ListSnapshotsQuery['sort']) {
+    const newest = [desc(s.createdAt), asc(s.name), asc(s.id)];
+    if (sort === 'name') return [sql`lower(${s.name})`, ...newest];
+    if (sort === 'difference') return [desc(s.diffRatio), ...newest];
+    return newest;
   }
 
   async list(
     projectId: string,
-    filter: SnapshotFilter,
+    q: ListSnapshotsQuery,
     page: { page: number; pageSize: number },
     db: Executor = this.db,
   ) {
-    const where = this.where(projectId, filter);
-    const [items, [{ total }], [{ pending }]] = await Promise.all([
+    const matching = this.matching(projectId, q);
+    const [items, byStatus, [{ pending }]] = await Promise.all([
       db
         .select(this.columns())
         .from(s)
         .leftJoin(testRuns, eq(testRuns.id, s.runId))
         .leftJoin(testResults, eq(testResults.id, s.resultId))
-        .where(where)
-        .orderBy(desc(s.createdAt), asc(s.name))
+        .where(and(matching, this.status(q.filter ?? 'review')))
+        .orderBy(...this.order(q.sort))
         .limit(page.pageSize)
         .offset((page.page - 1) * page.pageSize),
       db
-        .select({ total: sql<number>`count(*)::int` })
+        .select({ status: s.status, n: sql<number>`count(*)::int` })
         .from(s)
-        .where(where),
+        .leftJoin(testRuns, eq(testRuns.id, s.runId))
+        .leftJoin(testResults, eq(testResults.id, s.resultId))
+        .where(matching)
+        .groupBy(s.status),
       db
         .select({ pending: sql<number>`count(*)::int` })
         .from(s)
-        .where(this.where(projectId, 'review')),
+        .where(and(eq(s.projectId, projectId), this.status('review'))),
     ]);
-    return { items, total, pending };
+    const of = (...statuses: string[]) =>
+      byStatus
+        .filter((r) => statuses.includes(r.status))
+        .reduce((n, r) => n + r.n, 0);
+    const counts: Record<SnapshotFilter, number> = {
+      review: of(...UNREVIEWED),
+      all: byStatus.reduce((n, r) => n + r.n, 0),
+      approved: of('approved'),
+      rejected: of('rejected'),
+      passed: of('passed'),
+    };
+    return { items, counts, pending };
+  }
+
+  /** What the project's screenshots can be filtered by. */
+  async options(projectId: string, db: Executor = this.db) {
+    const mine = eq(s.projectId, projectId);
+    const [runs, kinds] = await Promise.all([
+      db
+        .select({
+          id: testRuns.id,
+          number: testRuns.number,
+          name: testRuns.name,
+          kind: testRuns.kind,
+          build: testRuns.build,
+          startedAt: testRuns.startedAt,
+          createdAt: testRuns.createdAt,
+          screenshots: sql<number>`count(*)::int`,
+        })
+        .from(s)
+        .innerJoin(testRuns, eq(testRuns.id, s.runId))
+        .where(mine)
+        .groupBy(testRuns.id)
+        .orderBy(desc(testRuns.createdAt))
+        .limit(RUNS_TO_CHOOSE),
+      db
+        .selectDistinct({
+          browser: s.browser,
+          viewport: s.viewport,
+          website: sql<boolean>`${s.checkId} is not null`,
+        })
+        .from(s)
+        .where(mine),
+    ]);
+    return {
+      runs,
+      browsers: [...new Set(kinds.map((k) => k.browser))].sort(),
+      viewports: [...new Set(kinds.map((k) => k.viewport))].sort(
+        (a, b) => Number(a) - Number(b),
+      ),
+      hasWebsite: kinds.some((k) => k.website),
+    };
   }
 
   /** Screenshots of a CI run that no longer look like their approved baseline. */

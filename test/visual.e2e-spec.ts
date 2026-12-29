@@ -485,6 +485,102 @@ describe('Visual regression (e2e)', () => {
     expect(taller).toMatchObject({ status: 'changed', hasBaseline: true });
   });
 
+  it('finds screenshots by name, test, run, browser and width, and counts them per status', async () => {
+    const c = await setup();
+    const narrow = 390;
+    const first = await ci(c, png(400, 300), 'admin-login.visual.png');
+    await ci(c, png(400, 300), 'client_login.visual.png', 'firefox');
+    const last = await ci(c, png(narrow, 300), 'Admin-users.visual.png');
+    const names = async (query: string) =>
+      (await list(c, `?filter=all${query}`)).items.map((i) => i.name);
+
+    expect(await names('')).toEqual([
+      'Admin-users',
+      'client_login',
+      'admin-login',
+    ]);
+    expect(await names('&q=%20ADMIN%20')).toEqual([
+      'Admin-users',
+      'admin-login',
+    ]);
+    expect(await names('&q=home')).toHaveLength(3); // the title of the test
+    expect(await names('&q=')).toHaveLength(3);
+    // wildcards are plain characters
+    expect(await names('&q=_')).toEqual(['client_login']);
+    expect(await names('&q=%25')).toEqual([]);
+    expect(await names('&browser=firefox')).toEqual(['client_login']);
+    expect(await names(`&viewport=${narrow}`)).toEqual(['Admin-users']);
+    expect(await names(`&runId=${first.runId}`)).toEqual(['admin-login']);
+    expect(await names('&source=ci&q=login&browser=chromium')).toEqual([
+      'admin-login',
+    ]);
+    expect(await names('&source=website')).toEqual([]);
+    expect(await names('&sort=name')).toEqual([
+      'admin-login',
+      'Admin-users',
+      'client_login',
+    ]);
+
+    const options = (
+      await t
+        .http()
+        .get(`${c.url}/filters`)
+        .set('Cookie', c.owner.cookie)
+        .expect(200)
+    ).body.data as {
+      runs: { id: string; number: number; screenshots: number }[];
+    };
+    expect(options).toMatchObject({
+      browsers: ['chromium', 'firefox'],
+      viewports: [String(narrow), '400'],
+      hasWebsite: false,
+    });
+    expect(options.runs.map((r) => [r.id, r.screenshots])).toEqual([
+      [last.runId, 1],
+      [expect.any(String), 1],
+      [first.runId, 1],
+    ]);
+    const { number } = options.runs[0];
+    expect(await names(`&q=%23${number}`)).toEqual(['Admin-users']);
+
+    // counts follow the search, pending is the whole project
+    const [one] = (await list(c, '?q=admin-login')).items;
+    await post(c, one.id, 'approve').expect(200);
+    const found = await list(c, '?q=admin');
+    expect(found.items.map((i) => i.name)).toEqual(['Admin-users']);
+    expect(found.meta).toMatchObject({
+      total: 1,
+      pending: 2,
+      counts: { review: 1, all: 2, approved: 1, rejected: 0, passed: 0 },
+    });
+
+    for (const bad of [
+      'runId=x',
+      'browser=opera',
+      'viewport=wide',
+      'sort=size',
+      'source=ftp',
+      `q=${'x'.repeat(201)}`,
+    ])
+      await t
+        .http()
+        .get(`${c.url}?${bad}`)
+        .set('Cookie', c.owner.cookie)
+        .expect(400);
+  });
+
+  it('puts the most changed first', async () => {
+    const c = await setup();
+    for (const name of ['little', 'much'])
+      await ci(c, png(200, 200), `${name}.visual.png`);
+    for (const { id } of (await list(c)).items)
+      await post(c, id, 'approve').expect(200);
+    await ci(c, png(200, 200, [[0, 0, 200, 90]]), 'much.visual.png');
+    await ci(c, png(200, 200, [[0, 0, 60, 20]]), 'little.visual.png');
+    const { items } = await list(c, '?sort=difference');
+    expect(items.map((i) => i.name)).toEqual(['much', 'little']);
+  });
+
   it('applies the role matrix and keeps workspaces apart', async () => {
     const c = await setup();
     await ci(c, png(100, 100));

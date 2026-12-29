@@ -25,12 +25,21 @@ export class VisualService {
   async list(projectId: string, q: ListSnapshotsQuery) {
     const page = q.page ?? 1;
     const pageSize = q.pageSize ?? 30;
-    const { items, total, pending } = await this.repo.list(
-      projectId,
-      q.filter ?? 'review',
-      { page, pageSize },
-    );
-    return new WithMeta(items, { page, pageSize, total, pending });
+    const { items, counts, pending } = await this.repo.list(projectId, q, {
+      page,
+      pageSize,
+    });
+    return new WithMeta(items, {
+      page,
+      pageSize,
+      total: counts[q.filter ?? 'review'],
+      pending,
+      counts,
+    });
+  }
+
+  options(projectId: string) {
+    return this.repo.options(projectId);
   }
 
   async get(projectId: string, id: string) {

@@ -6,6 +6,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -19,6 +21,14 @@ export const SNAPSHOT_FILTERS = [
   'rejected',
 ] as const;
 export type SnapshotFilter = (typeof SNAPSHOT_FILTERS)[number];
+export const SNAPSHOT_SOURCES = ['ci', 'website'] as const;
+export const SNAPSHOT_BROWSERS = ['chromium', 'firefox', 'webkit'] as const;
+export const SNAPSHOT_SORTS = ['newest', 'name', 'difference'] as const;
+export type SnapshotSort = (typeof SNAPSHOT_SORTS)[number];
+
+/** An empty "?q=" is the same as none. */
+const trimmed = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() || undefined : value;
 
 export class ListSnapshotsQuery {
   @ApiPropertyOptional({
@@ -29,6 +39,44 @@ export class ListSnapshotsQuery {
   @IsOptional()
   @IsIn(SNAPSHOT_FILTERS)
   filter?: SnapshotFilter;
+
+  @ApiPropertyOptional({
+    description: 'Text in the name or the test title, or a run number ("#16")',
+  })
+  @IsOptional()
+  @Transform(trimmed)
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+
+  @ApiPropertyOptional({ enum: SNAPSHOT_SOURCES })
+  @IsOptional()
+  @IsIn(SNAPSHOT_SOURCES)
+  source?: (typeof SNAPSHOT_SOURCES)[number];
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Only this CI run' })
+  @IsOptional()
+  @IsUUID()
+  runId?: string;
+
+  @ApiPropertyOptional({ enum: SNAPSHOT_BROWSERS })
+  @IsOptional()
+  @IsIn(SNAPSHOT_BROWSERS)
+  browser?: (typeof SNAPSHOT_BROWSERS)[number];
+
+  @ApiPropertyOptional({ example: '1440', description: 'Width in pixels' })
+  @IsOptional()
+  @Matches(/^\d{1,5}$/, { message: 'Width is a number of pixels.' })
+  viewport?: string;
+
+  @ApiPropertyOptional({
+    enum: SNAPSHOT_SORTS,
+    default: 'newest',
+    description: 'difference = the most changed first',
+  })
+  @IsOptional()
+  @IsIn(SNAPSHOT_SORTS)
+  sort?: SnapshotSort;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

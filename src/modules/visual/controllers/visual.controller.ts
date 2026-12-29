@@ -55,9 +55,21 @@ export class VisualController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Screenshots, newest first (any member)' })
+  @ApiOperation({
+    summary:
+      'Screenshots, newest first, with search and filters (any member). meta.counts = how many match per status, meta.pending = to review in the whole project',
+  })
   list(@Param('projectId') projectId: string, @Query() q: ListSnapshotsQuery) {
     return this.visual.list(projectId, q);
+  }
+
+  @Get('filters')
+  @ApiOperation({
+    summary:
+      'Runs (the latest 50), browsers and widths to filter screenshots by (any member)',
+  })
+  filters(@Param('projectId') projectId: string) {
+    return this.visual.options(projectId);
   }
 
   @Get(':id')

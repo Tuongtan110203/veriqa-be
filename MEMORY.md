@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Visual Regression: search and filters** (user's call; no migration). `GET …/visual` takes `q` (name, test title, `#run`), `source` ci|website, `runId`, `browser`, `viewport`, `sort` newest|name|difference; `meta.counts` = matches per status,
+  `meta.pending` stays the whole project. `GET …/visual/filters` = runs (latest 50), browsers, widths. FE `visual-regression/snapshot-filters.tsx`; the list is grouped by run only when sorted by newest.
 - 2026-12-29 — **Run on GitHub CI: "By tag"**, picked from a list, also in Schedules (user's call; no migration). `codeTag` on `POST …/ci-connection/trigger` = tests with the tag in the code **or** on their test case (Savoy: `automated` exists only
   in Veriqa, `@visual` only in the code). Whole tag, never a title (a title filter once ran real e2e tests on Savoy staging); with suites or `tags` → 400 `CI_SELECTION_MIXED`. A schedule whose `grep` is one `@tag` goes the same way, any other text stays a pattern.
   `GET …/ci-connection/tags` = tags of automated cases + tags runs were started for in 90 days (read from the run description, `TAG_NOTE`). FE `shared/tag-picker.tsx`. Not in the MCP tool.
