@@ -341,7 +341,7 @@ describe('CI Ingest (e2e)', () => {
     expect((notAutoRes.body as ErrorBody).error.code).toBe('RUN_NOT_AUTOMATED');
   });
 
-  describe('retries of CI', () => {
+  describe('results sent by CI', () => {
     let owner: Awaited<ReturnType<typeof signUp>>;
     let projectId: string;
     let runId: string;
@@ -395,6 +395,61 @@ describe('CI Ingest (e2e)', () => {
         .send({ name: 'Playwright Run #22' })
         .expect(201);
       runId = run.body.data.id as string;
+    });
+
+    it('accepts files whose name has no extension, by their content', async () => {
+      const { inserted } = await send([attempt()]);
+      const base = `/projects/${projectId}/runs/${runId}/results/${inserted[0].id}/attachments`;
+      const upload = (data: Buffer, filename: string, contentType: string) =>
+        http
+          .post(`/ingest${base}`)
+          .set('Authorization', bearer)
+          .attach('file', data, { filename, contentType });
+      const png = 'image/png';
+      const webm = Buffer.from('1a45dfa3010203', 'hex');
+      const jpg = Buffer.from('ffd8ffe000104a46', 'hex');
+
+      const accepted: [Buffer, string, string, string, string][] = [
+        [TINY_PNG, 'Failure Screenshot', png, 'Failure Screenshot.png', png],
+        // the content decides, not the claim
+        [TINY_PNG, 'took 1.5s', 'text/html', 'took 1.5s.png', png],
+        [jpg, 'photo', png, 'photo.jpg', 'image/jpeg'],
+        [webm, 'video', 'video/webm', 'video.webm', 'video/webm'],
+        [
+          Buffer.from('<script>alert(1)</script>'),
+          'error-context',
+          'text/markdown; charset=utf-8',
+          'error-context.md',
+          'text/plain; charset=utf-8',
+        ],
+        // a name that was fine before stays as it is
+        [TINY_PNG, 'Shot.PNG', png, 'Shot.PNG', png],
+      ];
+      for (const [data, filename, claimed, name, type] of accepted) {
+        const res = await upload(data, filename, claimed).expect(201);
+        expect(res.body.data).toMatchObject({ name });
+        const file = await http
+          .get(`${base}/${res.body.data.id as string}`)
+          .set('Cookie', owner.cookie)
+          .expect(200);
+        expect(file.headers['content-type']).toBe(type);
+      }
+
+      const refused: [string, string, string][] = [
+        ['<svg xmlns="http://www.w3.org/2000/svg"/>', 'logo', 'image/svg+xml'],
+        ['<html></html>', 'page', 'text/html'],
+        ['<html></html>', 'page.html', 'text/html'],
+        // says PNG, is not
+        ['<html></html>', 'shot', png],
+        ['x', 'shot', png],
+      ];
+      for (const [data, filename, claimed] of refused) {
+        const res = await upload(Buffer.from(data), filename, claimed);
+        expect(res.status).toBe(400);
+      }
+      expect((await detail(inserted[0].id)).attachments).toHaveLength(
+        accepted.length,
+      );
     });
 
     it('counts a test that failed twice once, sent together or one by one', async () => {

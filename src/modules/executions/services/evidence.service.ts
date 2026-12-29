@@ -7,6 +7,7 @@ import {
   contentDisposition,
   FILE_TYPES,
   MAX_ATTACHMENT_BYTES,
+  nameWithExtension,
   uploadedName,
 } from '../../storage/file-types';
 import { type Membership, Roles } from '../../workspaces/roles';
@@ -32,6 +33,8 @@ export type UploadedFile = {
   originalname: string;
   size: number;
   buffer: Buffer;
+  /** what the sender says it is */
+  mimetype?: string;
 };
 
 /** Evidence on one test of a run: uploaded files and comments. */
@@ -89,6 +92,7 @@ export class EvidenceService {
     return this.storeAttachment(projectId, runId, resultId, file, {
       stepId: null,
       uploadedBy: null,
+      fromCi: true,
       kindOverride,
     });
   }
@@ -101,6 +105,7 @@ export class EvidenceService {
     opts: {
       stepId: string | null;
       uploadedBy: string | null;
+      fromCi?: boolean;
       kindOverride?: Kind;
     },
   ) {
@@ -108,7 +113,13 @@ export class EvidenceService {
     if ((await this.attachments.count(resultId)) >= MAX_ATTACHMENTS_PER_RESULT)
       throw ExecutionErrors.tooManyAttachments(MAX_ATTACHMENTS_PER_RESULT);
 
-    const name = uploadedName(file.originalname);
+    const name = opts.fromCi
+      ? nameWithExtension(
+          uploadedName(file.originalname),
+          file.buffer,
+          file.mimetype,
+        )
+      : uploadedName(file.originalname);
     const type = FILE_TYPES[extname(name).toLowerCase()];
     if (!type) throw ExecutionErrors.unsupportedFile();
 

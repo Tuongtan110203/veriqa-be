@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **CI attachments without a file extension are accepted** (`testInfo.attach('Failure Screenshot', {body})` got 400): `nameWithExtension` (`storage/file-types.ts`) tells the type from the first bytes and adds the extension;
+  text goes by the claimed type and is served as text. HTML, SVG and unknown content are still refused. CI uploads only.
 - 2026-12-29 — **Slack run message names every kind of result** (user's call): failed, blocked, passed, flaky, skipped, retest, quarantined, untested; zeros are left out and the rest adds up to the total.
 - 2026-12-29 — **One title for every CI run: `Admin login #86 - 2026-12-29, 10:08`** (user's call; #86 = the CI's run number). Only shown that way (FE `formatRunTitle`, viewer's time zone); the stored name stays bare, so emails and Slack do not have it.
 - 2026-12-29 — **Schedules run suites and folders** (user's call; `0052`, dev + test: `test_schedules.suite_ids`). One choice per schedule: workflow default, suites (sub-suites included) or `grep`; both → 400 `TEST_SCHEDULE_ONE_SELECTION`.
