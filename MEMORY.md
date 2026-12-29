@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Run on GitHub CI: single tests can be ticked** (user's call; Schedules keep suites, folders and tags, so that new tests join the nightly run). Uses `testCaseIds` (≤ 200; above that the dialog says to tick suites). FE `shared/suite-checklist.tsx` with a `projectId`;
+  taking a test out of a ticked folder chooses the rest piece by piece (`takeOut` in `suite-tree.ts`). Also in the "…" menu of an automated test. `suites[].automatedCount` leaves out deprecated cases now. The CI client ignores `GITHUB_API_URL` (always api.github.com).
 - 2026-12-29 — **Setup steps of CI are not tests** (user's call; `0054` = one index, dev + test). A result without a test case whose file is `*.setup.ts` / `*.teardown.ts` is left out of every pass rate, chart, suite and ranking
   (`common/setup-results.ts`; analytics + Projects card). The run keeps it and still fails by it, so the counters in `test_runs` include it: use `testsOnly()` when summing them. `GET …/quality` returns `setup`; `GET …/quality/loose-tests?kind=setup|no_test_case` lists the tests.
 - 2026-12-29 — **Earlier CI results are linked when their test case comes later** (user's call). `ResultLinkingService` runs after a Testomat import and at the end of every CI run: 90 days back, same rules as a new result (code, `@T` tag, imported title).
@@ -210,7 +212,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - 2026-12-29 — **Slack bot that answers and runs tests: a service of its own** (user's plan). Built 2026-12-29 in `D:\Veriqa\veriqa-slack-bot` (Node 24, no build step, own README; live in the user's Slack since the same day, started by hand on their machine). It starts nothing the deployed `trigger_ci` does not know. Rules: no @mention, it answers in the channel that gets the pass/fail messages; runs go through
   the Veriqa MCP only; the user confirms with yes/no, anyone else's run waits for the user's approval; AI = vcodex with a key other than the BE's; first on the user's machine, later on the VPS. It reads a clean clone of the tests repository.
 - 2026-12-29 — **Single test cases in CI** (user's call; no migration): `testCaseIds` (≤ 200) on `POST …/ci-connection/trigger`, `tests` (codes) on MCP `runs trigger_ci`. One that is deleted, deprecated or of another project → `TEST_CASE_NOT_FOUND`,
-  nothing starts. Used by the Slack bot ("chạy 1 case"); no FE screen for it. The workflow's sign-in setup tests still run before the one test.
+  nothing starts. Used by the Slack bot ("chạy 1 case") and, since the same day, the Run on GitHub CI dialog. The workflow's sign-in setup tests still run before the one test.
 - 2026-12-29 — **MCP `runs trigger_ci` takes `suites` and `tags`** (names or ids; no migration) and returns the run number. It goes through `CiSelectionService` like Run on GitHub CI. Anything it cannot use (unknown or ambiguous
   suite, empty list, `all`) is an error, never the workflow's default tests. Clients must reconnect to see the new arguments. Not tried against real GitHub.
 - 2026-12-29 — **CI attachments without a file extension are accepted** (`testInfo.attach('Failure Screenshot', {body})` got 400): `nameWithExtension` (`storage/file-types.ts`) tells the type from the first bytes and adds the extension;

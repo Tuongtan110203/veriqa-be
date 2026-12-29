@@ -20,7 +20,7 @@ const s = suites;
 export class SuitesRepository {
   constructor(@InjectDb() private readonly db: Database) {}
 
-  /** Flat list ordered for tree building; caseCount = live cases directly in the suite, automatedCount = those of them that are automated. */
+  /** Flat list ordered for tree building; caseCount = live cases directly in the suite, automatedCount = those of them a CI run takes. */
   list(projectId: string, db: Executor = this.db) {
     return db
       .select({
@@ -31,7 +31,7 @@ export class SuitesRepository {
         description: s.description,
         position: s.position,
         caseCount: sql<number>`(select count(*)::int from ${testCases} c where c.suite_id = "suites"."id" and c.deleted_at is null)`,
-        automatedCount: sql<number>`(select count(*)::int from ${testCases} c where c.suite_id = "suites"."id" and c.deleted_at is null and c.automated)`,
+        automatedCount: sql<number>`(select count(*)::int from ${testCases} c where c.suite_id = "suites"."id" and c.deleted_at is null and c.automated and c.status <> 'deprecated')`,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
       })

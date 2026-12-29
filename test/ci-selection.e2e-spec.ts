@@ -295,6 +295,11 @@ describe('Running chosen suites in CI (e2e)', () => {
       sql`update test_cases set deleted_at = now() where automated and suite_id = ${suite('Fees')}`,
     );
     expect((await counts()).Fees).toEqual([2, 0]);
+    // a deprecated one is, but no run takes it
+    await ctx.db.execute(
+      sql`update test_cases set status = 'deprecated' where title = 'TC02: Signs out'`,
+    );
+    expect((await counts()).Login).toEqual([2, 1]);
   });
 
   it('runs chosen test cases, only of this project and not with a tag of the code', async () => {
@@ -461,11 +466,6 @@ describe('Running chosen suites in CI (e2e)', () => {
     });
   });
 
-  it('runs the workflow as it is without suites', async () => {
-    const { trigger } = await start();
-    for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
-    expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
-  });
   it('links earlier results once their test case is there', async () => {
     const { owner, projectId, at, post, get } = await start();
     const other = await post(`/workspaces/${owner.workspaceId}/projects`, {
@@ -558,6 +558,11 @@ describe('Running chosen suites in CI (e2e)', () => {
     });
   });
 
+  it('runs the workflow as it is without suites', async () => {
+    const { trigger } = await start();
+    for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
+    expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
+  });
 
   it('runs a tag of the code, also when no test case has it', async () => {
     const { trigger, suite, get, at } = await start();
