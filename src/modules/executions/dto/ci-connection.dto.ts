@@ -88,4 +88,20 @@ export class TriggerCiDto {
   @IsString({ each: true })
   @MaxLength(40, { each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({
+    example: '@visual',
+    description:
+      'Run every test that has this tag in the code, also tests without a test case in Veriqa. Not together with suiteIds or tags.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().replace(/^@/, '') : value,
+  )
+  @IsString()
+  @Length(1, 60)
+  @Matches(/^[\p{L}\p{N}_][\p{L}\p{N}_.:/-]*$/u, {
+    message: 'Enter one tag, such as @smoke.',
+  })
+  codeTag?: string;
 }

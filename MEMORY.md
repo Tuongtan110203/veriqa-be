@@ -199,6 +199,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Run on GitHub CI: "By tag"** (user's call; no migration). `codeTag` on `POST …/ci-connection/trigger` = a tag in the code (`@visual`), also for tests without a test case; `tags` stays Veriqa's own tags. Whole tag only, never
+  a title (a title filter once ran real e2e tests on Savoy staging). Together with suites or tags → 400 `CI_SELECTION_MIXED`. Not in the MCP tool. Checked with a fake GitHub and `--list` on Savoy (46 visual tests).
 - 2026-12-29 — **CI attachments without a file extension are accepted** (`testInfo.attach('Failure Screenshot', {body})` got 400): `nameWithExtension` (`storage/file-types.ts`) tells the type from the first bytes and adds the extension;
   text goes by the claimed type and is served as text. HTML, SVG and unknown content are still refused. CI uploads only.
 - 2026-12-29 — **Slack run message names every kind of result** (user's call): failed, blocked, passed, flaky, skipped, retest, quarantined, untested; zeros are left out and the rest adds up to the total.

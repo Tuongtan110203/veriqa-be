@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   grepFor,
+  grepForTag,
   MAX_GREP,
   testomatIdIn,
   withoutTags,
@@ -94,6 +95,20 @@ describe('grepFor', () => {
     expect(picks(grep, 'renamed @T10000999')).toBe(true);
     expect(picks(grep, title(1000))).toBe(false);
     expect(picks(grep, 'renamed @T10001000')).toBe(false);
+  });
+
+  it('finds the tests with a tag in the code, not those that only sound like it', () => {
+    const grep = grepForTag('visual');
+    for (const t of ['Fees @visual', 'Fees @visual @smoke', 'Fees @Visual'])
+      expect(picks(grep, t)).toBe(true);
+    for (const t of [
+      'visual check of fees',
+      'Fees @visually',
+      'Fees @visual-draft',
+      'Fees @visualổn',
+    ])
+      expect(picks(grep, t)).toBe(false);
+    expect(picks(grepForTag('v1.2'), 'Fees @v1x2')).toBe(false);
   });
 
   it('reads the tag and the title of a result', () => {
@@ -417,6 +432,54 @@ describe('Running chosen suites in CI (e2e)', () => {
     const { trigger } = await start();
     for (const body of [{}, { suiteIds: [] }]) await trigger(body).expect(200);
     expect(github.sent.map((s) => s.inputs)).toEqual([undefined, undefined]);
+  });
+
+  it('runs a tag of the code, also when no test case has it', async () => {
+    const { trigger, suite, get, at } = await start();
+    const res = await trigger({ codeTag: ' @visual ', branch: 'dev' }).expect(
+      200,
+    );
+    expect(github.sent).toEqual([
+      {
+        ref: 'dev',
+        inputs: { grep: grepForTag('visual'), run_name: '@visual' },
+      },
+    ]);
+    expect(
+      await get(`${at}/runs/${res.body.data.runId as string}`),
+    ).toMatchObject({
+      name: '@visual',
+      description: 'Tag in the code: @visual',
+      status: 'queued',
+    });
+    await trigger({ codeTag: 'x'.repeat(60), suiteIds: [] }).expect(200);
+
+    // nothing below may start a run
+    github.sent = [];
+    for (const codeTag of [
+      '',
+      '@',
+      '  ',
+      'a b',
+      '@a|@b',
+      '.*',
+      'x'.repeat(61),
+      5,
+    ])
+      expect((await trigger({ codeTag }).expect(400)).body.error.code).toBe(
+        'VALIDATION_FAILED',
+      );
+    for (const more of [{ suiteIds: [suite('Fees')] }, { tags: ['smoke'] }])
+      expect(
+        (await trigger({ codeTag: 'visual', ...more }).expect(400)).body.error
+          .code,
+      ).toBe('CI_SELECTION_MIXED');
+    github.refuse = 'Unexpected inputs provided: ["grep"]';
+    expect(
+      (await trigger({ codeTag: 'visual' }).expect(409)).body.error.code,
+    ).toBe('WORKFLOW_INPUT_MISSING');
+    expect(github.sent).toEqual([]);
+    expect(await get(`${at}/runs`)).toHaveLength(2);
   });
 
   it('starts a workflow that cannot take the name of the run', async () => {

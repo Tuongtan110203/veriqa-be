@@ -184,6 +184,12 @@ export const ExecutionErrors = {
       'CI_SELECTION_EMPTY',
       'This selection has no automated test cases.',
     ),
+  ciSelectionMixed: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'CI_SELECTION_MIXED',
+      'Choose a tag in the code, or suites and tags of Veriqa, not both.',
+    ),
   ciSelectionTooLarge: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

@@ -114,12 +114,12 @@ export class CiConnectionsController {
   @RequireRole('member')
   @ApiOperation({
     summary:
-      'Dispatch the GitHub Actions Playwright workflow, for chosen suites or as it is (member+)',
+      'Dispatch the GitHub Actions Playwright workflow, for chosen suites, for a tag in the code, or as it is (member+)',
   })
   @ApiResponse({
     status: 400,
     description:
-      'CI_SELECTION_EMPTY (no automated case) · CI_SELECTION_TOO_LARGE · TESTOMAT_AUTH_FAILED',
+      'CI_SELECTION_EMPTY (no automated case) · CI_SELECTION_TOO_LARGE · CI_SELECTION_MIXED (codeTag with suites or tags) · TESTOMAT_AUTH_FAILED',
   })
   @ApiResponse({
     status: 409,

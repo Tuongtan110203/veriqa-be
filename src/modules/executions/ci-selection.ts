@@ -81,6 +81,11 @@ function pattern(tests: SelectedTest[], kept = Infinity): string {
   ].join('|');
 }
 
+/** Every test with this tag in the code: "visual" finds @visual, not @visual-draft nor a title with the word. */
+export const grepForTag = (tag: string) =>
+  // Playwright reads the pattern without the unicode flag, so accented letters are a range
+  `@${escapeRegex(tag)}(?![\\w\\u00c0-\\u1eff-])`;
+
 /** The Testomat.io test a result belongs to, by the tag in its title. */
 export const testomatIdIn = (title: string) =>
   TESTOMAT_TAG.exec(title)?.[1].toLowerCase() ?? null;

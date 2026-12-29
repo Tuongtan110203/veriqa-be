@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { TestomatImportService } from '../../test-management/services/testomat-import.service';
 import type { Executor } from '../../../db/database.module';
-import { grepFor, MAX_GREP, testomatIdIn, withoutTags } from '../ci-selection';
+import {
+  grepFor,
+  grepForTag,
+  MAX_GREP,
+  testomatIdIn,
+  withoutTags,
+} from '../ci-selection';
 import type { TriggerCiDto } from '../dto/ci-connection.dto';
 import { ExecutionErrors } from '../executions.errors';
 import { CiSelectionRepository } from '../repositories/ci-selection.repository';
@@ -20,7 +26,7 @@ export class CiSelectionService {
     private readonly testomat: TestomatImportService,
   ) {}
 
-  /** Without suites or tags: the workflow as it is, with whatever it runs by default. */
+  /** Without suites, tags or a tag in the code: the workflow as it is, with whatever it runs by default. */
   async trigger(
     /** nobody, when a schedule starts it */
     by: { workspaceId: string; userId?: string },
@@ -29,7 +35,23 @@ export class CiSelectionService {
     /** a schedule has its own name; else the run is called after what was chosen */
     as?: { trigger: 'schedule'; name: string },
   ) {
-    const { suiteIds = [], tags = [] } = dto;
+    const { suiteIds = [], tags = [], codeTag } = dto;
+    if (codeTag) {
+      if (suiteIds.length || tags.length)
+        throw ExecutionErrors.ciSelectionMixed();
+      return this.ci.trigger(
+        projectId,
+        dto,
+        by.userId,
+        { grep: grepForTag(codeTag) },
+        {
+          trigger: 'ci',
+          name: `@${codeTag}`,
+          description: `Tag in the code: @${codeTag}`,
+          ...as,
+        },
+      );
+    }
     if (!suiteIds.length && !tags.length)
       return this.ci.trigger(projectId, dto, by.userId, undefined, as);
 
