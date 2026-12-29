@@ -199,10 +199,16 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-29 — **Schedules run suites and folders** (user's call; `0052`, dev + test: `test_schedules.suite_ids`). One choice per schedule: workflow default, suites (sub-suites included) or `grep`; both → 400 `TEST_SCHEDULE_ONE_SELECTION`.
+  Tests are picked when the run starts (`CiSelectionService.trigger`, as Run on GitHub CI). No foreign key on purpose: suites deleted since → `CI_SELECTION_EMPTY` on the schedule, never "run everything". Not tried against real GitHub.
+- 2026-12-29 — **Test report: "Send it" = passed or failed | only when something fails** (user's call; `0053`, dev + test: `test_reports.only_failures`, off by default, as it always was). A report left out sets `skipped_at`, where the next one starts.
+  A scheduled run that did not work counts as a failure. Deploy BE (with both migrations) before FE. FE choice buttons: `shared/choice-pills.tsx`.
+- 2026-12-29 — **Slack: "Also send passed runs"** (user's call; no migration, kept in `integrations.config.notifyAll`, off by default = failed runs only). `PATCH /workspaces/:id/slack {notifyAll}` (admin, Team), per workspace.
+  Cancelled runs and JUnit files uploaded by hand are never posted. Disconnecting forgets the choice. Deploy BE before FE.
 - 2026-12-28 — **Allure report as a link on the run** (user's call; `0051`, dev + test: `test_runs.report_url`). `PUT /ingest/projects/:id/runs/report {ciUrl, reportUrl}` (API token): a workflow step sends it after the
   tests, runs are found by `ciUrl`. Only the address is kept, and it is not on the public share page. Savoy's workflow no longer posts to Slack: Veriqa does (failed runs, scheduled report).
 - 2026-12-28 — **A run started from Veriqa has the same name on GitHub** (user's call): `CiConnectionsService.trigger` sends the input `run_name` for chosen suites, tags and schedules; a workflow without it
-  refuses (422) and is started again without the name. Savoy: Playwright 1.59 needs Ubuntu 24.04 and Node ≤ 24.15 (its browser install hangs on Node 24.16+ and 26). The user means to drop Savoy's own E2E dashboard for Veriqa.
+  refuses (422) and is started again without the name. Savoy: Playwright 1.59 needs Ubuntu 24.04 and Node ≤ 24.15 (its browser install hangs on Node 24.16+ and 26). Savoy's own E2E dashboard was removed the same day (code, Vercel project, token, OAuth App): Veriqa is the only place that starts and shows its CI runs.
 - 2026-12-28 — **Run on GitHub CI: the branch is picked from a list** (user's call). `GET /projects/:id/ci-connection/branches` (any member, default first, ≤ 500) reads with the project's own token,
   which the workspace route `…/github/repos/:owner/:repo/branches` cannot. FE `shared/branch-picker.tsx`, also in Schedules & report; when GitHub does not answer the name is typed.
 - 2026-12-28 — **Test Cases = one tree** (user's call, after Testomat.io; replaces "opens the first test by itself"). Folders and suites open on click, a test opens beside the tree. Search and tag filter work on the
@@ -766,7 +772,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0051 (2026-12-28).
+  that lacks migrations the code already has. Dev and test both have 0000–0053 (2026-12-29).
 - Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
   2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
   rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
