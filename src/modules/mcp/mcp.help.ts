@@ -29,6 +29,8 @@ export const MCP_HELP = {
   runs: {
     manual:
       'Manual testing: `runs` create (tests: codes, suites: names, or all=true; environment is required) → `results` update / update_step for each test → `runs` complete.',
+    evidence:
+      'Files for a test of a manual run in progress: `results` attachments_upload (test, files: names, optional step) → send each file to its upload_url within 10 minutes, e.g. curl -sS -F "file=@shot.png" "<upload_url>" → check with `results` get. Up to 25 MB per file and 20 files per test. Needs a client that can run commands or send HTTP requests.',
     ci: '`runs` trigger_ci starts the GitHub workflow (suites: names, tags: names, tests: case codes; without them its default tests). It returns the run number; read the results with `runs` get. Always ask the user first.',
     failures:
       '`runs` get lists failed tests with errors. `failures` analyze_run groups them into clusters, `failures` get reads one; analysis calls the AI and spends budget.',

@@ -17,7 +17,11 @@ import {
 import { ExecutionErrors } from '../../executions/executions.errors';
 import { RUN_GROUPS } from '../../executions/repositories/runs.repository';
 import { CiSelectionService } from '../../executions/services/ci-selection.service';
-import { EvidenceService } from '../../executions/services/evidence.service';
+import {
+  EvidenceService,
+  MAX_ATTACHMENTS_PER_RESULT,
+} from '../../executions/services/evidence.service';
+import { EvidenceUploadsService } from '../../executions/services/evidence-uploads.service';
 import { ResultsService } from '../../executions/services/results.service';
 import { RunsService } from '../../executions/services/runs.service';
 import {
@@ -81,6 +85,7 @@ export class McpRunTools {
     private readonly runs: RunsService,
     private readonly results: ResultsService,
     private readonly evidence: EvidenceService,
+    private readonly uploads: EvidenceUploadsService,
     private readonly failures: FailureAnalysisService,
     private readonly flaky: FlakyService,
     private readonly ci: CiSelectionService,
@@ -415,7 +420,7 @@ export class McpRunTools {
           .optional()
           .describe(
             d(
-              'get|update|update_step|comment',
+              'get|update|update_step|comment|attachments_upload',
               'Case code in this run ("PAY-12") or result id',
             ),
           ),
@@ -450,7 +455,23 @@ export class McpRunTools {
           .int()
           .min(1)
           .optional()
-          .describe(d('update_step', 'Step number, from 1')),
+          .describe(
+            d(
+              'update_step|attachments_upload',
+              'Step number, from 1. attachments_upload: leave out to attach to the whole test',
+            ),
+          ),
+        files: z
+          .array(z.string().min(1).max(500))
+          .min(1)
+          .max(MAX_ATTACHMENTS_PER_RESULT)
+          .optional()
+          .describe(
+            d(
+              'attachments_upload',
+              'File names with extension, e.g. ["login.png", "flow.webm"]: images, video, PDF, text/log, JSON, HAR, ZIP',
+            ),
+          ),
         actual: z
           .string()
           .max(5000)
@@ -656,6 +677,46 @@ export class McpRunTools {
           return {
             data: { id: c?.id, body: c?.body },
             detail: `${p.key} run #${run.number}: comment added`,
+          };
+        },
+        attachments_upload: async (a) => {
+          const p = await this.find.project(ctx, a.project);
+          const m = this.find.writable(ctx, p);
+          const run = await this.find.run(p.id, a.run);
+          const id = await this.find.resultId(
+            m,
+            p.id,
+            run.id,
+            need(a.test, 'test', 'attachments_upload'),
+          );
+          const files = need(a.files, 'files', 'attachments_upload');
+          const r = await this.results.get(p.id, run.id, id);
+          const step = a.step === undefined ? undefined : r.steps[a.step - 1];
+          if (a.step !== undefined && !step)
+            throw ExecutionErrors.stepNotFound();
+          const { uploads, expiresAt } = await this.uploads.issue(
+            m,
+            {
+              projectId: p.id,
+              runId: run.id,
+              resultId: id,
+              stepId: step?.id,
+            },
+            files,
+          );
+          return {
+            data: {
+              test: r.caseCode,
+              result_id: id,
+              step: a.step ?? null,
+              uploads: uploads.map((u) => ({
+                name: u.name,
+                upload_url: u.url,
+              })),
+              expires_at: expiresAt,
+              next: 'Nothing is attached yet. Send each file to its own upload_url as multipart/form-data, field "file": curl -sS -F "file=@<path>" "<upload_url>" (curl.exe in Windows PowerShell). A link takes one file, once, up to 25 MB; after an error the same link can be tried again until it expires.',
+            },
+            detail: `${p.key} run #${run.number} ${r.caseCode ?? id}: ${uploads.length} upload links`,
           };
         },
       },

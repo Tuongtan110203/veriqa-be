@@ -22,6 +22,7 @@ export type TokenScope =
   | 'oauth_refresh'
   | 'sso_state'
   | 'run_share'
+  | 'evidence_upload'
   | 'mfa_ticket'
   | 'mfa_recovery';
 

@@ -54,13 +54,54 @@ export class EvidenceService {
 
   // ---- attachments ----
 
-  /** Upload to storage first, then record it; a failed insert removes the stored file again. */
+  /**
+   * Upload to storage first, then record it; a failed insert removes the stored file again.
+   * `name` replaces the file name the client sent.
+   */
   async upload(
     m: Membership,
     projectId: string,
     runId: string,
     resultId: string,
     file: UploadedFile | undefined,
+    stepId: string | undefined,
+    name?: string,
+  ) {
+    const test = await this.requireOpen(projectId, runId, resultId, stepId);
+
+    const saved = await this.storeAttachment(projectId, runId, resultId, file, {
+      stepId: stepId ?? null,
+      uploadedBy: m.userId,
+      name,
+    });
+    await this.activity.record(m, runId, 'evidence.added', {
+      target: testName(test),
+      note: `Attached "${saved.name}"`,
+    });
+    return saved;
+  }
+
+  /** Would these files be accepted now? The checks of `upload`, before anything is sent. */
+  async assertUploadable(
+    projectId: string,
+    runId: string,
+    resultId: string,
+    names: string[],
+    stepId?: string,
+  ) {
+    await this.requireOpen(projectId, runId, resultId, stepId);
+    if (names.some((n) => !FILE_TYPES[extname(n).toLowerCase()]))
+      throw ExecutionErrors.unsupportedFile();
+    const stored = await this.attachments.count(resultId);
+    if (stored + names.length > MAX_ATTACHMENTS_PER_RESULT)
+      throw ExecutionErrors.tooManyAttachments(MAX_ATTACHMENTS_PER_RESULT);
+  }
+
+  /** The test, when evidence may be added to it: a manual run in progress, and a step of this test. */
+  private async requireOpen(
+    projectId: string,
+    runId: string,
+    resultId: string,
     stepId: string | undefined,
   ) {
     const run = await this.runService.requireManual(projectId, runId);
@@ -69,16 +110,7 @@ export class EvidenceService {
     const test = await this.requireResult(runId, resultId);
     if (stepId && !(await this.results.findStep(resultId, stepId)))
       throw ExecutionErrors.stepNotFound();
-
-    const saved = await this.storeAttachment(projectId, runId, resultId, file, {
-      stepId: stepId ?? null,
-      uploadedBy: m.userId,
-    });
-    await this.activity.record(m, runId, 'evidence.added', {
-      target: testName(test),
-      note: `Attached "${saved.name}"`,
-    });
-    return saved;
+    return test;
   }
 
   /** Upload an attachment from the CI reporter (automated run). */
@@ -106,6 +138,7 @@ export class EvidenceService {
       stepId: string | null;
       uploadedBy: string | null;
       fromCi?: boolean;
+      name?: string;
       kindOverride?: Kind;
     },
   ) {
@@ -119,7 +152,7 @@ export class EvidenceService {
           file.buffer,
           file.mimetype,
         )
-      : uploadedName(file.originalname);
+      : (opts.name ?? uploadedName(file.originalname));
     const type = FILE_TYPES[extname(name).toLowerCase()];
     if (!type) throw ExecutionErrors.unsupportedFile();
 

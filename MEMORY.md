@@ -199,6 +199,11 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-30 — **MCP `results attachments_upload`: evidence on a manual run** (user's call; no migration). A file does not fit in a tool call (JSON ≤ 2 MB), so it returns one link per file, `POST /uploads/evidence/:token` (multipart `file`, public: the link is the credential).
+  Once, 10 minutes, kept in memory as hashes (a restart ends them; the API must stay one process), given back when the upload fails; role read again at upload. Turning MCP off or revoking the token does not end links already made. Needs a client that can run curl. The upload with a plain API token (`/ingest`) stays CI only.
+- 2026-12-30 — **A run lists its tests as they were written** (suite, then creation time). It was by case number, which is random since `0020`. The MCP text of `suites delete` said the cases are kept; they go to the bin.
+- 2026-12-30 — **The Slack bot answers when it is mentioned (@)**; in a thread where it has answered, questions go on without the mention, in doubt it answers only somebody who talks with it alone (user's call: answering every message was spam). Thanks get a heart, "ok" a +1
+  (no +1 while a run waits for its Yes). **Keys, passwords, test accounts: never answered, whoever asks**, it says to contact the QA team (user's call; an approval by the owner was dropped the same day). `veriqa-slack-bot/src/sensitive.ts`. It calls itself the own AI assistant of Tuong QA.
 - 2026-12-29 — **Slack hears when a schedule starts its tests, or cannot** (user approved both texts; no migration: `integrations.config.notifyStarted`, **on** by default). `PATCH /workspaces/:id/slack` takes `notifyAll` and/or `notifyStarted`. Only at the scheduled time,
   never for "Run now"; "could not start" is always posted. Texts in `test-schedules/schedule-text.ts`; the number of tests is shown for suites only (not known otherwise). A cancelled run still gets no second message.
 - 2026-12-29 — **The Slack bot names "QA Team Savoy Automation" as its source** instead of files (user's call; `veriqa-slack-bot/src/sources.ts`). The AI still lists the files, they are checked and go to the log only; web links stay.
@@ -214,7 +219,7 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - 2026-12-29 — **Run on GitHub CI: "By tag"**, picked from a list, also in Schedules (user's call; no migration). `codeTag` on `POST …/ci-connection/trigger` = tests with the tag in the code **or** on their test case (Savoy: `automated` exists only
   in Veriqa, `@visual` only in the code). Whole tag, never a title (a title filter once ran real e2e tests on Savoy staging); with suites or `tags` → 400 `CI_SELECTION_MIXED`. A schedule whose `grep` is one `@tag` goes the same way, any other text stays a pattern.
   `GET …/ci-connection/tags` = tags of automated cases + tags runs were started for in 90 days (read from the run description, `TAG_NOTE`). FE `shared/tag-picker.tsx`. Not in the MCP tool.
-- 2026-12-29 — **Slack bot that answers and runs tests: a service of its own** (user's plan). Built 2026-12-29 in `D:\Veriqa\veriqa-slack-bot` (Node 24, no build step, own README; live in the user's Slack since the same day, on the VPS). It starts nothing the deployed `trigger_ci` does not know. Rules: no @mention, it answers in the channel that gets the pass/fail messages; runs go through
+- 2026-12-29 — **Slack bot that answers and runs tests: a service of its own** (user's plan). Built 2026-12-29 in `D:\Veriqa\veriqa-slack-bot` (Node 24, no build step, own README; live in the user's Slack since the same day, on the VPS). It starts nothing the deployed `trigger_ci` does not know. Rules: it answers in the channel that gets the pass/fail messages; runs go through
   the Veriqa MCP only; the user confirms with yes/no, anyone else's run waits for the user's approval; AI = vcodex with a key other than the BE's; first on the user's machine, later on the VPS. It reads a clean clone of the tests repository.
 - 2026-12-29 — **Single test cases in CI** (user's call; no migration): `testCaseIds` (≤ 200) on `POST …/ci-connection/trigger`, `tests` (codes) on MCP `runs trigger_ci`. One that is deleted, deprecated or of another project → `TEST_CASE_NOT_FOUND`,
   nothing starts. Used by the Slack bot ("chạy 1 case") and, since the same day, the Run on GitHub CI dialog. The workflow's sign-in setup tests still run before the one test.
@@ -798,11 +803,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
   that lacks migrations the code already has. Dev and test both have 0000–0054 (2026-12-29).
-- Known failing e2e: tests that hard-code case codes like `PAY-1` break since `0020` made numbers random — `pr-impact` fixed
-  2026-12-19 (reads codes back), `ingest` "links test cases" still hard-codes `PAY-1`. 2026-12-20 full run: also failing before the MCP
-  rewrite (same on the old code): `executions` (4), `automation` (3), `test-management` (3, plus "suite tree" which
-  depends on the random order of case numbers), `bugs-slack` (1).
-  2026-12-29 full run (495 tests, 16 red, all on the old code too): also `requirements` and `ai-unconfigured` "AI status", `mcp` "manages suites…"; `executions` "marks steps" is red or green at random (takes the first result, order is random).
+- **No e2e test is known to fail since 2026-12-30** (520 tests; a red one is a real finding). Test case codes are random (`PAY483920`): read them from the answer, never write `PAY-1`, and never expect an order by number.
+  Suites can run side by side when each jest process has its own copy of the test DB (`create database veriqa_test_x template veriqa_test`, `DATABASE_URL`); jest prints only the failing suites.
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up
   itself and passes `tls.servername` (2026-12-12).

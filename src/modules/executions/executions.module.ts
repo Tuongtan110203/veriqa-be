@@ -13,6 +13,7 @@ import {
   GithubConnectionController,
   GithubOAuthController,
 } from './controllers/github-connection.controller';
+import { EvidenceUploadsController } from './controllers/evidence-uploads.controller';
 import { IngestController } from './controllers/ingest.controller';
 import { JunitIngestController } from './controllers/junit-ingest.controller';
 import { ResultsController } from './controllers/results.controller';
@@ -21,6 +22,7 @@ import {
   PublicRunsController,
   RunsController,
 } from './controllers/runs.controller';
+import { EvidenceUploadGuard } from './guards/evidence-upload.guard';
 import { FetchGithubCiClient, GithubCiClient } from './github-ci-client';
 import { RunEvents } from './run-events';
 import { AttachmentsRepository } from './repositories/attachments.repository';
@@ -37,6 +39,7 @@ import { CiSelectionService } from './services/ci-selection.service';
 import { CaseCoverageRepository } from './repositories/case-coverage.repository';
 import { CaseCoverageService } from './services/case-coverage.service';
 import { EvidenceService } from './services/evidence.service';
+import { EvidenceUploadsService } from './services/evidence-uploads.service';
 import { GithubConnectionService } from './services/github-connection.service';
 import { CiRunSyncService } from './services/ci-run-sync.service';
 import { IngestService } from './services/ingest.service';
@@ -65,6 +68,7 @@ import { RunsService } from './services/runs.service';
     RunGroupsController,
     PublicRunsController,
     ResultsController,
+    EvidenceUploadsController,
     IngestController,
     JunitIngestController,
     CiConnectionsController,
@@ -85,6 +89,8 @@ import { RunsService } from './services/runs.service';
     RunGroupsService,
     ResultsService,
     EvidenceService,
+    EvidenceUploadsService,
+    EvidenceUploadGuard,
     ReportService,
     IngestService,
     CiRunSyncService,
@@ -104,6 +110,7 @@ import { RunsService } from './services/runs.service';
     RunGroupsService,
     ResultsService,
     EvidenceService,
+    EvidenceUploadsService,
     CiConnectionsService,
     CiSelectionService,
     CaseCoverageService,

@@ -19,7 +19,7 @@ import {
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
  * Routes not logged here: the admin site (its own log), machine traffic (CI ingest, webhooks, MCP — MCP logs
- * itself), public links, and manual runs (they write a detailed log of their own, old → new values).
+ * itself), public links, one-time upload links (the address is the secret, the run logs the file), and manual runs (they write a detailed log of their own, old → new values).
  */
 const SKIP = [
   /^\/admin(\/|$)/,
@@ -27,6 +27,7 @@ const SKIP = [
   /^\/ingest\//,
   /^\/webhooks\//,
   /^\/public\//,
+  /^\/uploads\//,
   /^\/health/,
   /^\/projects\/:projectId\/runs(?!\/import-junit$)(\/|$)/,
   /\/inbox\/read$/,

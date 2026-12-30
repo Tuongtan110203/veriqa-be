@@ -120,6 +120,13 @@ export const ExecutionErrors = {
       'UNSUPPORTED_FILE',
       'Upload an image, video, PDF, text/log, JSON, HAR or ZIP file.',
     ),
+  /** Also used for a link that never existed. */
+  uploadLinkInvalid: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'UPLOAD_LINK_INVALID',
+      'This upload link has expired or was already used. Ask for a new one.',
+    ),
   tooManyAttachments: (max: number) =>
     new AppException(
       HttpStatus.CONFLICT,

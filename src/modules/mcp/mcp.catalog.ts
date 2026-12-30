@@ -74,7 +74,7 @@ export const MCP_TOOLS = [
       w('update', 'Rename, describe or move a suite.'),
       w(
         'delete',
-        'Delete a suite and its sub-suites. Their test cases are kept, without a suite.',
+        'Delete a suite and its sub-suites. Their test cases move to the bin (they can be restored).',
       ),
     ],
   },
@@ -161,6 +161,10 @@ export const MCP_TOOLS = [
         'Mark one step (numbered from 1). The test follows: a failed step fails it.',
       ),
       w('comment', 'Comment on a test of a run.'),
+      w(
+        'attachments_upload',
+        'Attach evidence files (screenshots, videos, logs) to a test of a manual run: returns a one-time upload link per file, to send the file to.',
+      ),
     ],
   },
   {
