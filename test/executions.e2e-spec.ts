@@ -255,7 +255,7 @@ describe('Test runs — manual execution, evidence, comments (e2e)', () => {
     ]);
     expect(items.map((r) => r.position)).toEqual([1, 2, 3]);
     expect(items[0]).toMatchObject({
-      caseCode: 'PAY-1',
+      caseCode: expect.stringMatching(/^PAY\d{6}$/),
       suiteName: 'Checkout',
       status: 'not_run',
       stepCount: 2,
@@ -453,8 +453,10 @@ describe('Test runs — manual execution, evidence, comments (e2e)', () => {
       (await results(o, pid, run.id, '?assignee=none')).map((r) => r.title),
     ).toEqual([items[2].title, items[3].title]);
     expect(
-      (await results(o, pid, run.id, '?q=PAY-1')).length,
-    ).toBeGreaterThanOrEqual(1);
+      (await results(o, pid, run.id, `?q=${items[1].caseCode}`)).map(
+        (r) => r.id,
+      ),
+    ).toEqual([items[1].id]);
     await o
       .get(`/projects/${pid}/runs/${run.id}/results?assignee=bob`)
       .expect(400);
@@ -961,10 +963,15 @@ describe('Test runs — manual execution, evidence, comments (e2e)', () => {
       'Steps',
     ]);
     const rows = wb.getWorksheet('Results')!;
-    expect(rows.getRow(2).getCell(3).value).toBe('Pay with QR');
-    expect(rows.getRow(2).getCell(6).value).toBe('Failed');
-    expect(rows.getRow(2).getCell(11).value).toBe('Step 2 Failed: Spinner');
-    expect(rows.getRow(2).getCell(12).value).toBe('Linh: See BUG-7');
+    const headers = rows.getRow(1).values as string[];
+    const cell = (header: string) =>
+      rows.getRow(2).getCell(headers.indexOf(header)).value;
+    expect(cell('Title')).toBe('Pay with QR');
+    expect(cell('Status')).toBe('Failed');
+    expect(cell('Preconditions')).toBe('Signed in');
+    expect(cell('Actual result')).toBe('Payment stuck\n2. Spinner');
+    expect(cell('Failed / blocked steps')).toBe('Step 2 Failed: Spinner');
+    expect(cell('Comments')).toBe('Linh: See BUG-7');
     expect(wb.getWorksheet('Steps')!.rowCount).toBe(1 + 4); // header + 2 cases × 2 steps
 
     await o

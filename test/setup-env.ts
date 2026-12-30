@@ -8,6 +8,7 @@ import { parseEnv } from 'node:util';
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'test-anthropic-key',
   OPENAI_API_KEY: '',
+  OPENAI_BASE_URL: '',
   GEMINI_API_KEY: '',
   // model, budget and batch size from the real .env must not leak into tests either
   AI_MODEL: '',

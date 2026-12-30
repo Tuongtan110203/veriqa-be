@@ -32,7 +32,13 @@ describe('AI on a server without provider keys (e2e)', () => {
       .get(`/workspaces/${owner.workspaceId}/ai-status`)
       .set('Cookie', owner.cookie)
       .expect(200);
-    expect(status.body.data).toEqual({ ready: false });
+    expect(status.body.data).toEqual({
+      ready: false,
+      plan: 'free',
+      selectedModel: null,
+      effectiveModel: null,
+      models: [],
+    });
 
     const projectRes = await http()
       .post(`/workspaces/${owner.workspaceId}/projects`)

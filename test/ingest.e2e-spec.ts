@@ -127,7 +127,7 @@ describe('CI Ingest (e2e)', () => {
       .expect(201);
     const otherProjectId = proj2Res.body.data.id as string;
 
-    // Create a test case PAY-1
+    // Create a test case
     const tcRes = await http
       .post(`/projects/${projectId}/test-cases`)
       .set('Cookie', owner.cookie)
@@ -138,6 +138,7 @@ describe('CI Ingest (e2e)', () => {
       })
       .expect(201);
     const tcId = tcRes.body.data.id as string;
+    const tcCode = tcRes.body.data.code as string;
 
     // Create a project-scoped API token for PAY
     const tokRes = await http
@@ -202,15 +203,15 @@ describe('CI Ingest (e2e)', () => {
     expect(startRes.body.data.status).toBe('running');
     expect(startRes.body.data.environment).toBe('staging');
 
-    // 2. Ingest batch of results (one linked via PAY-1, one failed, one flaky)
+    // 2. Ingest batch of results (one linked by its case code, one failed)
     const batchRes = await http
       .post(`/ingest/projects/${projectId}/runs/${runId}/results`)
       .set('Authorization', bearer)
       .send({
         results: [
           {
-            title: 'User pays with QR @PAY-1',
-            caseCode: 'PAY-1',
+            title: `User pays with QR @${tcCode}`,
+            caseCode: tcCode,
             status: 'passed',
             browser: 'chromium',
             filePath: 'tests/pay.spec.ts',

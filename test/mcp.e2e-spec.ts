@@ -607,7 +607,7 @@ describe('MCP server (e2e)', () => {
       'card',
     );
 
-    // suites: rename, delete (cases stay, without suite)
+    // suites: rename, delete (the two cases in its sub-suite move to the bin)
     await ok(t, 'suites', {
       command: 'update',
       project: 'PAY',
@@ -624,7 +624,21 @@ describe('MCP server (e2e)', () => {
       .get(`/projects/${payId}/test-cases`)
       .set('Cookie', owner.cookie)
       .expect(200);
-    expect(list.body.data).toHaveLength(4);
+    expect(
+      (list.body.data as { title: string }[]).map((x) => x.title).sort(),
+    ).toEqual(['Refund after 30 days', 'Top up wallet']);
+    await ok(t, 'tests', {
+      command: 'restore',
+      project: 'PAY',
+      test: created.code,
+    });
+    expect(
+      await ok(t, 'tests', {
+        command: 'get',
+        project: 'PAY',
+        test: created.code,
+      }),
+    ).toMatchObject({ title: 'Refund a card payment' });
 
     // Workspace admin only, never through a project-scoped token.
     expect(

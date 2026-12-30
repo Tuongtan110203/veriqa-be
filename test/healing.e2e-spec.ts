@@ -750,7 +750,8 @@ describe('Self-healing locators (e2e)', () => {
       await ciRun(c, [fail]);
       ai([best]);
       const both = await Promise.all([scan(c), scan(c)]);
-      expect(both.map((r) => r.created)).toEqual([1, 0]);
+      // either of the two may come first
+      expect(both.map((r) => r.created).sort()).toEqual([0, 1]);
       expect(await items(c)).toHaveLength(1);
     });
 

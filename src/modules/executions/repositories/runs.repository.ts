@@ -462,7 +462,9 @@ export class RunsRepository {
       .orderBy(
         sql`${suites.position} nulls last`,
         asc(suites.name),
-        asc(c.number),
+        // as they were written: case numbers are random
+        asc(c.createdAt),
+        asc(c.id),
       );
   }
 

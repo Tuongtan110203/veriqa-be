@@ -385,15 +385,22 @@ describe('Requirements, AI analysis and test generation (e2e, phase 2)', () => {
     }
   }
 
-  it('AI status: any member sees whether AI is ready; no model, key or budget settings for workspaces', async () => {
+  it('AI status: any member sees whether AI is ready and which model runs, never a key', async () => {
     const owner = await signUp('Linh', 'linh@example.com');
     const viewer = await addMember(owner, 'Bao', 'bao@example.com', 'viewer');
     const outsider = await signUp('Mai', 'mai@example.com');
     const base = `/workspaces/${owner.workspaceId}/ai-status`;
 
     const res = await http().get(base).set('Cookie', viewer.cookie).expect(200);
-    expect(res.body.data).toEqual({ ready: true });
-    expect(JSON.stringify(res.body)).not.toMatch(/test-anthropic-key|claude/);
+    // models to choose from come only with an OpenAI-compatible gateway
+    expect(res.body.data).toEqual({
+      ready: true,
+      plan: 'free',
+      selectedModel: null,
+      effectiveModel: 'anthropic:claude-opus-5-5',
+      models: [],
+    });
+    expect(JSON.stringify(res.body)).not.toContain('test-anthropic-key');
 
     await http().get(base).expect(401);
     await http().get(base).set('Cookie', outsider.cookie).expect(404);

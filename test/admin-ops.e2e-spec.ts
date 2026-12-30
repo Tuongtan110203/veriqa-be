@@ -39,6 +39,16 @@ describe('Admin operations (e2e)', () => {
 
   const code = (res: { body: unknown }) => (res.body as ErrorBody).error.code;
   const settle = () => new Promise((r) => setTimeout(r, 150));
+  /** Waits for what is written in the background; the check after it says what is missing. */
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 200 && !(await done()); i++)
+      await new Promise((r) => setTimeout(r, 25));
+  };
+  const events = async () =>
+    Number(
+      (await t.db.execute(sql`select count(*) as n from system_events`)).rows[0]
+        .n,
+    );
 
   async function setup() {
     const boss = await t.signUp('Boss', 'boss@veriqa.test');
@@ -138,7 +148,7 @@ describe('Admin operations (e2e)', () => {
       .set('Authorization', 'Apikey sepay-secret-key')
       .send({ transferType: 'in', transferAmount: 29000, content: 'hello' })
       .expect(200);
-    await settle();
+    await until(() => t.mailer.sent.length > 0);
     expect(t.mailer.sent[0]?.subject).toContain('matched no order');
 
     // a real payment
@@ -157,10 +167,10 @@ describe('Admin operations (e2e)', () => {
         content: `VQ${order.orderCode}`,
       })
       .expect(200);
-    await settle();
-    expect(t.mailer.sent.some((m) => m.subject.includes('Ann Shop paid'))).toBe(
-      true,
-    );
+    const paid = () =>
+      t.mailer.sent.some((m) => m.subject.includes('Ann Shop paid'));
+    await until(paid);
+    expect(paid()).toBe(true);
 
     // a webhook refused is a system event
     await t
@@ -177,7 +187,7 @@ describe('Admin operations (e2e)', () => {
       insert into audit_log (actor_type, action, metadata)
       select 'anonymous', 'auth.login.failed', jsonb_build_object('ip', '6.6.6.6', 'actorEmail', 'ann@veriqa.test')
       from generate_series(1, 20)`);
-    await settle();
+    await until(async () => (await events()) >= 11); // the webhook and ten errors
     t.mailer.sent.length = 0;
     await as('post', '/ops/checks').expect(200);
     const subjects = t.mailer.sent.map((m) => m.subject);
@@ -221,7 +231,7 @@ describe('Admin operations (e2e)', () => {
       .set('Authorization', 'Apikey wrong')
       .send({})
       .expect(401);
-    await settle();
+    await until(async () => (await events()) >= 4);
 
     const all = await as('get', '/errors').expect(200);
     expect(all.body.meta).toMatchObject({ total: 4, more: false });

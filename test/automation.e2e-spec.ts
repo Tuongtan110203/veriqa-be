@@ -87,15 +87,22 @@ class FakeRepo extends GithubRepoClient {
   }
 }
 
-const CODE =
-  "import { test, expect } from '@playwright/test';\r\ntest('Log out @PAY-1', async ({ page }) => {\r\n  await page.goto('/');\r\n});\r\n";
+const codeFor = (caseCode: string) =>
+  `import { test, expect } from '@playwright/test';\r\ntest('Log out @${caseCode}', async ({ page }) => {\r\n  await page.goto('/');\r\n});\r\n`;
+const CODE = codeFor('PAY100000');
 
 /** Only the workflow dispatch of the CI client is used by "Run". */
 const dispatched: { ref: string; inputs?: Record<string, string> }[] = [];
 let dispatchError: Error | null = null;
+/** The workflow of the repository does not declare the input `spec`. */
+let specInputMissing = false;
 const ci = {
   dispatchWorkflow: (o: { ref: string; inputs?: Record<string, string> }) => {
     if (dispatchError) return Promise.reject(dispatchError);
+    if (specInputMissing && o.inputs?.spec)
+      return Promise.reject(
+        ExecutionErrors.githubError('Unexpected inputs provided: ["spec"]'),
+      );
     dispatched.push({ ref: o.ref, inputs: o.inputs });
     return Promise.resolve();
   },
@@ -125,6 +132,7 @@ describe('Automation scripts (e2e)', () => {
     github.files.clear();
     dispatched.length = 0;
     dispatchError = null;
+    specInputMissing = false;
     github.fail = null;
   });
 
@@ -159,11 +167,20 @@ describe('Automation scripts (e2e)', () => {
           steps: [{ action: 'Click Logout', expected: 'Login page shows' }],
         })
         .expect(201);
-      return res.body.data.id as string;
+      return res.body.data as { id: string; code: string };
     };
-    const caseId = await addCase('Đăng xuất khỏi hệ thống');
+    const first = await addCase('Đăng xuất khỏi hệ thống');
     const url = `/projects/${projectId}/scripts`;
-    return { owner, projectId, caseId, addCase, url };
+    return {
+      owner,
+      projectId,
+      caseId: first.id,
+      caseCode: first.code,
+      /** the file a script for this case gets */
+      specPath: `tests/${first.code.toLowerCase()}-dang-xuat-khoi-he-thong.spec.ts`,
+      addCase: async (title: string) => (await addCase(title)).id,
+      url,
+    };
   }
   type Ctx = Awaited<ReturnType<typeof setup>>;
 
@@ -221,25 +238,25 @@ describe('Automation scripts (e2e)', () => {
 
   it('generates a script, tags are checked, and edits need approval again', async () => {
     const c = await setup();
-    t.llm.queue.push(reply());
+    t.llm.queue.push(reply(codeFor(c.caseCode)));
     const job = await generate(c, {
       caseIds: [c.caseId],
       hints: 'Logout is in the user menu',
     });
     expect(job.status).toBe('succeeded');
     const prompt = t.llm.calls[0].user;
-    expect(prompt).toContain('code="PAY-1"');
+    expect(prompt).toContain(`code="${c.caseCode}"`);
     expect(prompt).toContain('Click Logout → expected: Login page shows');
     expect(prompt).toContain('Logout is in the user menu');
 
     const url = `${c.url}/${job.scriptId!}`;
     const made = await t.http().get(url).set('Cookie', c.owner.cookie);
     expect(made.body.data).toMatchObject({
-      path: 'tests/pay-1-dang-xuat-khoi-he-thong.spec.ts',
+      path: c.specPath,
       status: 'ai_generated',
       lineCount: 5,
       notes: ['Check the logout label'],
-      testCases: [{ id: c.caseId, code: 'PAY-1' }],
+      testCases: [{ id: c.caseId, code: c.caseCode }],
       pullRequest: null,
     });
     expect(made.body.data.content).not.toContain('\r');
@@ -283,9 +300,9 @@ describe('Automation scripts (e2e)', () => {
       .get(`${c.url}/${again.scriptId!}`)
       .set('Cookie', c.owner.cookie);
     expect(second.body.data.path).toBe(
-      'tests/pay-1-dang-xuat-khoi-he-thong-2.spec.ts',
+      c.specPath.replace('.spec.ts', '-2.spec.ts'),
     );
-    expect(second.body.data.notes[0]).toContain('@PAY-1');
+    expect(second.body.data.notes[0]).toContain(`@${c.caseCode}`);
     const calls = t.llm.calls.length;
     const taken = await t
       .http()
@@ -370,10 +387,12 @@ describe('Automation scripts (e2e)', () => {
     expect(JSON.stringify(opened.body)).not.toContain('ghp_secret_token');
     expect(github.tokens).toContain('ghp_secret_token');
     expect(github.branches).toHaveLength(1);
-    expect(github.branches[0]).toMatch(/^veriqa\/pay-1-/);
+    expect(github.branches[0]).toMatch(
+      new RegExp(`^veriqa/${c.caseCode.toLowerCase()}-`),
+    );
     expect(github.commits[0]).toMatchObject({
       branch: github.branches[0],
-      path: 'tests/pay-1-dang-xuat-khoi-he-thong.spec.ts',
+      path: c.specPath,
     });
     expect(github.pulls[0].body).toContain('Check the logout label');
 
@@ -570,7 +589,7 @@ describe('Automation scripts (e2e)', () => {
     const started = await post('run').expect(200);
     expect(dispatched[0]).toEqual({
       ref: github.branches[0],
-      inputs: { spec: 'tests/pay-1-dang-xuat-khoi-he-thong.spec.ts' },
+      inputs: { spec: c.specPath },
     });
     expect(started.body.data.lastRun).toMatchObject({
       status: 'queued',
@@ -593,14 +612,16 @@ describe('Automation scripts (e2e)', () => {
     expect(synced.body.data.pullRequest.state).toBe('merged');
     expect(await automated()).toBe(true);
 
-    github.files.set('tests/pay-1-dang-xuat-khoi-he-thong.spec.ts', CODE);
+    github.files.set(c.specPath, CODE);
     await post('run').expect(200);
     expect(dispatched[1].ref).toBe('main');
 
-    dispatchError = ExecutionErrors.githubError(
-      'Unexpected inputs provided: ["spec"]',
-    );
-    expect(await code('run')).toBe('SCRIPT_WORKFLOW_NO_SPEC_INPUT');
+    // a workflow without the input is started again without it: it runs its own default tests
+    specInputMissing = true;
+    await post('run').expect(200);
+    expect(dispatched).toHaveLength(3);
+    expect(dispatched[2].ref).toBe('main');
+    expect(dispatched[2].inputs?.spec).toBeUndefined();
     dispatchError = ExecutionErrors.githubError('Workflow does not exist');
     await post('run').expect(502);
   });

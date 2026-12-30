@@ -95,7 +95,7 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     tags: ['payments', '#Smoke', 'smoke'],
   };
 
-  it('creates a case numbered <KEY>-n with steps, de-duplicated tags and history v1', async () => {
+  it('creates a case numbered <KEY><6 digits> with steps, de-duplicated tags and history v1', async () => {
     const linh = await signUp('Linh', 'linh@aurora.dev');
     const p = await project(linh);
     const a = as(linh);
@@ -103,8 +103,7 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     const c1 = (await a.post(`/projects/${p}/test-cases`, sample).expect(201))
       .body.data as Case;
     expect(c1).toMatchObject({
-      code: 'VPW-1',
-      number: 1,
+      code: `VPW${c1.number}`,
       priority: 'high',
       status: 'draft',
       owner: { id: linh.userId },
@@ -120,7 +119,11 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
         .post(`/projects/${p}/test-cases`, { title: 'Second case' })
         .expect(201)
     ).body.data as Case;
-    expect(c2.code).toBe('VPW-2');
+    for (const { number } of [c1, c2]) {
+      expect(number).toBeGreaterThanOrEqual(100_000);
+      expect(number).toBeLessThanOrEqual(999_999);
+    }
+    expect(c2.number).not.toBe(c1.number);
 
     const hist = (
       await a.get(`/projects/${p}/test-cases/${c1.id}/revisions`).expect(200)
@@ -239,7 +242,7 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     await as(linh).get(`/projects/${p}/test-cases/not-a-uuid`).expect(404);
   });
 
-  it('builds a suite tree, filters by suite incl. sub-suites, blocks cycles, keeps cases on delete', async () => {
+  it('builds a suite tree, filters by suite incl. sub-suites, blocks cycles, bins its cases on delete', async () => {
     const linh = await signUp('Linh', 'linh@aurora.dev');
     const p = await project(linh);
     const a = as(linh);
@@ -259,12 +262,14 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     await a
       .post(`/projects/${p}/test-cases`, { title: 'In root', suiteId: root.id })
       .expect(201);
-    await a
-      .post(`/projects/${p}/test-cases`, {
-        title: 'In child',
-        suiteId: child.id,
-      })
-      .expect(201);
+    const inChild = (
+      await a
+        .post(`/projects/${p}/test-cases`, {
+          title: 'In child',
+          suiteId: child.id,
+        })
+        .expect(201)
+    ).body.data as Case;
     await a
       .post(`/projects/${p}/test-cases`, { title: 'No suite' })
       .expect(201);
@@ -272,9 +277,9 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     const inRoot = (
       await a.get(`/projects/${p}/test-cases?suiteId=${root.id}`).expect(200)
     ).body;
-    expect((inRoot.data as Case[]).map((x) => x.title)).toEqual([
-      'In root',
+    expect((inRoot.data as Case[]).map((x) => x.title).sort()).toEqual([
       'In child',
+      'In root',
     ]);
     const none = (
       await a.get(`/projects/${p}/test-cases?suiteId=none`).expect(200)
@@ -316,16 +321,30 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     const suites = (await a.get(`/projects/${p}/suites`).expect(200)).body
       .data as Suite[];
     expect(suites.map((s) => s.name)).toEqual(['Payments']);
-    const all = (await a.get(`/projects/${p}/test-cases`).expect(200)).body;
-    expect(all.meta.total).toBe(3); // the case in "Refunds" survives, unassigned
+    const titles = async () =>
+      (
+        (await a.get(`/projects/${p}/test-cases`).expect(200)).body
+          .data as Case[]
+      )
+        .map((x) => x.title)
+        .sort();
+    expect(await titles()).toEqual(['In root', 'No suite']);
+    // the case that was in "Refunds" is in the bin, not lost
+    await a.post(`/projects/${p}/test-cases/${inChild.id}/restore`).expect(200);
+    expect(await titles()).toEqual(['In child', 'In root', 'No suite']);
   });
 
   it('searches, filters, sorts and paginates on the server', async () => {
     const linh = await signUp('Linh', 'linh@aurora.dev');
     const p = await project(linh);
     const a = as(linh);
-    const make = (title: string, extra: object = {}) =>
-      a.post(`/projects/${p}/test-cases`, { title, ...extra }).expect(201);
+    const made: Case[] = [];
+    const make = async (title: string, extra: object = {}) => {
+      const res = await a
+        .post(`/projects/${p}/test-cases`, { title, ...extra })
+        .expect(201);
+      made.push(res.body.data as Case);
+    };
     await make('Login with password', {
       priority: 'critical',
       status: 'active',
@@ -338,33 +357,38 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     });
     await make('Pay a bill 100%_off', { priority: 'high', type: 'api' });
     for (let i = 0; i < 5; i++) await make(`Filler case ${i}`);
+    /** Codes in the default order of the list, by number. */
+    const codes = (cases: Case[]) =>
+      [...cases].sort((x, y) => x.number - y.number).map((c) => c.code);
+    const [password, otp, bill] = made;
 
     const q = async (qs: string) =>
       (await a.get(`/projects/${p}/test-cases?${qs}`).expect(200)).body as {
         data: Case[];
         meta: { page: number; pageSize: number; total: number };
       };
-    expect((await q('q=login')).data.map((c) => c.code)).toEqual([
-      'VPW-1',
-      'VPW-2',
-    ]);
-    expect((await q('q=vpw-3')).data.map((c) => c.title)).toEqual([
-      'Pay a bill 100%_off',
-    ]);
+    expect((await q('q=login')).data.map((c) => c.code)).toEqual(
+      codes([password, otp]),
+    );
+    expect(
+      (await q(`q=${bill.code.toLowerCase()}`)).data.map((c) => c.title),
+    ).toEqual(['Pay a bill 100%_off']);
     expect((await q('q=100%25_')).meta.total).toBe(1); // % and _ are literal
     expect((await q('priority=critical,high')).meta.total).toBe(2);
-    expect((await q('tags=otp')).data.map((c) => c.code)).toEqual(['VPW-2']);
+    expect((await q('tags=otp')).data.map((c) => c.code)).toEqual([otp.code]);
     expect((await q('tags=AUTH')).meta.total).toBe(2); // case-insensitive
     expect((await q('automated=true')).meta.total).toBe(1);
     expect((await q('status=active&type=functional')).meta.total).toBe(1);
     expect((await q('sort=priority&order=asc')).data[0].priority).toBe(
       'critical',
     );
-    expect((await q('sort=number&order=desc')).data[0].code).toBe('VPW-8');
+    expect((await q('sort=number&order=desc')).data[0].code).toBe(
+      codes(made)[7],
+    );
 
     const page2 = await q('pageSize=3&page=2');
     expect(page2.meta).toEqual({ page: 2, pageSize: 3, total: 8 });
-    expect(page2.data.map((c) => c.code)).toEqual(['VPW-4', 'VPW-5', 'VPW-6']);
+    expect(page2.data.map((c) => c.code)).toEqual(codes(made).slice(3, 6));
     expect((await q('pageSize=3&page=9')).data).toEqual([]);
 
     for (const bad of [
@@ -545,13 +569,6 @@ describe('Test management — suites, test cases, tags, history (e2e)', () => {
     expect(
       (await a.get(`/projects/${p}/test-cases`).expect(200)).body.meta.total,
     ).toBe(2);
-    // the counter bump of the failed import was rolled back with it → no gap in numbers
-    const next = (
-      await a
-        .post(`/projects/${p}/test-cases`, { title: 'After import' })
-        .expect(201)
-    ).body.data as Case;
-    expect(next.code).toBe('VPW-3');
 
     await a.post(`/projects/${p}/test-cases/import`, { cases: [] }).expect(400);
   });

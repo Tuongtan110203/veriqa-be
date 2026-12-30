@@ -123,7 +123,12 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
         steps: [{ action: 'Go', expected: 'Ok' }],
       })
       .expect(201);
-    return { owner, projectId, caseId: made.body.data.id as string };
+    return {
+      owner,
+      projectId,
+      caseId: made.body.data.id as string,
+      caseCode: made.body.data.code as string,
+    };
   }
 
   type Ctx = Awaited<ReturnType<typeof setup>>;
@@ -176,13 +181,13 @@ describe('Bug tracking & Slack notifications (e2e)', () => {
       severity: 'high',
       status: 'open',
       environment: 'staging',
-      testCaseCode: 'PAY-1',
+      testCaseCode: c.caseCode,
       testCaseId: c.caseId,
       runId,
       resultId,
       resolvedAt: null,
     });
-    expect(bug.title).toBe('PAY-1 Top up wallet');
+    expect(bug.title).toBe(`${c.caseCode} Top up wallet`);
     expect(bug.actualResult).toBe('Balance did not change');
     expect(bug.description).toContain('Found in run #1');
 
