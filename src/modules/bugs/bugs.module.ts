@@ -32,6 +32,6 @@ import { BugsService } from './services/bugs.service';
     { provide: JiraClient, useClass: FetchJiraClient },
   ],
   // The explorer (phase 10) reports its findings as bugs.
-  exports: [BugsService, BugAttachmentsService],
+  exports: [BugsService, BugAttachmentsService, JiraImportService],
 })
 export class BugsModule {}

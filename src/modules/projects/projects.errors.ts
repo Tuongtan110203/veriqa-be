@@ -51,6 +51,12 @@ export const ProjectErrors = {
       'PROJECT_AVATAR_NOT_FOUND',
       'Project image not found.',
     ),
+  /** A test plan, shared step, environment … that is not in this project. */
+  qaNotFound: (what: string) =>
+    new AppException(HttpStatus.NOT_FOUND, 'NOT_FOUND', `${what} not found.`),
+  /** Jira or Linear is not set up, or refused the issue. */
+  issueTracker: (message: string) =>
+    new AppException(HttpStatus.BAD_REQUEST, 'BAD_REQUEST', message),
   issueAlreadyLinked: (key: string) =>
     new AppException(
       HttpStatus.CONFLICT,

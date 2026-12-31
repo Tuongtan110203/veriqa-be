@@ -139,7 +139,7 @@ export class IngestService {
       const grp = await this.runGroups.find(projectId, dto.runGroupId);
       if (grp?.kind === 'automated') runGroupId = grp.id;
     } else if (dto.runGroup) {
-      runGroupId = await this.runGroups.resolveAutomatedGroupByPath(
+      runGroupId = await this.runGroups.automatedGroupByPath(
         projectId,
         dto.runGroup,
       );
@@ -448,7 +448,7 @@ export class IngestService {
       }
 
       const inferredGroupId = !run.runGroupId
-        ? await this.runGroups.resolveAutomatedGroupForRun(projectId, runId, tx)
+        ? await this.runGroups.groupForRun(projectId, runId, tx)
         : null;
 
       await this.runs.update(

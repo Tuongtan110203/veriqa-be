@@ -120,6 +120,7 @@ export class RunsService {
     if (dto.runGroupId) {
       const grp = await this.runGroups.find(projectId, dto.runGroupId);
       if (!grp) throw ExecutionErrors.runGroupNotFound();
+      if (grp.kind !== 'manual') throw ExecutionErrors.runGroupKind();
     }
     await this.assertAssignee(m, dto.assigneeId);
     const cases = await this.runs.pickCases(projectId, dto);
@@ -218,6 +219,7 @@ export class RunsService {
     if (dto.runGroupId) {
       const grp = await this.runGroups.find(projectId, dto.runGroupId);
       if (!grp) throw ExecutionErrors.runGroupNotFound();
+      if (grp.kind !== run.kind) throw ExecutionErrors.runGroupKind();
     }
     const changes: RunChange[] = [];
     const diff = (

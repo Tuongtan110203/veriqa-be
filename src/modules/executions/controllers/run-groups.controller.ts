@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -14,12 +15,14 @@ import {
   ApiCookieAuth,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { ProjectAccessGuard } from '../../projects/guards/project-access.guard';
 import { RequireRole } from '../../workspaces/roles';
 import {
   CreateRunGroupDto,
+  RunGroupsFromSuitesDto,
   UpdateRunGroupDto,
 } from '../dto/run-groups.dto';
 import { ExecutionErrors } from '../executions.errors';
@@ -56,6 +59,21 @@ export class RunGroupsController {
     @Body() dto: CreateRunGroupDto,
   ) {
     return this.groups.create(projectId, dto);
+  }
+
+  @Post('from-suites')
+  @RequireRole('member')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Create groups and subgroups after the test suites (member+). Suites that have a group keep it, so it can be repeated',
+  })
+  @ApiResponse({ status: 404, description: 'SUITE_NOT_FOUND' })
+  fromSuites(
+    @Param('projectId') projectId: string,
+    @Body() dto: RunGroupsFromSuitesDto,
+  ) {
+    return this.groups.fromSuites(projectId, dto);
   }
 
   @Patch(':groupId')

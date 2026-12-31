@@ -2034,8 +2034,10 @@ export const runGroups = pgTable("run_groups", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	kind: runKind().default('manual').notNull(),
+	suiteId: uuid("suite_id"),
 }, (table) => [
 	index("run_groups_project_kind_idx").using("btree", table.projectId.asc().nullsLast().op("enum_ops"), table.kind.asc().nullsLast().op("int4_ops"), table.parentId.asc().nullsLast().op("enum_ops"), table.position.asc().nullsLast().op("uuid_ops")),
+	uniqueIndex("run_groups_suite_kind_key").using("btree", table.suiteId.asc().nullsLast().op("uuid_ops"), table.kind.asc().nullsLast().op("enum_ops")).where(sql`(suite_id IS NOT NULL)`),
 	index("run_groups_project_parent_idx").using("btree", table.projectId.asc().nullsLast().op("uuid_ops"), table.parentId.asc().nullsLast().op("int4_ops"), table.position.asc().nullsLast().op("int4_ops")),
 	foreignKey({
 			columns: [table.parentId],
@@ -2047,6 +2049,11 @@ export const runGroups = pgTable("run_groups", {
 			foreignColumns: [projects.id],
 			name: "run_groups_project_id_fkey"
 		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.suiteId],
+			foreignColumns: [suites.id],
+			name: "run_groups_suite_id_fkey"
+		}).onDelete("set null"),
 ]);
 
 export const prChangeSets = pgTable("pr_change_sets", {

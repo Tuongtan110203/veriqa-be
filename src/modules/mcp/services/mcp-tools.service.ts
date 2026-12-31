@@ -3,11 +3,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AppException } from '../../../common/app.exception';
+import { isoDates } from '../../../common/http/response.interceptor';
 import { allowedCommands, findTool } from '../mcp.catalog';
 import type { McpContext, Outcome, ToolDef } from '../mcp.tool-kit';
 import { McpRepository } from '../repositories/mcp.repository';
 import { McpInsightTools } from './mcp-insight-tools.service';
+import { McpPlanningTools } from './mcp-planning-tools.service';
+import { McpRunGroupTools } from './mcp-run-group-tools.service';
 import { McpRunTools } from './mcp-run-tools.service';
+import { McpSiteTools } from './mcp-site-tools.service';
 import { McpTestTools } from './mcp-test-tools.service';
 import { McpTrackingTools } from './mcp-tracking-tools.service';
 
@@ -39,6 +43,9 @@ export class McpToolsService {
     private readonly runTools: McpRunTools,
     private readonly trackingTools: McpTrackingTools,
     private readonly insightTools: McpInsightTools,
+    private readonly siteTools: McpSiteTools,
+    private readonly runGroupTools: McpRunGroupTools,
+    private readonly planningTools: McpPlanningTools,
     private readonly repo: McpRepository,
   ) {}
 
@@ -53,6 +60,9 @@ export class McpToolsService {
       ...this.runTools.tools(ctx),
       ...this.trackingTools.tools(ctx),
       ...this.insightTools.tools(ctx),
+      ...this.siteTools.tools(ctx),
+      ...this.runGroupTools.tools(ctx),
+      ...this.planningTools.tools(ctx),
     ];
     for (const def of defs) this.register(server, ctx, def);
     return server;
@@ -127,7 +137,9 @@ export class McpToolsService {
     try {
       const { data, detail } = await work();
       await this.log(ctx, action, true, detail);
-      return { content: [{ type: 'text', text: JSON.stringify(data) }] };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(isoDates(data)) }],
+      };
     } catch (e) {
       let message = 'INTERNAL_ERROR: Something went wrong.';
       if (e instanceof AppException) message = `${e.code}: ${e.message}`;

@@ -25,21 +25,31 @@ const ANALYSIS = {
 };
 
 const ALL_TOOLS = [
+  'analytics',
   'bugs',
+  'environments',
   'explorations',
   'failures',
   'healing',
   'help',
+  'notifications',
   'projects',
   'pull_requests',
+  'repositories',
   'requirements',
   'results',
+  'run_groups',
   'runs',
+  'schedules',
   'scripts',
+  'shared_steps',
   'suites',
   'tags',
+  'test_plans',
+  'test_report',
   'tests',
   'visual',
+  'visual_site',
 ];
 
 describe('MCP server (e2e)', () => {
@@ -224,22 +234,21 @@ describe('MCP server (e2e)', () => {
     for (const t of [reader, runner, full])
       expect(await toolNames(t)).toEqual(ALL_TOOLS);
     // … with fewer commands.
-    expect(await commands(reader, 'tests')).toEqual(['list', 'get', 'history']);
-    expect(await commands(reader, 'runs')).toEqual(['list', 'get']);
-    expect(await commands(runner, 'runs')).toEqual([
-      'list',
-      'get',
-      'trigger_ci',
-    ]);
+    const readTests = ['list', 'get', 'history', 'results', 'deleted'];
+    const readRuns = ['list', 'get', 'activity', 'ci_options'];
+    expect(await commands(reader, 'tests')).toEqual(readTests);
+    expect(await commands(reader, 'runs')).toEqual(readRuns);
+    expect(await commands(runner, 'runs')).toEqual([...readRuns, 'trigger_ci']);
     expect(await commands(full, 'runs')).toEqual([
-      'list',
-      'get',
+      ...readRuns,
       'create',
       'update',
       'complete',
       'reopen',
       'rerun',
       'delete',
+      'share',
+      'import_junit',
       'trigger_ci',
     ]);
     // `help` has one command and takes no `command` argument.
@@ -247,7 +256,7 @@ describe('MCP server (e2e)', () => {
 
     const tools = await listTools(full);
     const ann = (n: string) => tools.find((t) => t.name === n)!.annotations;
-    expect(ann('scripts')).toMatchObject({ readOnlyHint: true });
+    expect(ann('analytics')).toMatchObject({ readOnlyHint: true });
     expect(ann('tests')).toMatchObject({
       readOnlyHint: false,
       destructiveHint: true,
@@ -258,7 +267,7 @@ describe('MCP server (e2e)', () => {
 
     // The workspace setting caps every token.
     await enable(owner, { permission: 'read' });
-    expect(await commands(full, 'tests')).toEqual(['list', 'get', 'history']);
+    expect(await commands(full, 'tests')).toEqual(readTests);
 
     // Switch off one command, or a whole tool.
     await enable(owner, { disabledTools: ['runs.get', 'bugs'] });
@@ -289,7 +298,7 @@ describe('MCP server (e2e)', () => {
     await ctx.db.execute(
       sql`update mcp_server_settings set permission = 'write', disabled_tools = '{}'`,
     );
-    expect(await commands(full, 'tests')).toEqual(['list', 'get', 'history']);
+    expect(await commands(full, 'tests')).toEqual(readTests);
     await ctx.db.execute(
       sql`delete from workspace_members where user_id = ${owner.userId}`,
     );
@@ -889,6 +898,7 @@ describe('MCP server (e2e)', () => {
       'list',
       'get',
       'flaky',
+      'settings',
     ]);
 
     ctx.llm.queue.push({

@@ -22,6 +22,9 @@ import {
   MAX_ATTACHMENTS_PER_RESULT,
 } from '../../executions/services/evidence.service';
 import { EvidenceUploadsService } from '../../executions/services/evidence-uploads.service';
+import { CiConnectionsService } from '../../executions/services/ci-connections.service';
+import { JunitRunDto } from '../../executions/dto/junit.dto';
+import { JunitImportService } from '../../executions/services/junit-import.service';
 import { ResultsService } from '../../executions/services/results.service';
 import { RunsService } from '../../executions/services/runs.service';
 import {
@@ -30,6 +33,8 @@ import {
   UpdateFailureClusterDto,
 } from '../../failure-analysis/dto/failure-analysis.dto';
 import { FailureAnalysisService } from '../../failure-analysis/services/failure-analysis.service';
+import { UpdateFailureSettingsDto } from '../../failure-analysis/dto/failure-analysis.dto';
+import { FlakyAnalysisService } from '../../failure-analysis/services/flaky-analysis.service';
 import { FlakyService } from '../../failure-analysis/services/flaky.service';
 import {
   clip,
@@ -45,6 +50,10 @@ import {
   pageOut,
   projectArg,
   type ToolDef,
+  idArg,
+  multipartName,
+  UPLOAD_NEXT,
+  uuidOf,
 } from '../mcp.tool-kit';
 import { McpLookupService } from './mcp-lookup.service';
 
@@ -89,6 +98,9 @@ export class McpRunTools {
     private readonly failures: FailureAnalysisService,
     private readonly flaky: FlakyService,
     private readonly ci: CiSelectionService,
+    private readonly connections: CiConnectionsService,
+    private readonly junit: JunitImportService,
+    private readonly flakyAi: FlakyAnalysisService,
     private readonly find: McpLookupService,
   ) {}
 
@@ -104,23 +116,55 @@ export class McpRunTools {
         run: runArg
           .optional()
           .describe(
-            d('get|update|complete|reopen|rerun|delete', 'Run number or id'),
+            d(
+              'get|activity|update|complete|reopen|rerun|delete|share',
+              'Run number or id',
+            ),
           ),
         name: z
           .string()
           .max(200)
           .optional()
-          .describe(d('create|update|rerun', '3-200 characters')),
+          .describe(d('create|update|rerun|import_junit', '3-200 characters')),
+        group: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            d(
+              'list|create|update',
+              'Run group: name, path ("client/auth") or id, see `run_groups`; "none" = in no group',
+            ),
+          ),
+        files: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(200),
+              content: z.string().max(1_500_000),
+            }),
+          )
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(
+            d('import_junit', 'JUnit XML files; all together below 2 MB'),
+          ),
         description: z
           .string()
           .max(5000)
           .optional()
-          .describe(d('create|update')),
+          .describe(d('create|update|import_junit')),
         environment: z
           .enum(environment.enumValues)
           .optional()
-          .describe(d('list|create|update', 'Required for create')),
-        build: z.string().max(100).optional().describe(d('create|update')),
+          .describe(
+            d('list|create|update|import_junit', 'Required for create'),
+          ),
+        build: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(d('create|update|import_junit')),
         tests: z
           .array(z.string().max(64))
           .max(2000)
@@ -132,13 +176,13 @@ export class McpRunTools {
             ),
           ),
         suites: z
-          .array(z.string().max(120))
+          .array(z.string().max(500))
           .max(200)
           .optional()
           .describe(
             d(
               'create|trigger_ci',
-              'Suite names or ids (with their sub-suites). trigger_ci runs only their automated tests',
+              'Suite names, paths ("client/auth") or ids (with their sub-suites). trigger_ci runs only their automated tests',
             ),
           ),
         tags: z
@@ -189,7 +233,10 @@ export class McpRunTools {
           .max(100)
           .optional()
           .describe(
-            d('trigger_ci', "Defaults to the connection's default branch"),
+            d(
+              'trigger_ci|import_junit',
+              "trigger_ci: defaults to the connection's default branch",
+            ),
           ),
         ...pageArgs,
         ...countArgs(RUN_GROUPS),
@@ -201,6 +248,11 @@ export class McpRunTools {
             kind: a.kind,
             status: a.status,
             environment: a.environment,
+            runGroupId:
+              a.group === undefined
+                ? undefined
+                : ((await this.find.runGroupId(p.id, a.group, a.kind)) ??
+                  'none'),
             q: a.query?.trim() || undefined,
             page: a.page,
             pageSize: a.per_page ?? 20,
@@ -254,6 +306,71 @@ export class McpRunTools {
             detail: `${p.key} run #${run.number}`,
           };
         },
+        activity: async (a) => {
+          const p = await this.find.project(ctx, a.project);
+          const run = await this.find.run(p.id, need(a.run, 'run', 'activity'));
+          return {
+            data: await this.runs.activityOf(p.id, run.id),
+            detail: `${p.key}: run #${run.number} activity`,
+          };
+        },
+        ci_options: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project, {
+            feature: 'integrations',
+          });
+          const [branches, tags, latest] = await Promise.all([
+            this.connections.listBranches(p.id),
+            this.ci.tags(p.id),
+            this.connections.listRuns(p.id),
+          ]);
+          return {
+            data: { branches, tags, latest_workflow_runs: latest },
+            detail: `${p.key}: CI branches and tags`,
+          };
+        },
+        share: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const run = await this.find.run(p.id, need(a.run, 'run', 'share'));
+          const { shareUrl } = await this.runs.createShareLink(p.id, run.id);
+          return {
+            data: { url: shareUrl, visible_to: 'anyone with the link' },
+            detail: `${p.key}: run #${run.number} shared`,
+          };
+        },
+        import_junit: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const files = need(a.files, 'files', 'import_junit').map((f) => {
+            const buffer = Buffer.from(f.content, 'utf8');
+            return {
+              originalname: multipartName(f.name),
+              size: buffer.length,
+              buffer,
+            };
+          });
+          const saved = await this.junit.fromPerson(
+            m,
+            p.id,
+            files,
+            await this.find.dto(
+              JunitRunDto,
+              defined({
+                name: a.name,
+                description: a.description,
+                environment: a.environment,
+                build: a.build,
+                branch: a.branch,
+              }),
+            ),
+          );
+          return {
+            data: saved,
+            detail: `${p.key}: ${files.length} JUnit files imported`,
+          };
+        },
         create: async (a) => {
           const p = await this.find.project(ctx, a.project);
           const m = this.find.writable(ctx, p);
@@ -277,6 +394,11 @@ export class McpRunTools {
                   : undefined,
                 suiteIds: suiteIds.length ? suiteIds : undefined,
                 all: a.all,
+                runGroupId:
+                  a.group === undefined
+                    ? undefined
+                    : ((await this.find.runGroupId(p.id, a.group, 'manual')) ??
+                      undefined),
                 assigneeId: await this.find.optionalMember(ctx, a.assignee),
               }),
             ),
@@ -295,6 +417,10 @@ export class McpRunTools {
             description: a.description,
             environment: a.environment,
             build: a.build,
+            runGroupId:
+              a.group === undefined
+                ? undefined
+                : await this.find.runGroupId(p.id, a.group, run.kind),
           });
           if (!Object.keys(patch).length)
             throw invalid('Nothing to change: give at least one field.');
@@ -420,7 +546,7 @@ export class McpRunTools {
           .optional()
           .describe(
             d(
-              'get|update|update_step|comment|attachments_upload',
+              'get|update|update_step|comment|update_comment|delete_comment|attachments_upload|delete_attachment',
               'Case code in this run ("PAY-12") or result id',
             ),
           ),
@@ -477,7 +603,13 @@ export class McpRunTools {
           .max(5000)
           .optional()
           .describe(d('update_step', 'What actually happened at this step')),
-        body: z.string().max(5000).optional().describe(d('comment')),
+        body: z
+          .string()
+          .max(5000)
+          .optional()
+          .describe(d('comment|update_comment')),
+        comment: idArg('update_comment|delete_comment', 'Id from get'),
+        attachment: idArg('delete_attachment', 'Id from get'),
         query: z
           .string()
           .max(200)
@@ -555,10 +687,12 @@ export class McpRunTools {
               error: clip(r.errorMessage, 3000),
               stack_trace: clip(r.stackTrace, 3000),
               attachments: r.attachments.map((f) => ({
+                id: f.id,
                 name: f.name,
                 type: f.contentType,
               })),
               comments: r.comments.map((c) => ({
+                id: c.id,
                 author: c.author?.name ?? null,
                 body: c.body,
                 at: c.createdAt,
@@ -679,6 +813,53 @@ export class McpRunTools {
             detail: `${p.key} run #${run.number}: comment added`,
           };
         },
+        update_comment: async (a) => {
+          const { p, m, run, id } = await this.oneResult(
+            ctx,
+            a,
+            'update_comment',
+          );
+          const { body } = await this.find.dto(CommentDto, {
+            body: need(a.body, 'body', 'update_comment'),
+          });
+          return {
+            data: await this.evidence.editComment(
+              m,
+              p.id,
+              run.id,
+              id,
+              uuidOf(a.comment, 'comment', 'update_comment'),
+              body,
+            ),
+            detail: `${p.key} run #${run.number}: comment changed`,
+          };
+        },
+        delete_comment: async (a) => {
+          const { p, m, run, id } = await this.oneResult(
+            ctx,
+            a,
+            'delete_comment',
+          );
+          const comment = uuidOf(a.comment, 'comment', 'delete_comment');
+          await this.evidence.deleteComment(m, p.id, run.id, id, comment);
+          return {
+            data: { deleted: comment },
+            detail: `${p.key} run #${run.number}: comment deleted`,
+          };
+        },
+        delete_attachment: async (a) => {
+          const { p, m, run, id } = await this.oneResult(
+            ctx,
+            a,
+            'delete_attachment',
+          );
+          const file = uuidOf(a.attachment, 'attachment', 'delete_attachment');
+          await this.evidence.deleteAttachment(m, p.id, run.id, id, file);
+          return {
+            data: { deleted: file },
+            detail: `${p.key} run #${run.number}: file removed`,
+          };
+        },
         attachments_upload: async (a) => {
           const p = await this.find.project(ctx, a.project);
           const m = this.find.writable(ctx, p);
@@ -714,13 +895,29 @@ export class McpRunTools {
                 upload_url: u.url,
               })),
               expires_at: expiresAt,
-              next: 'Nothing is attached yet. Send each file to its own upload_url as multipart/form-data, field "file": curl -sS -F "file=@<path>" "<upload_url>" (curl.exe in Windows PowerShell). A link takes one file, once, up to 25 MB; after an error the same link can be tried again until it expires.',
+              next: UPLOAD_NEXT,
             },
             detail: `${p.key} run #${run.number} ${r.caseCode ?? id}: ${uploads.length} upload links`,
           };
         },
       },
     );
+  }
+
+  private async oneResult(
+    ctx: McpContext,
+    a: { project: string; run: string; test?: string },
+    command: string,
+  ) {
+    const { p, m } = await this.find.scope(ctx, a.project, { role: 'member' });
+    const run = await this.find.run(p.id, a.run);
+    const id = await this.find.resultId(
+      m,
+      p.id,
+      run.id,
+      need(a.test, 'test', command),
+    );
+    return { p, m, run, id };
   }
 
   private failuresTool(ctx: McpContext) {
@@ -747,7 +944,23 @@ export class McpRunTools {
           .string()
           .max(254)
           .optional()
-          .describe(d('update', 'Email, "me" or "none"')),
+          .describe(d('update|flaky_assign', 'Email, "me" or "none"')),
+        auto_analyze: z
+          .boolean()
+          .optional()
+          .describe(
+            d(
+              'update_settings',
+              'Explain new failures of CI runs with AI by itself (spends AI budget)',
+            ),
+          ),
+        max_groups_per_run: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(d('update_settings')),
         query: z.string().max(200).optional().describe(d('list')),
         test: z
           .string()
@@ -755,7 +968,7 @@ export class McpRunTools {
           .optional()
           .describe(
             d(
-              'flaky|quarantine',
+              'flaky|flaky_analyze|flaky_assign|quarantine',
               'Test case code; with flaky: its history and the AI explanation',
             ),
           ),
@@ -883,6 +1096,73 @@ export class McpRunTools {
             pageSize,
           });
           return { data: res, detail: `${p.key}: flaky tests` };
+        },
+        flaky_analyze: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ref = need(a.test, 'test', 'flaky_analyze');
+          return {
+            data: await this.flakyAi.analyze(
+              m,
+              p.id,
+              await this.find.caseId(p.id, ref),
+            ),
+            detail: `${p.key}: ${ref} flakiness analysed`,
+          };
+        },
+        flaky_assign: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ref = need(a.test, 'test', 'flaky_assign');
+          return {
+            data: await this.flaky.assign(
+              m,
+              p.id,
+              await this.find.caseId(p.id, ref),
+              await this.find.member(
+                ctx,
+                need(a.assignee, 'assignee', 'flaky_assign'),
+              ),
+            ),
+            detail: `${p.key}: ${ref} assigned`,
+          };
+        },
+        flaky_recompute: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          return {
+            data: (await this.flaky.recompute(p.id)) ?? { done: true },
+            detail: `${p.key}: flakiness recomputed`,
+          };
+        },
+        settings: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project);
+          return {
+            data: await this.failures.settings(p.id),
+            detail: `${p.key}: failure analysis settings`,
+          };
+        },
+        update_settings: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'admin',
+          });
+          const patch = defined({
+            autoAnalyzeWithAi: a.auto_analyze,
+            maxGroupsPerRun: a.max_groups_per_run,
+          });
+          if (!Object.keys(patch).length)
+            throw invalid('Nothing to change: give at least one field.');
+          return {
+            data: await this.failures.setSettings(
+              m,
+              p.id,
+              await this.find.dto(UpdateFailureSettingsDto, patch),
+            ),
+            detail: `${p.key}: failure analysis settings changed`,
+          };
         },
         quarantine: async (a) => {
           const p = await this.find.project(ctx, a.project);

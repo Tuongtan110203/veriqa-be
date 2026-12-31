@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type {
   AttachPlanRunsDto,
   CreateEnvironmentDto,
@@ -37,13 +33,13 @@ export class ProjectQaService {
 
   async updatePlan(projectId: string, planId: string, dto: UpdateTestPlanDto) {
     const updated = await this.repo.updatePlan(projectId, planId, dto);
-    if (!updated) throw new NotFoundException('Test plan not found');
+    if (!updated) throw ProjectErrors.qaNotFound('Test plan');
     return updated;
   }
 
   async deletePlan(projectId: string, planId: string) {
     const deleted = await this.repo.deletePlan(projectId, planId);
-    if (!deleted) throw new NotFoundException('Test plan not found');
+    if (!deleted) throw ProjectErrors.qaNotFound('Test plan');
     return { deleted: true, id: deleted.id };
   }
 
@@ -73,13 +69,13 @@ export class ProjectQaService {
     dto: UpdateSharedStepDto,
   ) {
     const updated = await this.repo.updateSharedStep(projectId, stepId, dto);
-    if (!updated) throw new NotFoundException('Shared step not found');
+    if (!updated) throw ProjectErrors.qaNotFound('Shared step');
     return updated;
   }
 
   async deleteSharedStep(projectId: string, stepId: string) {
     const deleted = await this.repo.deleteSharedStep(projectId, stepId);
-    if (!deleted) throw new NotFoundException('Shared step not found');
+    if (!deleted) throw ProjectErrors.qaNotFound('Shared step');
     return { deleted: true, id: deleted.id };
   }
 
@@ -97,13 +93,13 @@ export class ProjectQaService {
     dto: UpdateEnvironmentDto,
   ) {
     const updated = await this.repo.updateEnvironment(projectId, envId, dto);
-    if (!updated) throw new NotFoundException('Environment not found');
+    if (!updated) throw ProjectErrors.qaNotFound('Environment');
     return updated;
   }
 
   async deleteEnvironment(projectId: string, envId: string) {
     const deleted = await this.repo.deleteEnvironment(projectId, envId);
-    if (!deleted) throw new NotFoundException('Environment not found');
+    if (!deleted) throw ProjectErrors.qaNotFound('Environment');
     return { deleted: true, id: deleted.id };
   }
 
@@ -123,7 +119,7 @@ export class ProjectQaService {
 
   async deleteIssueIntegration(projectId: string, provider: IssueProvider) {
     const deleted = await this.repo.deleteIssueIntegration(projectId, provider);
-    if (!deleted) throw new NotFoundException('Integration not found');
+    if (!deleted) throw ProjectErrors.qaNotFound('Integration');
     return { deleted: true, provider };
   }
 
@@ -133,13 +129,13 @@ export class ProjectQaService {
     provider: IssueProvider,
   ) {
     const bug = await this.repo.findBugForIssue(projectId, bugId);
-    if (!bug) throw new NotFoundException('Bug not found');
+    if (!bug) throw ProjectErrors.qaNotFound('Bug');
     if (bug.externalIssueKey)
       throw ProjectErrors.issueAlreadyLinked(bug.externalIssueKey);
 
     const cfg = await this.repo.findIssueIntegration(projectId, provider);
     if (!cfg || !cfg.enabled || !cfg.apiToken) {
-      throw new BadRequestException(
+      throw ProjectErrors.issueTracker(
         `${provider.toUpperCase()} integration is not configured with an API token for this project.`,
       );
     }
@@ -158,7 +154,7 @@ export class ProjectQaService {
 
     if (provider === 'jira') {
       const base = cfg.baseUrl.replace(/\/+$/, '');
-      if (!base) throw new BadRequestException('Jira base URL is required');
+      if (!base) throw ProjectErrors.issueTracker('Jira base URL is required');
       const auth = Buffer.from(`${cfg.email}:${apiToken}`).toString('base64');
       const res = await fetch(`${base}/rest/api/3/issue`, {
         method: 'POST',
@@ -187,7 +183,7 @@ export class ProjectQaService {
       });
       if (!res.ok) {
         const text = await res.text();
-        throw new BadRequestException(
+        throw ProjectErrors.issueTracker(
           `Jira API error (${res.status}): ${text.slice(0, 240)}`,
         );
       }
@@ -223,7 +219,7 @@ export class ProjectQaService {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new BadRequestException(
+      throw ProjectErrors.issueTracker(
         `Linear API error (${res.status}): ${text.slice(0, 240)}`,
       );
     }
@@ -238,7 +234,7 @@ export class ProjectQaService {
     };
     const issue = json.data?.issueCreate?.issue;
     if (!issue) {
-      throw new BadRequestException(
+      throw ProjectErrors.issueTracker(
         json.errors?.[0]?.message ?? 'Linear did not create the issue',
       );
     }

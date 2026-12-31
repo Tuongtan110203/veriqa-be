@@ -335,6 +335,10 @@ export const runGroupsRelations = relations(runGroups, ({one, many}) => ({
 		fields: [runGroups.projectId],
 		references: [projects.id]
 	}),
+	suite: one(suites, {
+		fields: [runGroups.suiteId],
+		references: [suites.id]
+	}),
 }));
 
 export const testPlansRelations = relations(testPlans, ({one, many}) => ({
@@ -506,6 +510,7 @@ export const resultAttachmentsRelations = relations(resultAttachments, ({one, ma
 }));
 
 export const suitesRelations = relations(suites, ({one, many}) => ({
+	runGroups: many(runGroups),
 	testCases: many(testCases),
 	suite: one(suites, {
 		fields: [suites.parentId],

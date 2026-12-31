@@ -199,6 +199,14 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 ## Decisions
 
+- 2026-12-31 — **Run groups after the test suites** (user's call; `0055`, dev + test: `run_groups.suite_id`). `POST …/run-groups/from-suites {kind, suiteIds, sortRuns}` makes a group for exactly the given suites/folders; one left out is skipped and what is in it moves up.
+  Repeatable; a group made by hand with that name in that place is taken over. A CI run goes to the group nearest above all its tests (`executions/run-grouping.ts`, pure), none → Ungrouped; a run a person placed is never moved. A run cannot go into a group of the other kind (400 `RUN_GROUP_KIND`).
+  FE "…" → Create groups from test suites (`executions/groups-from-suites-dialog.tsx`). Known: a group's numbers count the runs of the shown page only. Deploy BE before or with FE.
+- 2026-12-31 — **MCP does what the screens do** (user's call: "every feature on the UI must be in the MCP"). 24 tools besides `help`, 198 commands; new: `run_groups`, `test_plans`, `shared_steps`, `environments`, `schedules`, `test_report`, `analytics`, `notifications`, `visual_site`, `repositories`, and the missing commands of the old ones.
+  **A new screen feature gets its MCP command too**: `mcp.catalog.ts` (a missing handler is a type error), a line in `mcp.help.ts`, arguments in `test/mcp-parity.e2e-spec.ts` (it walks every command as viewer, as a token of another project, and with ids that do not exist), and the Vietnamese text of its description in FE `vi.ts`.
+  Left out on purpose: connecting GitHub/Slack/Notion/Jira/Testomat.io and any secret, website and explorer sign-in, members and roles, billing, account, MCP settings, permanent deletion, the AI assistant chat. MCP answers use ISO times now, as the API does. Suites and groups may be named by path ("client/auth").
+- 2026-12-31 — **The Slack bot reads pictures and numbers steps on them** (user's call; `veriqa-slack-bot/src/pictures.ts`, no new Slack scope). Newest 3 pictures of a thread, also one sent without words; the marked copy is drawn with Chromium.
+  Where elements are and small details are asked apart from the talk (inside the answer the model was off by a third of the screen). `qwen3.8-flash` sees pictures, `qwen4-max` does not. Figures from long tables can be a row off. Pictures go to vcodex unmasked.
 - 2026-12-30 — **MCP `results attachments_upload`: evidence on a manual run** (user's call; no migration). A file does not fit in a tool call (JSON ≤ 2 MB), so it returns one link per file, `POST /uploads/evidence/:token` (multipart `file`, public: the link is the credential).
   Once, 10 minutes, kept in memory as hashes (a restart ends them; the API must stay one process), given back when the upload fails; role read again at upload. Turning MCP off or revoking the token does not end links already made. Needs a client that can run curl. The upload with a plain API token (`/ingest`) stays CI only.
 - 2026-12-30 — **A run lists its tests as they were written** (suite, then creation time). It was by case number, which is random since `0020`. The MCP text of `suites delete` said the cases are kept; they go to the bin.
@@ -802,8 +810,8 @@ put the date (YYYY-MM-DD) on decisions. Update this file when a decision is made
 
 - `npm run db:pull` orders tables by the DB it reads, so a pull from either DB reorders all of `src/db/schema.ts` (a 2,000-line
   diff). After a migration, splice in only the changed tables' blocks (done again 2026-12-19 for 0023); never pull from a DB
-  that lacks migrations the code already has. Dev and test both have 0000–0054 (2026-12-29).
-- **No e2e test is known to fail since 2026-12-30** (520 tests; a red one is a real finding). Test case codes are random (`PAY483920`): read them from the answer, never write `PAY-1`, and never expect an order by number.
+  that lacks migrations the code already has. Dev and test both have 0000–0055 (2026-12-31).
+- **No e2e test is known to fail since 2026-12-30** (546 tests on 2026-12-31; a red one is a real finding). Test case codes are random (`PAY483920`): read them from the answer, never write `PAY-1`, and never expect an order by number.
   Suites can run side by side when each jest process has its own copy of the test DB (`create database veriqa_test_x template veriqa_test`, `DATABASE_URL`); jest prints only the failing suites.
 - nodemailer resolves the SMTP host with its own DNS queries, which time out on this machine’s network (`resolve4`
   ETIMEOUT while `dns.lookup` works): no code, invite or notification mail left. `SmtpMailer` now looks the address up

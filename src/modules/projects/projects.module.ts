@@ -43,6 +43,12 @@ import { ProjectsService } from './services/projects.service';
   ],
   // Feature modules under /projects/:projectId/… (test management, …) reuse the guard and project lookup.
   // They must also import WorkspacesModule, which the guard depends on.
-  exports: [ProjectsService, ProjectMembersService, ProjectAccessGuard],
+  exports: [
+    ProjectsService,
+    ProjectMembersService,
+    ProjectSettingsService,
+    ProjectQaService,
+    ProjectAccessGuard,
+  ],
 })
 export class ProjectsModule {}

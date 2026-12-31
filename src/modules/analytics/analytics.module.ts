@@ -27,5 +27,6 @@ import { ProjectQualityService } from './services/project-quality.service';
     ProjectQualityRepository,
     ProjectQualityService,
   ],
+  exports: [AnalyticsService, ProjectAttentionService, ProjectQualityService],
 })
 export class AnalyticsModule {}

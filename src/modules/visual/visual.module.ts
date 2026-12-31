@@ -43,6 +43,13 @@ import { VisualService } from './services/visual.service';
     // Port → adapter. e2e tests override PageCapturer with a fake browser.
     { provide: PageCapturer, useClass: PlaywrightPageCapturer },
   ],
-  exports: [VisualCaptureService, VisualService],
+  exports: [
+    VisualCaptureService,
+    VisualService,
+    VisualAnalysisService,
+    VisualSiteService,
+    VisualCheckService,
+    VisualScheduleService,
+  ],
 })
 export class VisualModule {}

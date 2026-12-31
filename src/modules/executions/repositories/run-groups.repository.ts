@@ -1,5 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  not,
+  notInArray,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
+import { isSetup } from '../../../common/setup-results';
 import {
   type Database,
   type Executor,
@@ -12,6 +23,12 @@ import {
   testResults,
   testRuns,
 } from '../../../db/schema';
+import {
+  groupAtPath,
+  groupOfRun,
+  type RunTests,
+  splitPath,
+} from '../run-grouping';
 
 export type RunGroupRow = typeof runGroups.$inferSelect;
 
@@ -34,13 +51,16 @@ export class RunGroupsRepository {
         parentId: g.parentId,
         kind: g.kind,
         name: g.name,
+        suiteId: g.suiteId,
         position: g.position,
         createdAt: g.createdAt,
         updatedAt: g.updatedAt,
       })
       .from(g)
       .where(
-        kind ? and(eq(g.projectId, projectId), eq(g.kind, kind)) : eq(g.projectId, projectId),
+        kind
+          ? and(eq(g.projectId, projectId), eq(g.kind, kind))
+          : eq(g.projectId, projectId),
       )
       .orderBy(asc(g.position), asc(g.createdAt), asc(g.name));
 
@@ -55,7 +75,10 @@ export class RunGroupsRepository {
       .groupBy(r.runGroupId);
 
     const byGroup = new Map(
-      stats.map((s) => [s.runGroupId!, { runCount: s.runCount, testCount: s.testCount }]),
+      stats.map((s) => [
+        s.runGroupId!,
+        { runCount: s.runCount, testCount: s.testCount },
+      ]),
     );
     return groups.map((row) => ({
       ...row,
@@ -97,6 +120,7 @@ export class RunGroupsRepository {
       kind: RunGroupRow['kind'];
       parentId: string | null;
       position: number;
+      suiteId?: string;
     },
     db: Executor = this.db,
   ) {
@@ -108,6 +132,7 @@ export class RunGroupsRepository {
         kind: data.kind,
         parentId: data.parentId,
         position: data.position,
+        suiteId: data.suiteId ?? null,
       })
       .returning();
     return row;
@@ -158,186 +183,122 @@ export class RunGroupsRepository {
     return false;
   }
 
-  /** Splits a group/suite path like "Authentication / Login" into normalized segments. */
-  private splitPath(raw: string): string[] {
-    return raw
-      .split(/[/>]/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+  /** One change of the groups of a project at a time. */
+  async lock(projectId: string, db: Executor) {
+    await db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`run-groups:${projectId}`}, 0))`,
+    );
   }
 
-  /** Builds normalized parent->child name paths for tree nodes. */
-  private buildPaths(
-    nodes: Array<{ id: string; parentId: string | null; name: string }>,
-  ): Map<string, string[]> {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    const cache = new Map<string, string[]>();
-    const resolve = (id: string, seen = new Set<string>()): string[] => {
-      const hit = cache.get(id);
-      if (hit) return hit;
-      const node = byId.get(id);
-      if (!node || seen.has(id)) return [];
-      seen.add(id);
-      const path = node.parentId
-        ? [...resolve(node.parentId, seen), node.name.trim().toLowerCase()]
-        : [node.name.trim().toLowerCase()];
-      cache.set(id, path);
-      return path;
-    };
-    for (const n of nodes) resolve(n.id);
-    return cache;
+  /** The groups of one kind with what places runs in them. */
+  nodes(projectId: string, kind: RunGroupRow['kind'], db: Executor = this.db) {
+    return db
+      .select({
+        id: g.id,
+        parentId: g.parentId,
+        name: g.name,
+        suiteId: g.suiteId,
+        position: g.position,
+      })
+      .from(g)
+      .where(and(eq(g.projectId, projectId), eq(g.kind, kind)));
   }
 
-  /**
-   * Strips redundant parent prefix from a child suite name, e.g.
-   * ["authentication", "authentication - login"] -> ["authentication", "login"].
-   */
-  private stripParentPrefix(segments: string[]): string[] {
-    if (segments.length < 2) return segments;
-    return segments.map((seg, i) => {
-      if (i === 0) return seg;
-      const prev = segments[i - 1];
-      for (const sep of [' - ', ': ', ' / ', '_']) {
-        if (seg.startsWith(prev + sep)) {
-          const rest = seg.slice((prev + sep).length).trim();
-          if (rest) return rest;
-        }
-      }
-      return seg;
-    });
+  suites(projectId: string, db: Executor = this.db) {
+    return db
+      .select({ id: suites.id, parentId: suites.parentId, name: suites.name })
+      .from(suites)
+      .where(eq(suites.projectId, projectId))
+      .orderBy(asc(suites.position), asc(suites.name), asc(suites.id));
   }
 
-  /** Matches a normalized segment path against automated run groups (exact path first, then unique leaf). */
-  private matchAutomatedSegments(
-    groups: Array<{ id: string; parentId: string | null; name: string }>,
-    segments: string[],
-    allowLeafFallback = true,
-  ): string | null {
-    if (!segments.length || !groups.length) return null;
-    const paths = this.buildPaths(groups);
-    const variants = [segments];
-    const stripped = this.stripParentPrefix(segments);
-    if (stripped.join('\u0000') !== segments.join('\u0000')) {
-      variants.push(stripped);
-    }
-
-    for (const variant of variants) {
-      const targetKey = variant.join('\u0000');
-      const exact = groups.filter(
-        (grp) => (paths.get(grp.id) ?? []).join('\u0000') === targetKey,
-      );
-      if (exact.length === 1) return exact[0].id;
-    }
-    if (!allowLeafFallback) return null;
-
-    for (const variant of variants) {
-      const leaf = variant[variant.length - 1];
-      const byLeaf = groups.filter(
-        (grp) => grp.name.trim().toLowerCase() === leaf,
-      );
-      if (byLeaf.length === 1) return byLeaf[0].id;
-    }
-    return null;
+  async linkSuite(groupId: string, suiteId: string, db: Executor = this.db) {
+    await db
+      .update(g)
+      .set({ suiteId, updatedAt: new Date().toISOString() })
+      .where(eq(g.id, groupId));
   }
 
-  /** Resolves an automated run group by explicit path (e.g. "Authentication/Login"). */
-  async resolveAutomatedGroupByPath(
+  /** The CI group at an explicit path (e.g. "Authentication/Login"). */
+  async automatedGroupByPath(
     projectId: string,
-    rawPath: string,
+    path: string,
     db: Executor = this.db,
   ): Promise<string | null> {
-    const segments = this.splitPath(rawPath);
+    const segments = splitPath(path);
     if (!segments.length) return null;
-    const groups = await db
-      .select({ id: g.id, parentId: g.parentId, name: g.name })
-      .from(g)
-      .where(and(eq(g.projectId, projectId), eq(g.kind, 'automated')));
-    return this.matchAutomatedSegments(groups, segments, true);
+    return groupAtPath(await this.nodes(projectId, 'automated', db), segments);
   }
 
-  /** Infers a matching automated run group from a run's linked test case suites (or suiteName fallback). */
-  async resolveAutomatedGroupForRun(
+  /** The group the tests of a CI run belong to. */
+  async groupForRun(
     projectId: string,
     runId: string,
     db: Executor = this.db,
   ): Promise<string | null> {
-    const groups = await db
-      .select({ id: g.id, parentId: g.parentId, name: g.name })
-      .from(g)
-      .where(and(eq(g.projectId, projectId), eq(g.kind, 'automated')));
+    const groups = await this.nodes(projectId, 'automated', db);
     if (!groups.length) return null;
+    return groupOfRun(
+      groups,
+      await this.suites(projectId, db),
+      await this.testsOf(eq(testResults.runId, runId), db),
+    );
+  }
 
-    const rows = await db
+  /** Puts the finished CI runs that are in no group where their tests belong. */
+  async sortLooseRuns(projectId: string, db: Executor = this.db) {
+    const groups = await this.nodes(projectId, 'automated', db);
+    if (!groups.length) return 0;
+    const byRun = new Map<string, RunTests[]>();
+    for (const row of await this.testsOf(
+      inArray(
+        testResults.runId,
+        db
+          .select({ id: r.id })
+          .from(r)
+          .where(
+            and(
+              eq(r.projectId, projectId),
+              eq(r.kind, 'automated'),
+              isNull(r.runGroupId),
+              notInArray(r.status, ['queued', 'running']),
+            ),
+          ),
+      ),
+      db,
+    ))
+      byRun.set(row.runId, [...(byRun.get(row.runId) ?? []), row]);
+
+    const all = await this.suites(projectId, db);
+    const runsOf = new Map<string, string[]>();
+    for (const [runId, tests] of byRun) {
+      const group = groupOfRun(groups, all, tests);
+      if (group) runsOf.set(group, [...(runsOf.get(group) ?? []), runId]);
+    }
+    let moved = 0;
+    for (const [runGroupId, ids] of runsOf) {
+      const rows = await db
+        .update(r)
+        .set({ runGroupId })
+        .where(and(inArray(r.id, ids), isNull(r.runGroupId)))
+        .returning({ id: r.id });
+      moved += rows.length;
+    }
+    return moved;
+  }
+
+  /** How many tests each run has per suite, without its setup steps. */
+  private testsOf(where: SQL, db: Executor) {
+    return db
       .select({
+        runId: testResults.runId,
         suiteId: testCases.suiteId,
         suiteName: testResults.suiteName,
+        n: sql<number>`count(*)::int`,
       })
       .from(testResults)
       .leftJoin(testCases, eq(testCases.id, testResults.testCaseId))
-      .where(eq(testResults.runId, runId));
-    if (!rows.length) return null;
-
-    const suiteRows = await db
-      .select({ id: suites.id, parentId: suites.parentId, name: suites.name })
-      .from(suites)
-      .where(eq(suites.projectId, projectId));
-    const suitePaths = this.buildPaths(suiteRows);
-
-    const candidates: string[][] = [];
-    for (const row of rows) {
-      if (row.suiteId) {
-        const sp = suitePaths.get(row.suiteId);
-        if (sp?.length) {
-          candidates.push(sp);
-          continue;
-        }
-      }
-      if (row.suiteName) {
-        const sp = this.splitPath(row.suiteName);
-        if (sp.length) candidates.push(sp);
-      }
-    }
-    if (!candidates.length) return null;
-
-    const counts = new Map<string, number>();
-    for (const segs of candidates) {
-      const k = segs.join('\u0000');
-      counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-    let topKey = '';
-    let topCount = 0;
-    for (const [k, n] of counts) {
-      if (n > topCount) {
-        topKey = k;
-        topCount = n;
-      }
-    }
-    if (topCount / candidates.length >= 0.8) {
-      const matched = this.matchAutomatedSegments(
-        groups,
-        topKey.split('\u0000'),
-        true,
-      );
-      if (matched) return matched;
-    }
-
-    // If results span multiple child suites under one shared parent folder, try matching that parent folder.
-    const rootCounts = new Map<string, number>();
-    for (const segs of candidates) {
-      const root = segs[0];
-      rootCounts.set(root, (rootCounts.get(root) ?? 0) + 1);
-    }
-    let topRoot = '';
-    let topRootCount = 0;
-    for (const [root, n] of rootCounts) {
-      if (n > topRootCount) {
-        topRoot = root;
-        topRootCount = n;
-      }
-    }
-    if (topRoot && topRootCount / candidates.length >= 0.8) {
-      return this.matchAutomatedSegments(groups, [topRoot], false);
-    }
-    return null;
+      .where(and(where, not(isSetup)))
+      .groupBy(testResults.runId, testCases.suiteId, testResults.suiteName);
   }
 }

@@ -16,10 +16,18 @@ type Target = {
   resultId: string;
   stepId?: string;
 };
-type Link = Target & {
+/** Stores the file where the link says, as the person who asked for the link. */
+type Save = (
+  m: Membership,
+  file: UploadedFile | undefined,
+  name: string,
+) => Promise<unknown>;
+type Link = {
+  projectId: string;
   workspaceId: string;
   userId: string;
   name: string;
+  save: Save;
   until: number;
 };
 
@@ -29,7 +37,7 @@ const fileName = (ref: string) =>
 
 /**
  * One-time upload links: how an MCP client, which cannot send a file inside a tool call, attaches evidence.
- * A link stands for one file on one test, by the person who asked for it. Links live in this process only
+ * A link stands for one file on one test (or bug), by the person who asked for it. Links live in this process only
  * (a restart ends them) and are kept as hashes.
  */
 @Injectable()
@@ -44,22 +52,37 @@ export class EvidenceUploadsService {
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
   ) {}
 
-  /** One link per file name; refused when the files could not be attached anyway. */
+  /** Links to a test of a run; refused when the files could not be attached anyway. */
   async issue(m: Membership, target: Target, files: string[]) {
-    const names = files.map(fileName);
     await this.evidence.assertUploadable(
       target.projectId,
       target.runId,
       target.resultId,
-      names,
+      files.map(fileName),
       target.stepId,
     );
+    return this.issueFor(m, target.projectId, files, (by, file, name) =>
+      this.evidence.upload(
+        by,
+        target.projectId,
+        target.runId,
+        target.resultId,
+        file,
+        target.stepId,
+        name,
+      ),
+    );
+  }
+
+  /** One link per file name; `save` gets the file when it comes. */
+  issueFor(m: Membership, projectId: string, files: string[], save: Save) {
     this.sweep();
     const until = Date.now() + LINK_TTL_MS;
-    const uploads = names.map((name) => {
+    const uploads = files.map(fileName).map((name) => {
       const token = this.tokens.random();
       this.links.set(this.key(token), {
-        ...target,
+        projectId,
+        save,
         workspaceId: m.workspaceId,
         userId: m.userId,
         name,
@@ -84,15 +107,7 @@ export class EvidenceUploadsService {
     const link = this.live(key);
     this.links.delete(key);
     try {
-      return await this.evidence.upload(
-        await this.membership(link),
-        link.projectId,
-        link.runId,
-        link.resultId,
-        file,
-        link.stepId,
-        link.name,
-      );
+      return await link.save(await this.membership(link), file, link.name);
     } catch (e) {
       this.links.set(key, link);
       throw e;

@@ -114,6 +114,7 @@ import { RunsService } from './services/runs.service';
     CiConnectionsService,
     CiSelectionService,
     CaseCoverageService,
+    JunitImportService,
     RunEvents,
   ],
 })

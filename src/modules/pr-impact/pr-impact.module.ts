@@ -57,6 +57,13 @@ import { PrSettingsService } from './services/pr-settings.service';
     PrProposalsService,
     PrActionsService,
   ],
-  exports: [PrImpactService],
+  exports: [
+    PrImpactService,
+    PrProposalsService,
+    PrActionsService,
+    PrSettingsService,
+    ChangeSetsService,
+    ProjectServicesService,
+  ],
 })
 export class PrImpactModule {}

@@ -11,7 +11,12 @@ export const MCP_HELP = {
     bug: 'Bug code ("BUG-4") or id.',
     requirement: 'Requirement code ("REQ-2") or id.',
     failure: 'Failure cluster code ("FA-3") or id.',
-    suite: 'Suite name (case-insensitive) or id; "none" means no suite.',
+    suite:
+      'Suite or folder: name (case-insensitive), path ("e2e/client/auth", or just its end, "client/auth") or id; "none" means no suite. Use the path when several have the same name.',
+    run_group:
+      'Run group: name, path ("client/auth") or id from `run_groups` list; "none" means in no group.',
+    other:
+      'Everything else (plans, schedules, screenshots, comments, files …) goes by the id its list or get returns.',
     person: 'People are given by email, "me" (the connection owner) or "none".',
   },
   tests: {
@@ -31,6 +36,10 @@ export const MCP_HELP = {
       'Manual testing: `runs` create (tests: codes, suites: names, or all=true; environment is required) → `results` update / update_step for each test → `runs` complete.',
     evidence:
       'Files for a test of a manual run in progress: `results` attachments_upload (test, files: names, optional step) → send each file to its upload_url within 10 minutes, e.g. curl -sS -F "file=@shot.png" "<upload_url>" → check with `results` get. Up to 25 MB per file and 20 files per test. Needs a client that can run commands or send HTTP requests.',
+    groups:
+      'Test Executions are sorted into groups and subgroups. `run_groups` create_from_suites makes them after the test suites (kind: manual or automated; default every folder); new CI runs then go into the right group by themselves. Put a run into a group with `runs` create or update (group).',
+    results_from_elsewhere:
+      'Results of another tool: `runs` import_junit (files: JUnit XML).',
     ci: '`runs` trigger_ci starts the GitHub workflow (suites: names, tags: names, tests: case codes; without them its default tests). It returns the run number; read the results with `runs` get. Always ask the user first.',
     failures:
       '`runs` get lists failed tests with errors. `failures` analyze_run groups them into clusters, `failures` get reads one; analysis calls the AI and spends budget.',
@@ -38,7 +47,9 @@ export const MCP_HELP = {
   bugs: {
     lifecycle:
       'Bug status: open → in_progress → resolved → closed (or rejected); resolution is set when resolved/closed/rejected. severity and priority: critical, high, medium, low.',
-    link: 'Give `test` (a case code) when creating a bug to link it to that test case.',
+    link: 'Give `test` (a case code) when creating a bug to link it to that test case; with `run` the error, steps and evidence of that run come along. `failure` (FA-3) and `snapshot` work the same way. `bugs` draft shows what would be filled in.',
+    evidence:
+      '`bugs` attachments_upload works like the one of `results`: one upload link per file.',
   },
   workflows: {
     coverage:
@@ -47,5 +58,14 @@ export const MCP_HELP = {
       'From a spec: `requirements` create (text) → `requirements` analyze → `tests` bulk_create → `requirements` link.',
     triage:
       'Why did CI fail: `runs` list (kind automated) → `runs` get → `failures` analyze_run → `bugs` create.',
+    generate_tests:
+      'Let the AI write tests: `requirements` generate → generations (until succeeded) → review_generated. As Playwright code: `scripts` generate → job → approve → open_pull_request.',
+    organise:
+      '`suites` create (kind: folder or suite, parent) for test cases; `run_groups` for runs; `test_plans` for releases.',
+    pull_request:
+      '`pull_requests` sync → analyze → get (until analysed) → accept_tests → run_tests.',
+  },
+  only_in_veriqa: {
+    note: 'Not possible here, a person does it in Veriqa: connecting GitHub, Slack, Notion, Jira or Testomat.io and their keys, members and roles, billing, passwords, deleting a project or workspace, emptying the bin.',
   },
 };

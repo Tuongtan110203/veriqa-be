@@ -29,6 +29,12 @@ import {
   CASE_GROUPS,
   CASE_SORTS,
 } from '../../test-management/repositories/test-cases.repository';
+import { ImportTestomatDto } from '../../test-management/dto/testomat.dto';
+import { UpdateProjectDto } from '../../projects/dto/projects.dto';
+import { UpdateCustomStatusesDto } from '../../projects/dto/project-settings.dto';
+import { ProjectSettingsService } from '../../projects/services/project-settings.service';
+import { ResultsService } from '../../executions/services/results.service';
+import { TestomatImportService } from '../../test-management/services/testomat-import.service';
 import { SuitesService } from '../../test-management/services/suites.service';
 import { TestCasesService } from '../../test-management/services/test-cases.service';
 import {
@@ -44,6 +50,7 @@ import {
   pageOut,
   projectArg,
   type ToolDef,
+  pathsOf,
 } from '../mcp.tool-kit';
 import { MCP_HELP } from '../mcp.help';
 import { McpLookupService } from './mcp-lookup.service';
@@ -56,7 +63,7 @@ const step = z.object({
 
 const caseFields = {
   title: z.string().max(300).optional(),
-  suite: z.string().max(120).optional(),
+  suite: z.string().max(500).optional(),
   module: z.string().max(80).optional(),
   priority: z.enum(priority.enumValues).optional(),
   type: z.enum(testType.enumValues).optional(),
@@ -94,6 +101,9 @@ export class McpTestTools {
     private readonly suites: SuitesService,
     private readonly cases: TestCasesService,
     private readonly ci: CiConnectionsService,
+    private readonly settings: ProjectSettingsService,
+    private readonly results: ResultsService,
+    private readonly testomat: TestomatImportService,
     private readonly find: McpLookupService,
   ) {}
 
@@ -132,27 +142,73 @@ export class McpTestTools {
     return defineTool(
       'projects',
       {
-        project: projectArg.optional().describe(d('info', 'Project key or id')),
+        project: projectArg
+          .optional()
+          .describe(
+            d(
+              'info|statuses|update|archive|restore|star|update_statuses',
+              'Project key or id',
+            ),
+          ),
+        archived: z
+          .boolean()
+          .optional()
+          .describe(d('list', 'true: the archived ones')),
+        app_url: z.string().max(500).optional().describe(d('update')),
+        stack: z
+          .array(z.string().max(30))
+          .max(15)
+          .optional()
+          .describe(d('update')),
+        color: z.string().max(7).optional().describe(d('update', 'Hex colour')),
+        owner: z
+          .string()
+          .max(254)
+          .optional()
+          .describe(d('update', 'Email or "me"')),
+        starred: z
+          .boolean()
+          .optional()
+          .describe(d('star', 'false takes the star off')),
+        passed: z
+          .array(z.string().max(60))
+          .max(20)
+          .optional()
+          .describe(d('update_statuses', 'Names that count as passed')),
+        failed: z
+          .array(z.string().max(60))
+          .max(20)
+          .optional()
+          .describe(d('update_statuses')),
+        skipped: z
+          .array(z.string().max(60))
+          .max(20)
+          .optional()
+          .describe(d('update_statuses')),
         key: z
           .string()
           .max(10)
           .optional()
           .describe(
             d(
-              'create',
+              'create|update',
               '2-10 letters/digits starting with a letter, e.g. "PAY"',
             ),
           ),
-        name: z.string().max(80).optional().describe(d('create')),
-        description: z.string().max(500).optional().describe(d('create')),
+        name: z.string().max(80).optional().describe(d('create|update')),
+        description: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(d('create|update')),
         default_environment: z
           .enum(environment.enumValues)
           .optional()
-          .describe(d('create')),
+          .describe(d('create|update')),
       },
       {
-        list: async () => {
-          const list = await this.find.visibleProjects(ctx);
+        list: async (a) => {
+          const list = await this.find.visibleProjects(ctx, a.archived);
           return {
             data: list
               .filter((p) => p.myRole !== 'none')
@@ -217,6 +273,99 @@ export class McpTestTools {
             detail: p.key,
           };
         },
+        statuses: async (a) => {
+          const { p } = await this.find.scope(
+            ctx,
+            need(a.project, 'project', 'statuses'),
+          );
+          return {
+            data: await this.settings.getCustomStatuses(p.id),
+            detail: `${p.key}: result statuses`,
+          };
+        },
+        update_statuses: async (a) => {
+          const { p } = await this.find.scope(
+            ctx,
+            need(a.project, 'project', 'update_statuses'),
+            { role: 'member' },
+          );
+          const now = await this.settings.getCustomStatuses(p.id);
+          return {
+            data: await this.settings.setCustomStatuses(
+              p.id,
+              await this.find.dto(UpdateCustomStatusesDto, {
+                passed: a.passed ?? now.passed,
+                failed: a.failed ?? now.failed,
+                skipped: a.skipped ?? now.skipped,
+              }),
+            ),
+            detail: `${p.key}: result statuses changed`,
+          };
+        },
+        update: async (a) => {
+          const { p, m } = await this.find.scope(
+            ctx,
+            need(a.project, 'project', 'update'),
+            { role: 'admin' },
+          );
+          const patch = defined({
+            key: a.key,
+            name: a.name,
+            description: a.description,
+            defaultEnvironment: a.default_environment,
+            appUrl: a.app_url,
+            stack: a.stack,
+            color: a.color,
+            ownerId:
+              a.owner === undefined
+                ? undefined
+                : await this.find.member(ctx, a.owner),
+          });
+          if (!Object.keys(patch).length)
+            throw invalid('Nothing to change: give at least one field.');
+          return {
+            data: await this.projects.update(
+              m,
+              p.id,
+              await this.find.dto(UpdateProjectDto, patch),
+            ),
+            detail: `${p.key}: project changed`,
+          };
+        },
+        archive: async (a) => {
+          const { p, m } = await this.find.scope(
+            ctx,
+            need(a.project, 'project', 'archive'),
+            { role: 'admin' },
+          );
+          await this.projects.setArchived(m, p.id, true);
+          return {
+            data: { archived: p.key, restorable: true },
+            detail: `${p.key} archived`,
+          };
+        },
+        restore: async (a) => {
+          const p = await this.find.project(
+            ctx,
+            need(a.project, 'project', 'restore'),
+            true,
+          );
+          const m = this.find.projectAdmin(ctx, p);
+          await this.projects.setArchived(m, p.id, false);
+          return { data: { restored: p.key }, detail: `${p.key} restored` };
+        },
+        star: async (a) => {
+          const { p, m } = await this.find.scope(
+            ctx,
+            need(a.project, 'project', 'star'),
+          );
+          const starred = a.starred ?? true;
+          await this.projects.star(m, p.id, starred);
+          return {
+            data: { project: p.key, starred },
+            detail: `${p.key}: star ${starred ? 'on' : 'off'}`,
+          };
+        },
         create: async (a) => {
           const m = this.find.admin(ctx);
           const created = await this.projects.create(
@@ -247,9 +396,14 @@ export class McpTestTools {
         project: projectArg,
         suite: z
           .string()
-          .max(120)
+          .max(500)
           .optional()
-          .describe(d('get|update|delete', 'Suite name or id')),
+          .describe(
+            d(
+              'get|update|delete',
+              'Suite name, path ("e2e/client/auth") or id',
+            ),
+          ),
         name: z.string().max(120).optional().describe(d('create|update')),
         description: z
           .string()
@@ -258,27 +412,48 @@ export class McpTestTools {
           .describe(d('create|update')),
         parent: z
           .string()
-          .max(120)
+          .max(500)
           .optional()
           .describe(
             d(
               'create|update',
-              'Parent suite/folder name or id; "none" = top level',
+              'Parent suite/folder: name, path or id; "none" = top level',
             ),
           ),
         kind: z.enum(SUITE_KINDS).optional().describe(d('create|update')),
         position: z.number().int().min(0).optional().describe(d('update')),
+        testomat_suites: z
+          .array(z.string().max(120))
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            d('testomat_import', 'Ids from testomat_list, with all below them'),
+          ),
+        into: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            d('testomat_import', 'Suite or folder to put them in; top level'),
+          ),
+        case_status: z
+          .enum(['draft', 'active'])
+          .optional()
+          .describe(d('testomat_import', 'Default draft')),
       },
       {
         list: async (a) => {
           const p = await this.find.project(ctx, a.project);
           const list = await this.suites.list(p.id);
           const names = new Map(list.map((s) => [s.id, s.name]));
+          const paths = pathsOf(list);
           return {
             data: list.map((s) => ({
               id: s.id,
               name: s.name,
               kind: s.kind,
+              path: paths.get(s.id),
               parent: s.parentId ? (names.get(s.parentId) ?? null) : null,
               description: s.description || null,
               cases: s.caseCount,
@@ -368,6 +543,41 @@ export class McpTestTools {
           await this.suites.delete(p.id, id);
           return { data: { deleted: id }, detail: `${p.key}: suite deleted` };
         },
+        testomat_list: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          return {
+            data: await this.testomat.listSuites(m, p.id, {}),
+            detail: `${p.key}: Testomat.io suites`,
+          };
+        },
+        testomat_import: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          return {
+            data: await this.testomat.importSuites(
+              m,
+              p.id,
+              await this.find.dto(
+                ImportTestomatDto,
+                defined({
+                  suiteIds: need(
+                    a.testomat_suites,
+                    'testomat_suites',
+                    'testomat_import',
+                  ),
+                  targetSuiteId: await this.find.optionalSuite(p.id, a.into),
+                  defaultStatus: a.case_status,
+                }),
+              ),
+            ),
+            detail: `${p.key}: imported from Testomat.io`,
+          };
+        },
       },
     );
   }
@@ -383,7 +593,7 @@ export class McpTestTools {
           .optional()
           .describe(
             d(
-              'get|history|update|delete|restore',
+              'get|history|results|update|delete|restore|restore_version',
               'Test case code, e.g. "PAY-12"',
             ),
           ),
@@ -392,12 +602,20 @@ export class McpTestTools {
           .min(1)
           .max(200)
           .optional()
-          .describe(d('bulk_update', 'Test case codes')),
+          .describe(
+            d('bulk_update|bulk_delete|bulk_restore', 'Test case codes'),
+          ),
+        version: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(d('restore_version', 'Number from history')),
         query: z
           .string()
           .max(100)
           .optional()
-          .describe(d('list', 'Text in the title, module or code')),
+          .describe(d('list|deleted', 'Text in the title, module or code')),
         last_result: z
           .array(z.enum(testResult.enumValues))
           .max(7)
@@ -417,7 +635,7 @@ export class McpTestTools {
         suite: caseFields.suite.describe(
           d(
             'list|create|update|bulk_update',
-            'Suite name or id; "none" = no suite',
+            'Suite name, path ("client/auth") or id; "none" = no suite',
           ),
         ),
         status: caseFields.status.describe(
@@ -548,6 +766,73 @@ export class McpTestTools {
           return {
             data: versions.slice(0, 30),
             detail: `${p.key}: ${a.test} history`,
+          };
+        },
+        results: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project);
+          const ref = need(a.test, 'test', 'results');
+          return {
+            data: await this.results.caseHistory(
+              p.id,
+              await this.find.caseId(p.id, ref, true),
+            ),
+            detail: `${p.key}: results of ${ref}`,
+          };
+        },
+        deleted: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project);
+          const { data, meta } = await this.cases.listArchived(p.id, {
+            q: a.query?.trim() || undefined,
+            page: a.page,
+            pageSize: a.per_page ?? 20,
+          });
+          return {
+            data: pageOut(data, meta),
+            detail: `${p.key}: ${data.length} deleted cases`,
+          };
+        },
+        restore_version: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ref = need(a.test, 'test', 'restore_version');
+          const version = need(a.version, 'version', 'restore_version');
+          const c = await this.cases.restoreRevision(
+            m,
+            p.id,
+            await this.find.caseId(p.id, ref),
+            version,
+          );
+          return {
+            data: { code: c.code, title: c.title, status: c.status },
+            detail: `${c.code} back to version ${version}`,
+          };
+        },
+        bulk_delete: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ids = await this.find.caseIds(
+            p.id,
+            need(a.tests, 'tests', 'bulk_delete'),
+          );
+          return {
+            data: await this.cases.delete(m, p.id, [...new Set(ids)]),
+            detail: `${p.key}: ${ids.length} cases deleted`,
+          };
+        },
+        bulk_restore: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ids = await this.find.caseIds(
+            p.id,
+            need(a.tests, 'tests', 'bulk_restore'),
+            true,
+          );
+          return {
+            data: await this.cases.bulkRestore(m, p.id, [...new Set(ids)]),
+            detail: `${p.key}: ${ids.length} cases restored`,
           };
         },
         create: async (a) => {

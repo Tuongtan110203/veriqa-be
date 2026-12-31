@@ -15,7 +15,28 @@ import {
   UpdateRequirementDto,
   UploadRequirementDto,
 } from '../../requirements/dto/requirements.dto';
+import {
+  AddCriteriaDto,
+  GenerateTestsDto,
+  ReviewGeneratedDto,
+} from '../../requirements/dto/requirements.dto';
+import { ImportNotionDto } from '../../requirements/dto/notion.dto';
+import { COVERAGE_DEPTHS, SCENARIO_KINDS } from '../../requirements/prompts';
+import { NotionConnectionService } from '../../requirements/services/notion-connection.service';
+import { TestGenerationService } from '../../requirements/services/test-generation.service';
+import { BugDraftQuery } from '../../bugs/dto/bugs.dto';
+import {
+  ImportJiraIssuesDto,
+  ListJiraIssuesQuery,
+  MAX_IMPORT_KEYS,
+} from '../../bugs/dto/jira-import.dto';
+import { BugAttachmentsService } from '../../bugs/services/bug-attachments.service';
+import { JiraImportService } from '../../bugs/services/jira-import.service';
+import { EvidenceUploadsService } from '../../executions/services/evidence-uploads.service';
+import { ISSUE_PROVIDERS } from '../../projects/dto/project-qa.dto';
+import { ProjectQaService } from '../../projects/services/project-qa.service';
 import { RequirementsService } from '../../requirements/services/requirements.service';
+import type { Membership } from '../../workspaces/roles';
 import { WorkspaceErrors } from '../../workspaces/workspaces.errors';
 import { allowedCommands } from '../mcp.catalog';
 import {
@@ -31,6 +52,10 @@ import {
   pageOut,
   projectArg,
   type ToolDef,
+  idArg,
+  multipartName,
+  UPLOAD_NEXT,
+  uuidOf,
 } from '../mcp.tool-kit';
 import { McpLookupService } from './mcp-lookup.service';
 
@@ -57,7 +82,13 @@ const bugSummary = (b: Omit<Bug, 'comments' | 'attachments'>) => ({
 export class McpTrackingTools {
   constructor(
     private readonly requirements: RequirementsService,
+    private readonly generation: TestGenerationService,
+    private readonly notion: NotionConnectionService,
     private readonly bugs: BugsService,
+    private readonly bugFiles: BugAttachmentsService,
+    private readonly jira: JiraImportService,
+    private readonly issues: ProjectQaService,
+    private readonly uploads: EvidenceUploadsService,
     private readonly find: McpLookupService,
   ) {}
 
@@ -76,7 +107,7 @@ export class McpTrackingTools {
           .optional()
           .describe(
             d(
-              'get|update|link|unlink|analyze',
+              'get|update|delete|link|unlink|analyze|add_criteria|generate|generations|sync_notion',
               'Requirement code ("REQ-2") or id',
             ),
           ),
@@ -100,7 +131,7 @@ export class McpTrackingTools {
           .optional()
           .describe(
             d(
-              'create',
+              'create|import_notion',
               'Also let the AI list acceptance criteria (needs the analyze command)',
             ),
           ),
@@ -113,7 +144,67 @@ export class McpTrackingTools {
           .array(z.string().max(20))
           .max(50)
           .optional()
-          .describe(d('link', 'Acceptance criteria codes, e.g. ["AC-1"]')),
+          .describe(d('link', 'Acceptance criteria codes, e.g. ["AC1"]')),
+        criteria_texts: z
+          .array(z.string().max(1000))
+          .min(1)
+          .max(10)
+          .optional()
+          .describe(d('add_criteria')),
+        kinds: z
+          .array(z.enum(SCENARIO_KINDS))
+          .min(1)
+          .optional()
+          .describe(d('generate', 'Default all')),
+        depth: z.enum(COVERAGE_DEPTHS).optional().describe(d('generate')),
+        max_cases: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(d('generate')),
+        instructions: z.string().max(2000).optional().describe(d('generate')),
+        generation: idArg(
+          'generations|review_generated',
+          'Generation id; generations: that one with its cases',
+        ),
+        accept: z
+          .array(z.string().max(64))
+          .max(200)
+          .optional()
+          .describe(d('review_generated', 'Ids of generated cases')),
+        reject: z
+          .array(z.string().max(64))
+          .max(200)
+          .optional()
+          .describe(d('review_generated')),
+        restore: z
+          .array(z.string().max(64))
+          .max(200)
+          .optional()
+          .describe(d('review_generated', 'Rejected ones to bring back')),
+        suite: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            d(
+              'review_generated',
+              'Suite for the accepted cases: name, path or id',
+            ),
+          ),
+        case_status: z
+          .enum(['draft', 'active'])
+          .optional()
+          .describe(d('review_generated', 'Default draft')),
+        query: z.string().max(120).optional().describe(d('notion_pages')),
+        pages: z
+          .array(z.string().max(300))
+          .min(1)
+          .max(15)
+          .optional()
+          .describe(d('import_notion', 'Ids or addresses of Notion pages')),
       },
       {
         list: async (a) => {
@@ -149,15 +240,7 @@ export class McpTrackingTools {
           const m = this.find.writable(ctx, p);
           const title = need(a.title, 'title', 'create');
           const text = need(a.text, 'text', 'create');
-          if (
-            a.analyze &&
-            !allowedCommands(
-              'requirements',
-              ctx.permission,
-              ctx.disabledTools,
-            ).some((c) => c.name === 'analyze')
-          )
-            throw WorkspaceErrors.insufficientRole('member');
+          if (a.analyze) this.assertMayAnalyze(ctx);
           const buffer = Buffer.from(text, 'utf8');
           const created = await this.requirements.upload(
             m,
@@ -192,6 +275,164 @@ export class McpTrackingTools {
             id,
             await this.find.dto(UpdateRequirementDto, patch),
           );
+          return this.requirementOut(
+            p.key,
+            await this.requirements.get(p.id, id),
+          );
+        },
+        delete: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const ref = need(a.requirement, 'requirement', 'delete');
+          await this.requirements.remove(
+            m,
+            p.id,
+            await this.find.requirementId(p.id, ref),
+          );
+          return { data: { deleted: ref }, detail: `${p.key}: ${ref} deleted` };
+        },
+        add_criteria: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const id = await this.find.requirementId(
+            p.id,
+            need(a.requirement, 'requirement', 'add_criteria'),
+          );
+          return this.requirementOut(
+            p.key,
+            await this.requirements.addCriteria(
+              p.id,
+              id,
+              await this.find.dto(AddCriteriaDto, {
+                texts: need(a.criteria_texts, 'criteria_texts', 'add_criteria'),
+              }),
+            ),
+          );
+        },
+        generate: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const id = await this.find.requirementId(
+            p.id,
+            need(a.requirement, 'requirement', 'generate'),
+          );
+          const { id: generation, status } = await this.generation.generate(
+            m,
+            p.id,
+            id,
+            await this.find.dto(
+              GenerateTestsDto,
+              defined({
+                kinds: a.kinds,
+                depth: a.depth,
+                maxCases: a.max_cases,
+                instructions: a.instructions,
+              }),
+            ),
+          );
+          return {
+            data: {
+              generation,
+              status,
+              next: 'Call generations with this id until its status is succeeded or failed.',
+            },
+            detail: `${p.key}: test generation started`,
+          };
+        },
+        generations: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project);
+          if (a.generation)
+            return {
+              data: await this.generation.get(
+                p.id,
+                uuidOf(a.generation, 'generation', 'generations'),
+              ),
+              detail: `${p.key}: generated cases`,
+            };
+          return {
+            data: await this.generation.list(
+              p.id,
+              await this.find.requirementId(
+                p.id,
+                need(a.requirement, 'requirement', 'generations'),
+              ),
+            ),
+            detail: `${p.key}: test generations`,
+          };
+        },
+        review_generated: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          if (!a.accept?.length && !a.reject?.length && !a.restore?.length)
+            throw invalid('Give `accept`, `reject` or `restore`.');
+          return {
+            data: await this.generation.review(
+              m,
+              p.id,
+              uuidOf(a.generation, 'generation', 'review_generated'),
+              await this.find.dto(
+                ReviewGeneratedDto,
+                defined({
+                  accept: a.accept,
+                  reject: a.reject,
+                  restore: a.restore,
+                  suiteId: await this.find.optionalSuite(p.id, a.suite),
+                  status: a.case_status ?? 'draft',
+                }),
+              ),
+            ),
+            detail: `${p.key}: generated cases reviewed`,
+          };
+        },
+        notion_pages: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          return {
+            data: await this.notion.listPages(
+              m,
+              a.query?.trim() || undefined,
+              p.id,
+            ),
+            detail: `${p.key}: Notion pages`,
+          };
+        },
+        import_notion: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          if (a.analyze) this.assertMayAnalyze(ctx);
+          const pageIds = need(a.pages, 'pages', 'import_notion');
+          return {
+            data: await this.requirements.importFromNotion(
+              m,
+              p.id,
+              await this.find.dto(ImportNotionDto, {
+                pageIds,
+                autoAnalyze: a.analyze ?? false,
+              }),
+            ),
+            detail: `${p.key}: ${pageIds.length} Notion pages imported`,
+          };
+        },
+        sync_notion: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          const id = await this.find.requirementId(
+            p.id,
+            need(a.requirement, 'requirement', 'sync_notion'),
+          );
+          await this.requirements.syncFromNotion(m, p.id, id, {
+            reanalyze: false,
+          });
           return this.requirementOut(
             p.key,
             await this.requirements.get(p.id, id),
@@ -254,6 +495,16 @@ export class McpTrackingTools {
     );
   }
 
+  /** `analyze: true` on another command must not get around a switched-off `analyze`. */
+  private assertMayAnalyze(ctx: McpContext) {
+    if (
+      !allowedCommands('requirements', ctx.permission, ctx.disabledTools).some(
+        (c) => c.name === 'analyze',
+      )
+    )
+      throw WorkspaceErrors.insufficientRole('member');
+  }
+
   private requirementOut(projectKey: string, r: Requirement) {
     return {
       data: {
@@ -283,7 +534,12 @@ export class McpTrackingTools {
           .string()
           .max(64)
           .optional()
-          .describe(d('get|update|delete|comment', 'Bug code ("BUG-4") or id')),
+          .describe(
+            d(
+              'get|update|delete|comment|delete_comment|attachments_upload|delete_attachment|push_issue|jira_sync',
+              'Bug code ("BUG-4") or id',
+            ),
+          ),
         title: z
           .string()
           .max(300)
@@ -332,12 +588,59 @@ export class McpTrackingTools {
           .string()
           .max(64)
           .optional()
-          .describe(d('list|create', 'Test case code the bug is about')),
+          .describe(d('list|draft|create', 'Test case code the bug is about')),
+        run: z
+          .string()
+          .max(64)
+          .optional()
+          .describe(
+            d(
+              'draft|create',
+              'With test: the run it failed in, so that error, steps and evidence come along',
+            ),
+          ),
+        failure: z
+          .string()
+          .max(64)
+          .optional()
+          .describe(d('draft|create', 'Failure cluster, e.g. "FA-3"')),
+        snapshot: idArg(
+          'draft|create',
+          'Screenshot of Visual Regression; it becomes rejected',
+        ),
+        comment: idArg('delete_comment', 'Id from get'),
+        attachment: idArg('delete_attachment', 'Id from get'),
+        files: z
+          .array(z.string().min(1).max(200))
+          .min(1)
+          .max(20)
+          .optional()
+          .describe(d('attachments_upload', 'File names with extension')),
+        provider: z.enum(ISSUE_PROVIDERS).optional().describe(d('push_issue')),
+        issue_keys: z
+          .array(z.string().max(60))
+          .min(1)
+          .max(MAX_IMPORT_KEYS)
+          .optional()
+          .describe(d('jira_import', 'e.g. ["KAN-12"]')),
+        issue_status: z
+          .enum(['open', 'done', 'all'])
+          .optional()
+          .describe(d('jira_issues', 'Default open')),
+        issue_type: z
+          .enum(['bug', 'all'])
+          .optional()
+          .describe(d('jira_issues', 'Default bug')),
+        page_token: z
+          .string()
+          .max(2000)
+          .optional()
+          .describe(d('jira_issues', 'nextPageToken of the answer before')),
         query: z
           .string()
           .max(200)
           .optional()
-          .describe(d('list', 'Text in the title or code')),
+          .describe(d('list|jira_issues', 'Text in the title or code')),
         body: z.string().max(5000).optional().describe(d('comment')),
         ...pageArgs,
         ...countArgs(BUG_GROUPS),
@@ -383,9 +686,137 @@ export class McpTrackingTools {
           );
           return this.bugOut(p.key, await this.bugs.get(p.id, id));
         },
+        draft: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+          });
+          const source = defined(await this.bugSource(m, p.id, a));
+          if (!Object.keys(source).length)
+            throw invalid('Give `test`, `failure` or `snapshot`.');
+          return {
+            data: await this.bugs.draft(
+              m,
+              p.id,
+              await this.find.dto(BugDraftQuery, source),
+            ),
+            detail: `${p.key}: bug draft`,
+          };
+        },
+        delete_comment: async (a) => {
+          const { p, m, id } = await this.oneBug(ctx, a, 'delete_comment');
+          const comment = uuidOf(a.comment, 'comment', 'delete_comment');
+          await this.bugs.deleteComment(m, p.id, id, comment);
+          return {
+            data: { deleted: comment },
+            detail: `${p.key}: comment on ${a.bug} deleted`,
+          };
+        },
+        attachments_upload: async (a) => {
+          const { p, m, id } = await this.oneBug(ctx, a, 'attachments_upload');
+          const { uploads, expiresAt } = this.uploads.issueFor(
+            m,
+            p.id,
+            need(a.files, 'files', 'attachments_upload'),
+            (by, file, name) =>
+              this.bugFiles.upload(
+                by,
+                p.id,
+                id,
+                file && { ...file, originalname: multipartName(name) },
+              ),
+          );
+          return {
+            data: {
+              bug: a.bug,
+              uploads: uploads.map((u) => ({
+                name: u.name,
+                upload_url: u.url,
+              })),
+              expires_at: expiresAt,
+              next: UPLOAD_NEXT,
+            },
+            detail: `${p.key}: ${uploads.length} upload links for ${a.bug}`,
+          };
+        },
+        delete_attachment: async (a) => {
+          const { p, m, id } = await this.oneBug(ctx, a, 'delete_attachment');
+          const file = uuidOf(a.attachment, 'attachment', 'delete_attachment');
+          await this.bugFiles.delete(m, p.id, id, file);
+          return {
+            data: { deleted: file },
+            detail: `${p.key}: file of ${a.bug} removed`,
+          };
+        },
+        push_issue: async (a) => {
+          const { p, id } = await this.oneBug(
+            ctx,
+            a,
+            'push_issue',
+            'integrations',
+          );
+          return {
+            data: await this.issues.pushBugToIssue(
+              p.id,
+              id,
+              need(a.provider, 'provider', 'push_issue'),
+            ),
+            detail: `${p.key}: ${a.bug} sent to ${a.provider}`,
+          };
+        },
+        jira_issues: async (a) => {
+          const { p } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          return {
+            data: await this.jira.list(
+              p.id,
+              await this.find.dto(
+                ListJiraIssuesQuery,
+                defined({
+                  status: a.issue_status,
+                  type: a.issue_type,
+                  q: a.query?.trim() || undefined,
+                  pageToken: a.page_token,
+                }),
+              ),
+            ),
+            detail: `${p.key}: Jira issues`,
+          };
+        },
+        jira_import: async (a) => {
+          const { p, m } = await this.find.scope(ctx, a.project, {
+            role: 'member',
+            feature: 'integrations',
+          });
+          const keys = need(a.issue_keys, 'issue_keys', 'jira_import');
+          return {
+            data: await this.jira.import(
+              m,
+              p.id,
+              await this.find.dto(ImportJiraIssuesDto, { keys }),
+            ),
+            detail: `${p.key}: ${keys.length} Jira issues imported`,
+          };
+        },
+        jira_sync: async (a) => {
+          const { p, m, id } = await this.oneBug(
+            ctx,
+            a,
+            'jira_sync',
+            'integrations',
+          );
+          return {
+            data: await this.jira.sync(m, p.id, id),
+            detail: `${p.key}: ${a.bug} read again from Jira`,
+          };
+        },
         create: async (a) => {
           const p = await this.find.project(ctx, a.project);
           const m = this.find.writable(ctx, p);
+          // from a failure the title comes along
+          if (!a.failure && !a.snapshot && !a.run)
+            need(a.title, 'title', 'create');
           const created = await this.bugs.create(
             m,
             p.id,
@@ -393,10 +824,8 @@ export class McpTrackingTools {
               CreateBugDto,
               defined({
                 ...(await this.bugInput(ctx, a)),
-                title: need(a.title, 'title', 'create'),
-                testCaseId: a.test
-                  ? await this.find.caseId(p.id, a.test)
-                  : undefined,
+                title: a.title,
+                ...(await this.bugSource(m, p.id, a)),
               }),
             ),
           );
@@ -464,6 +893,49 @@ export class McpTrackingTools {
     );
   }
 
+  private async oneBug(
+    ctx: McpContext,
+    a: { project: string; bug?: string },
+    command: string,
+    feature?: 'integrations',
+  ) {
+    const { p, m } = await this.find.scope(ctx, a.project, {
+      role: 'member',
+      feature,
+    });
+    const id = await this.find.bugId(m, p.id, need(a.bug, 'bug', command));
+    return { p, m, id };
+  }
+
+  /** What a bug is reported from: a test in a run, a test case, a failure cluster or a screenshot. */
+  private async bugSource(
+    m: Membership,
+    projectId: string,
+    a: { test?: string; run?: string; failure?: string; snapshot?: string },
+  ) {
+    if (a.run && !a.test) throw invalid('`run` needs `test`.');
+    return {
+      resultId: a.run
+        ? await this.find.resultId(
+            m,
+            projectId,
+            (await this.find.run(projectId, a.run)).id,
+            a.test!,
+          )
+        : undefined,
+      testCaseId:
+        a.test && !a.run
+          ? await this.find.caseId(projectId, a.test)
+          : undefined,
+      clusterId: a.failure
+        ? await this.find.clusterId(projectId, a.failure)
+        : undefined,
+      snapshotId: a.snapshot
+        ? uuidOf(a.snapshot, 'snapshot', 'create')
+        : undefined,
+    };
+  }
+
   private async bugInput(
     ctx: McpContext,
     a: {
@@ -505,8 +977,12 @@ export class McpTrackingTools {
         steps_to_reproduce: b.stepsToReproduce,
         expected_result: b.expectedResult,
         actual_result: b.actualResult,
-        attachments: b.attachments.map((f) => f.name),
+        attachments: b.attachments.map((f) => ({ id: f.id, name: f.name })),
+        external_issue: b.externalIssueKey
+          ? { key: b.externalIssueKey, url: b.externalIssueUrl }
+          : null,
         comments: b.comments.map((c) => ({
+          id: c.id,
           author: c.author?.name ?? null,
           body: c.body,
           at: c.createdAt,

@@ -217,6 +217,12 @@ export const ExecutionErrors = {
       'RUN_GROUP_NOT_FOUND',
       'Run group not found.',
     ),
+  runGroupKind: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RUN_GROUP_KIND',
+      'Manual runs and CI runs have groups of their own: choose a group of the same kind.',
+    ),
   runGroupCycle: () =>
     new AppException(
       HttpStatus.BAD_REQUEST,

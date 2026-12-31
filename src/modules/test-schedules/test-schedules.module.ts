@@ -29,5 +29,6 @@ import { TestSchedulesService } from './services/test-schedules.service';
     TestReportService,
     ScheduleClockService,
   ],
+  exports: [TestSchedulesService, TestReportService],
 })
 export class TestSchedulesModule {}
