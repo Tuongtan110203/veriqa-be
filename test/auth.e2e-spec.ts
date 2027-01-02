@@ -139,7 +139,7 @@ describe('Auth (e2e)', () => {
     it('validates input (weak password, bad email, unknown fields)', async () => {
       const weak = await http()
         .post('/auth/register')
-        .send({ ...linh, password: 'password' })
+        .send({ ...linh, password: 'passwordxyz' })
         .expect(400);
       expect(weak.body).toMatchObject({
         success: false,
@@ -148,6 +148,14 @@ describe('Auth (e2e)', () => {
           details: { password: [expect.stringContaining('too weak')] },
         },
       });
+      // strong but 9 characters: the minimum is 10
+      const short = await http()
+        .post('/auth/register')
+        .send({ ...linh, password: 'Ab1!cdefg' })
+        .expect(400);
+      expect(short.body.error.details.password).toEqual([
+        'Password must be at least 10 characters.',
+      ]);
       await http()
         .post('/auth/register')
         .send({ ...linh, email: 'not-an-email' })
